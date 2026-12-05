@@ -96,8 +96,9 @@ def create_app() -> FastAPI:
 
         # 1. Drop the uploader: their closest face, and their own researcher id if they have one.
         self_idx = core.find_self(faces, ref)
-        prof = sb.select("profiles", {"select": "author_id", "user_id": f"eq.{uid}"})
-        exclude = [prof[0]["author_id"]] if prof and prof[0].get("author_id") else []
+        prof = sb.select("profiles", {"select": "author_id,display_name", "user_id": f"eq.{uid}"})
+        my_id = prof[0]["author_id"] if prof and prof[0].get("author_id") else None
+        exclude = [my_id] if my_id else []
 
         # 2. Search each remaining usable face against the researcher headshots.
         candidates: dict[int, list[tuple[str, float]]] = {}
@@ -122,6 +123,13 @@ def create_app() -> FastAPI:
             rows.append({"face_index": i, "bbox": f["bbox"], "det_score": f["det_score"],
                          "status": status, "author_id": aid, "sim": round(sim, 4) if sim else None})
         sb.rpc("save_photo_matches", {"p_user": uid, "p_upload": upload_id, "p_faces": rows})
+        # 4. A match is also a path hop when the user has an author id: the researcher (on the map, a) to
+        # the user (b), p = the match similarity (hop_probability 'photo'). Anchor-only users get the
+        # user_links row above and no edge, because find_path starts at an author id.
+        if my_id and matches:
+            sb.rpc("link_edges", {"edges": [
+                {"a": aid, "b": my_id, "b_name": prof[0].get("display_name"), "type": "photo", "probability": round(sim, 4)}
+                for aid, sim in matches.values()]})
 
         names = {}
         if matches:
