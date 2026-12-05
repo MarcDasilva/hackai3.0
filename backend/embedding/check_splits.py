@@ -10,9 +10,10 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from .build import N_NEG, NO_YEAR_CHECK, researcher_problems
+from .build import MIN_REAL_SHARE, N_NEG, NO_YEAR_CHECK, researcher_problems
 from .leakage import text_problems
 from .splits import EVAL_MAX_YEAR, person_split
+from .views import GoalType
 
 SETS = Path("data/sets")
 MIN_EVAL_PER_GOAL = 30  # below this, per-goal recall is too noisy to report alone
@@ -82,8 +83,12 @@ def check(sets: Path = SETS) -> tuple[list[str], list[str]]:
                 p = researcher_problems(r[c])
             if p:
                 errors.append(f"train {r['event_id']} {c}: {p}")
-    if train and len(real_train) / len(train) < 0.25:
-        errors.append(f"real events are only {len(real_train) / len(train):.0%} of train (min 25%)")
+    # floor actually used by the build (manifest), default for older builds
+    man = SETS / "manifest.json"
+    floor = json.loads(man.read_text()).get("min_real_share", MIN_REAL_SHARE) if man.exists() else MIN_REAL_SHARE
+    # cap_synth rounds the cap down, so the real share is >= floor up to float error
+    if train and len(real_train) / len(train) < floor - 1e-9:
+        errors.append(f"real events are only {len(real_train) / len(train):.1%} of train (min {floor:.0%})")
     for name, rows in (("dev", dev), ("test", test), ("backtest", back)):
         for r in rows:
             for c, p in (("query", text_problems(r["query"], r["as_of_year"])),
@@ -114,8 +119,12 @@ def check(sets: Path = SETS) -> tuple[list[str], list[str]]:
         for (d, g), n in Counter((r.get("domain", "ml"), r["goal_type"]) for r in rows).items():
             if n < MIN_EVAL_PER_GOAL:
                 warnings.append(f"{name}/{d}/{g}: only {n} rows; report it pooled, not as its own number")
-    if "feedback" not in {r["goal_type"] for r in train}:
-        warnings.append("no feedback events: needs acknowledgments or seminar data")
+    goals = set(GoalType.__args__)
+    for name, rows in (("train", train), ("dev", dev), ("test", test), ("backtest", back)):
+        if bad := Counter(r["goal_type"] for r in rows if r["goal_type"] not in goals):
+            errors.append(f"{name}: goal_type outside {sorted(goals)}: {dict(bad)}")
+        if name in ("train", "dev", "test") and rows and (miss := goals - {r["goal_type"] for r in rows}):
+            warnings.append(f"{name}: no rows for goal(s) {sorted(miss)}")
     return errors, warnings
 
 

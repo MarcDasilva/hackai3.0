@@ -57,3 +57,11 @@ def test_suggest_threshold_sits_between_impostors_and_genuine():
     out = core.suggest_threshold([0.72], list(np.linspace(-0.1, 0.25, 300)))
     assert out["separated"]
     assert out["impostor_max"] < out["suggested_threshold"] < 0.72
+
+
+def test_image_mime_accepts_only_png_and_jpeg():
+    assert core.image_mime(b"\x89PNG\r\n\x1a\n" + b"\0" * 10) == "image/png"
+    assert core.image_mime(b"\xff\xd8\xff\xe0" + b"\0" * 10) == "image/jpeg"
+    assert core.image_mime(b"\0\0\0\x18ftypheic") is None   # iPhone HEIC
+    assert core.image_mime(b"GIF89a") is None
+    assert core.image_mime(b"") is None

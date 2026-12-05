@@ -1,12 +1,12 @@
-"""HTTP endpoints for face links. A separate Modal app so the model app runs without secrets.
+"""HTTP endpoints for face links: a FastAPI app run locally, calling the face model on Modal.
 
-Deploy from backend/, model first:
-  uv run modal deploy -m faces.modal_faces
-  uv run modal deploy -m faces.web
+Only the model is deployed (uv run modal deploy -m faces.modal_faces). Run this from backend/:
+  uv run uvicorn faces.web:create_app --factory --port 8001 --reload
 
-Needs a Modal secret named `prospect-faces` with SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY;
-optional FACE_ALLOWED_ORIGINS (comma-separated, default http://localhost:3000) and the
-FACE_MATCH_THRESHOLD / FACE_MATCH_MARGIN / FACE_SELF_THRESHOLD overrides read by core.py.
+Reads SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY from the environment or backend/.env; optional
+FACE_ALLOWED_ORIGINS (comma-separated, default http://localhost:3000) and the FACE_MATCH_THRESHOLD /
+FACE_MATCH_MARGIN / FACE_SELF_THRESHOLD overrides read by core.py. Calling the model needs a Modal
+login in the workspace that deployed it (`uv run modal token new`).
 
 Both endpoints take a multipart `file` and the browser's Supabase session as
 `Authorization: Bearer <access_token>`:
@@ -16,37 +16,30 @@ Both endpoints take a multipart `file` and the browser's Supabase session as
 
 from __future__ import annotations
 
-import modal
+import os
+import uuid
+from datetime import datetime, timezone
 
+import modal
+from fastapi import FastAPI, File, Header, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+
+from faces import core
 from faces.modal_faces import APP_NAME as MODEL_APP
+from faces.supa import Supa, env_from_dotenv
 
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 
-image = (
-    modal.Image.debian_slim(python_version="3.12")
-    .uv_pip_install("fastapi[standard]", "httpx", "numpy")
-    .add_local_python_source("faces")
-)
-app = modal.App("prospect-faces-web", image=image)
 
-
-@app.function(secrets=[modal.Secret.from_name("prospect-faces")], timeout=120)
-@modal.asgi_app()
-def web():
-    import os
-    import uuid
-
-    from fastapi import FastAPI, File, Header, HTTPException, UploadFile
-    from fastapi.middleware.cors import CORSMiddleware
-
-    from faces import core
-    from faces.supa import Supa
-
+def create_app() -> FastAPI:
+    env = {**env_from_dotenv(".env"), **os.environ}
     faces_model = modal.Cls.from_name(MODEL_APP, "Faces")()
-    sb = Supa(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_ROLE_KEY"])
-    origins = os.environ.get("FACE_ALLOWED_ORIGINS", "http://localhost:3000").split(",")
+    sb = Supa(env["SUPABASE_URL"], env["SUPABASE_SERVICE_ROLE_KEY"])
+    # Handlers are plain `def`: FastAPI runs them in a thread pool, so the blocking Supabase and
+    # Modal calls inside them never stall the event loop.
+    origins = env.get("FACE_ALLOWED_ORIGINS", "http://localhost:3000").split(",")
     api = FastAPI(title="prospect-faces")
-    api.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["POST"],
+    api.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST"],
                        allow_headers=["Authorization", "Content-Type"])
 
     def _user(authorization: str | None) -> str:
@@ -56,13 +49,16 @@ def web():
             raise HTTPException(401, "sign in first")
         return uid
 
-    async def _read(file: UploadFile) -> bytes:
-        data = await file.read()
+    def _read(file: UploadFile) -> tuple[bytes, str]:
+        data = file.file.read(MAX_UPLOAD_BYTES + 1)
         if not data:
             raise HTTPException(400, "empty file")
         if len(data) > MAX_UPLOAD_BYTES:
             raise HTTPException(413, "photo is over 15 MB")
-        return data
+        mime = core.image_mime(data)
+        if mime is None:
+            raise HTTPException(415, "only PNG and JPEG photos are accepted")
+        return data, mime
 
     def _embed(data: bytes) -> dict:
         try:
@@ -70,27 +66,35 @@ def web():
         except Exception as e:  # most often PIL could not read the file
             raise HTTPException(400, f"could not read that image: {type(e).__name__}") from e
 
+    @api.get("/health")
+    def health():
+        return {"ok": True, "model": core.MODEL, "threshold": core.MATCH_THRESHOLD}
+
     @api.post("/self")
-    async def enroll_self(file: UploadFile = File(...), authorization: str | None = Header(None)):
+    def enroll_self(file: UploadFile = File(...), authorization: str | None = Header(None)):
         """The user's own reference face, used to drop them from their group photos."""
         uid = _user(authorization)
-        faces = [f for f in _embed(await _read(file))["faces"] if core.usable(f)]
+        data, _ = _read(file)
+        faces = [f for f in _embed(data)["faces"] if core.usable(f)]
         if len(faces) != 1:
             raise HTTPException(422, f"need a photo with exactly one face, found {len(faces)}")
         sb.insert("user_faces", {"user_id": uid, "embedding": core.to_pgvector(faces[0]["embedding"]),
-                                 "model": core.MODEL, "updated_at": "now()"}, upsert_on="user_id")
+                                 "model": core.MODEL, "updated_at": datetime.now(timezone.utc).isoformat()}, upsert_on="user_id")
         return {"ok": True}
 
     @api.post("/photos")
-    async def group_photo(file: UploadFile = File(...), authorization: str | None = Header(None)):
+    def group_photo(file: UploadFile = File(...), authorization: str | None = Header(None)):
         uid = _user(authorization)
-        data = await _read(file)
+        # The uploader's own face is required first: without it they could be matched as a stranger.
+        ref_rows = sb.select("user_faces", {"select": "embedding", "user_id": f"eq.{uid}", "model": f"eq.{core.MODEL}"})
+        if not ref_rows:
+            raise HTTPException(409, "add your own photo with POST /self before uploading a group photo")
+        ref = core.from_pgvector(ref_rows[0]["embedding"])
+        data, mime = _read(file)
         res = _embed(data)
         faces = res["faces"]
 
         # 1. Drop the uploader: their closest face, and their own researcher id if they have one.
-        ref_rows = sb.select("user_faces", {"select": "embedding", "user_id": f"eq.{uid}", "model": f"eq.{core.MODEL}"})
-        ref = core.from_pgvector(ref_rows[0]["embedding"]) if ref_rows else None
         self_idx = core.find_self(faces, ref)
         prof = sb.select("profiles", {"select": "author_id", "user_id": f"eq.{uid}"})
         exclude = [prof[0]["author_id"]] if prof and prof[0].get("author_id") else []
@@ -108,7 +112,7 @@ def web():
         # 3. Keep the photo as evidence and store one row per face; embeddings are discarded.
         upload_id = str(uuid.uuid4())
         path = f"{uid}/{upload_id}"
-        sb.upload("group-photos", path, data, file.content_type or "image/jpeg")
+        sb.upload("group-photos", path, data, mime)
         sb.insert("photo_uploads", {"id": upload_id, "user_id": uid, "storage_path": path,
                                     "width": res["width"], "height": res["height"]})
         rows = []
@@ -129,6 +133,6 @@ def web():
                 r["name"] = names.get(r["author_id"], {}).get("name")
                 r["institution"] = names.get(r["author_id"], {}).get("institution")
         return {"upload_id": upload_id, "width": res["width"], "height": res["height"],
-                "self_removed": self_idx is not None, "has_reference": ref is not None, "faces": rows}
+                "self_removed": self_idx is not None, "faces": rows}
 
     return api

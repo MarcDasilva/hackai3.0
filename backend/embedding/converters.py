@@ -126,7 +126,6 @@ _GOAL_TEMPLATES = {
         "Want to join a new group working on {t}",
         "Seeking my next research role in {t}",
     ],
-    "feedback": ["Looking for feedback on my work in {t}"],
 }
 
 

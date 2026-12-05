@@ -4,7 +4,12 @@ Run from backend/:
   uv run modal run -m faces.modal_faces::smoke                         # model loads, sample photo
   uv run modal run -m faces.modal_faces::gallery --manifest photos.jsonl   # embed researcher headshots
   uv run modal run -m faces.modal_faces::calibrate --images a.jpg,b.jpg    # same person, 2+ photos
+  uv run modal run -m faces.modal_faces::compare --ref a.jpg --group g.jpg   # one face vs a group photo
+  uv run modal run -m faces.modal_faces::pipeline_test --group g.jpg --refs a.jpg,b.jpg   # dry run
   uv run modal deploy -m faces.modal_faces                             # the model, used by faces.web
+
+compare and pipeline_test write nothing to Supabase and never change a threshold; they save the
+crops, aligned faces and scores under data/faces/ (gitignored). See docs/specs/face-links.md.
 
 The HTTP endpoints (POST /self, /photos) are a separate app in web.py, deployed after this one.
 gallery and calibrate read Supabase credentials from the local .env.
@@ -25,6 +30,7 @@ import modal
 APP_NAME = "prospect-faces"
 MODEL_ROOT = "/models/insightface"
 MAX_EDGE = 3000          # long edge the detector sees; bigger photos are downscaled, boxes mapped back
+PAD_FACTORS = (2, 3)     # canvas sizes tried when a first pass finds no face (close headshots)
 
 
 def _download_models():
@@ -64,7 +70,10 @@ def _decode(data: bytes):
 
 # CPU: a group photo is a second or two at det_size 1024, and it avoids CUDA/cuDNN version pinning
 # for onnxruntime-gpu. Switch to gpu="T4" + onnxruntime-gpu only if latency becomes a problem.
-@app.cls(cpu=4, memory=4096, scaledown_window=300, timeout=300)
+#
+# Hard caps bound the bill: (request, limit) for CPU and memory, at most 2 containers at once, and
+# 120 s of idle time before a container shuts down. Worst case is in docs/specs/face-links.md.
+@app.cls(cpu=(4.0, 4.0), memory=(4096, 6144), max_containers=2, scaledown_window=120, timeout=300)
 class Faces:
     @modal.enter()
     def load(self):
@@ -77,9 +86,34 @@ class Faces:
         # 1024 rather than the default 640: faces at the back of a group photo are small.
         self.fa.prepare(ctx_id=-1, det_size=(1024, 1024))
 
-    def _faces(self, img, scale: float) -> list[dict]:
+    def _detect(self, data: bytes):
+        """(image used, faces, scale from original to that image, original (w, h)).
+
+        FaceAnalysis resizes every input to det_size (1024), so a close headshot becomes a ~600 px
+        face, past the detector's largest anchors, and nothing is found. When that happens, retry
+        with the photo on a larger blank canvas: the face becomes a smaller share of what the
+        detector sees. Padding goes right and bottom only, so coordinates are unchanged. Group
+        photos find their faces on the first pass and never pay for the retry."""
+        import numpy as np
+
+        img, scale, wh = _decode(data)
+        faces = self.fa.get(img)
+        for k in PAD_FACTORS:
+            if faces:
+                break
+            h, w = img.shape[:2]
+            side = int(max(h, w) * k)
+            canvas = np.zeros((side, side, 3), dtype=img.dtype)
+            canvas[:h, :w] = img
+            faces = self.fa.get(canvas)
+            if faces:
+                img = canvas   # crops and alignment read from the padded image; same coordinates
+        return img, faces, scale, wh
+
+    @staticmethod
+    def _faces(faces, scale: float) -> list[dict]:
         out = []
-        for f in self.fa.get(img):
+        for f in faces:
             emb = getattr(f, "normed_embedding", None)
             out.append({
                 "bbox": [round(float(v) / scale) for v in f.bbox],
@@ -91,15 +125,120 @@ class Faces:
     @modal.method()
     def embed(self, data: bytes) -> dict:
         """Every face in the photo. Order is the detector's; callers fix face_index once and store it."""
-        img, scale, (w, h) = _decode(data)
-        return {"width": w, "height": h, "faces": self._faces(img, scale)}
+        _, faces, scale, (w, h) = self._detect(data)
+        return {"width": w, "height": h, "faces": self._faces(faces, scale)}
+
+    @modal.method()
+    def compare(self, ref_data: bytes, group_data: bytes) -> dict:
+        """Debug view of one comparison: the reference's largest face against every face in the
+        group photo. Returns the scores plus, per face, the loose crop (what the box covers) and
+        the aligned 112x112 crop (what the recognition model actually embeds), and the group photo
+        with numbered boxes."""
+        import cv2
+        from insightface.utils.face_align import norm_crop
+
+        from faces import core
+
+        def png(a) -> bytes:
+            return cv2.imencode(".png", a)[1].tobytes()
+
+        def detect(data):
+            img, faces, scale, _ = self._detect(data)
+            return img, faces, scale
+
+        def views(img, f):
+            x1, y1, x2, y2 = (int(v) for v in f.bbox)
+            h, w = img.shape[:2]
+            return {"crop_png": png(img[max(y1, 0):min(y2, h), max(x1, 0):min(x2, w)]),
+                    "aligned_png": png(norm_crop(img, f.kps, image_size=112))}
+
+        rimg, rfaces, _ = detect(ref_data)
+        if not rfaces:
+            return {"error": "no face in the reference image"}
+        ref = max(rfaces, key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]))
+        gimg, gfaces, gscale = detect(group_data)
+
+        out, board = [], gimg.copy()
+        for i, f in enumerate(gfaces):
+            sim = core.cosine(ref.normed_embedding, f.normed_embedding)
+            x1, y1, x2, y2 = (int(v) for v in f.bbox)
+            colour = (0, 170, 0) if sim >= core.MATCH_THRESHOLD else (0, 0, 220)
+            cv2.rectangle(board, (x1, y1), (x2, y2), colour, 2)
+            cv2.putText(board, f"#{i} {sim:.3f}", (x1, max(y1 - 8, 14)), cv2.FONT_HERSHEY_SIMPLEX, 0.6, colour, 2)
+            out.append({"face_index": i, "bbox": [round(v / gscale) for v in (x1, y1, x2, y2)],
+                        "det_score": round(float(f.det_score), 4), "face_px": int(min(x2 - x1, y2 - y1)),
+                        "sim": round(sim, 4), **views(gimg, f)})
+        return {"threshold": core.MATCH_THRESHOLD, "reference": views(rimg, ref),
+                "reference_det_score": round(float(ref.det_score), 4), "faces": out,
+                "annotated_png": png(board)}
+
+    @modal.method()
+    def pipeline_test(self, group_data: bytes, refs: dict[str, bytes]) -> dict:
+        """Dry run of POST /photos with local reference photos standing in for researcher_faces.
+        Same rules as production (core.usable, core.assign at the CURRENT thresholds); nothing is
+        written and no threshold is changed. Returns per-face crops, the full score matrix and the
+        decision for every face, plus an annotated group photo."""
+        import cv2
+        from insightface.utils.face_align import norm_crop
+
+        from faces import core
+
+        def png(a) -> bytes:
+            return cv2.imencode(".png", a)[1].tobytes()
+
+        def crop(img, f):
+            x1, y1, x2, y2 = (int(v) for v in f.bbox)
+            h, w = img.shape[:2]
+            c = img[max(y1, 0):min(y2, h), max(x1, 0):min(x2, w)]
+            k = max(1, 112 // max(1, min(c.shape[:2])))      # enlarge tiny faces so they can be seen
+            return cv2.resize(c, None, fx=k, fy=k, interpolation=cv2.INTER_NEAREST) if k > 1 else c
+
+        gallery, ref_out = {}, {}
+        for name, data in refs.items():
+            img, fs, _, _ = self._detect(data)
+            if not fs:
+                ref_out[name] = {"faces_found": 0}
+                continue
+            f = max(fs, key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]))
+            gallery[name] = f.normed_embedding
+            ref_out[name] = {"faces_found": len(fs), "det_score": round(float(f.det_score), 4),
+                             "face_px": int(min(f.bbox[2] - f.bbox[0], f.bbox[3] - f.bbox[1])),
+                             "aligned_png": png(norm_crop(img, f.kps, image_size=112))}
+
+        gimg, gfaces, gscale, _ = self._detect(group_data)
+        faces, candidates = [], {}
+        for i, f in enumerate(gfaces):
+            d = {"bbox": [float(v) for v in f.bbox], "det_score": float(f.det_score),
+                 "embedding": f.normed_embedding}
+            sims = {n: round(core.cosine(f.normed_embedding, e), 4) for n, e in gallery.items()}
+            usable = core.usable(d)
+            if usable:
+                candidates[i] = list(sims.items())
+            faces.append({"face_index": i, "bbox": [round(v / gscale) for v in d["bbox"]],
+                          "face_px": core.face_px(d), "det_score": round(d["det_score"], 4),
+                          "usable": usable, "sims": sims,
+                          "crop_png": png(crop(gimg, f)), "aligned_png": png(norm_crop(gimg, f.kps, image_size=112))})
+        matches = core.assign(candidates)
+
+        board = gimg.copy()
+        for fc, f in zip(faces, gfaces):
+            m = matches.get(fc["face_index"])
+            fc["match"] = m[0] if m else None
+            fc["status"] = "matched" if m else ("unmatched" if fc["usable"] else "skipped (too small/unclear)")
+            colour = (0, 170, 0) if m else ((0, 0, 220) if fc["usable"] else (0, 160, 255))
+            x1, y1, x2, y2 = (int(v) for v in f.bbox)
+            cv2.rectangle(board, (x1, y1), (x2, y2), colour, 2)
+            cv2.putText(board, f"#{fc['face_index']}", (x1, max(y1 - 6, 12)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, colour, 2)
+        return {"threshold": core.MATCH_THRESHOLD, "margin": core.MATCH_MARGIN, "min_face_px": core.MIN_FACE_PX,
+                "group_size": [int(gimg.shape[1] / gscale), int(gimg.shape[0] / gscale)],
+                "refs": ref_out, "faces": faces, "annotated_png": png(board)}
 
     @modal.method()
     def sample_faces(self) -> list[dict]:
         """Faces from insightface's bundled group photo: different people, used as impostors."""
         from insightface.data import get_image
 
-        return self._faces(get_image("t1"), 1.0)
+        return self._faces(self.fa.get(get_image("t1")), 1.0)
 
 
 # ---------------------------------------------------------------- local commands
@@ -112,6 +251,56 @@ def smoke():
     print(f"{len(faces)} faces; embedding dims: {[len(f['embedding']) for f in faces if f['embedding']]}")
     for i, f in enumerate(faces):
         print(i, f["bbox"], f["det_score"])
+
+
+@app.local_entrypoint()
+def compare(ref: str, group: str, out: str = "data/faces/out"):
+    """Score a reference photo against every face in a group photo and save what was compared:
+    out/annotated.png, out/reference_{crop,aligned}.png, out/face{i}_{crop,aligned}.png."""
+    res = Faces().compare.remote(Path(ref).read_bytes(), Path(group).read_bytes())
+    if "error" in res:
+        raise SystemExit(res["error"])
+    d = Path(out)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "annotated.png").write_bytes(res["annotated_png"])
+    (d / "reference_crop.png").write_bytes(res["reference"]["crop_png"])
+    (d / "reference_aligned.png").write_bytes(res["reference"]["aligned_png"])
+    print(f"reference: det {res['reference_det_score']}   provisional threshold {res['threshold']}")
+    for f in res["faces"]:
+        (d / f"face{f['face_index']}_crop.png").write_bytes(f["crop_png"])
+        (d / f"face{f['face_index']}_aligned.png").write_bytes(f["aligned_png"])
+        print(f"face #{f['face_index']}: sim {f['sim']:+.4f}  det {f['det_score']}  {f['face_px']} px  bbox {f['bbox']}")
+    print(f"images written to {d.resolve()}")
+
+
+@app.local_entrypoint()
+def pipeline_test(group: str, refs: str, out: str = "data/faces/out_pipeline"):
+    """Dry run of the group-photo matching against local reference photos (comma-separated).
+    Writes annotated.png, ref_<name>_aligned.png, face<i>_{crop,aligned}.png and results.json."""
+    ref_paths = [Path(p.strip()) for p in refs.split(",") if p.strip()]
+    res = Faces().pipeline_test.remote(Path(group).read_bytes(), {p.stem: p.read_bytes() for p in ref_paths})
+    d = Path(out)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "annotated.png").write_bytes(res.pop("annotated_png"))
+    for name, r in res["refs"].items():
+        if "aligned_png" in r:
+            (d / f"ref_{name}_aligned.png").write_bytes(r.pop("aligned_png"))
+    for f in res["faces"]:
+        (d / f"face{f['face_index']}_crop.png").write_bytes(f.pop("crop_png"))
+        (d / f"face{f['face_index']}_aligned.png").write_bytes(f.pop("aligned_png"))
+    (d / "results.json").write_text(json.dumps(res, indent=1))
+
+    names = list(res["refs"])
+    print(f"group {res['group_size'][0]}x{res['group_size'][1]}; threshold {res['threshold']}, "
+          f"margin {res['margin']}, min face {res['min_face_px']} px (unchanged)")
+    for n, r in res["refs"].items():
+        print(f"  ref {n}: {r.get('faces_found')} face(s) found" + (f", using {r['face_px']} px det {r['det_score']}" if r.get("face_px") else ""))
+    print("\nface  px   det    " + "  ".join(f"{n[-12:]:>12s}" for n in names) + "   decision")
+    for f in res["faces"]:
+        row = "  ".join(f"{f['sims'].get(n, float('nan')):12.3f}" for n in names)
+        print(f"#{f['face_index']:<3d} {f['face_px']:<4d} {f['det_score']:.2f}  {row}   {f['status']}"
+              + (f" -> {f['match']}" if f["match"] else ""))
+    print(f"\nimages and results.json written to {d.resolve()}")
 
 
 @app.local_entrypoint()

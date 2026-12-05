@@ -48,7 +48,7 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 
 from . import splits as S
 from .converters import to_user_view
-from .events import extract
+from .events import extract, v5_relax
 from .fields import UNKNOWN, field_of
 from .history import History, load, norm_title
 from .leakage import approx_tokens, mentions_match, text_problems
@@ -70,7 +70,9 @@ MINE_RANKS = (10, 100)
 TFIDF_MIN_DF = 2
 VERIFIED_PER_GOAL = 40
 SCHEMA_VERSION = "4"
-# Real events must be at least this share of train; synthetic rows are capped.
+# Default floor: real events must be at least this share of train; synthetic
+# rows are capped. Override with --min-real-share; the value used is recorded
+# in the manifest and enforced by check_splits.
 MIN_REAL_SHARE = 0.25
 # Stored profiles are today's snapshot: pass this as as_of so only the ID / URL /
 # length checks apply to researcher texts.
@@ -261,13 +263,15 @@ def cap_synth(rows: list[dict], n_real: int, min_real_share: float = MIN_REAL_SH
     return [r for r in rows if r["event_id"] in keep]
 
 
-def build() -> dict:
+def build(min_real_share: float = MIN_REAL_SHARE, relaxed: bool = False) -> dict:
+    if not 0 < min_real_share <= 1:
+        raise ValueError(f"min_real_share must be in (0, 1], got {min_real_share}")
     cache = load_cache()
     print(f"{len(cache)} stored researcher profiles")
     h = load(sources=SOURCES)
     rewrites = load_rewrites(REWRITES)
     print(f"{len(rewrites)} LLM user rewrites loaded")
-    events = extract(h)
+    events = extract(h, v5_relax(cache)) if relaxed else extract(h)
     split_stats: dict = {}
     split = S.assign_by_person(events, stats=split_stats)
     # Every dev/test person is held out of train rows and the negative pool.
@@ -391,7 +395,7 @@ def build() -> dict:
                 "user_source": "synthetic", "negative_ids": [a for a, _ in negs], "neg_kinds": [k for _, k in negs]}
         synth_rows.append(out)
     n_synth_available = len(synth_rows)
-    synth_rows = cap_synth(synth_rows, len(kept["train"]))
+    synth_rows = cap_synth(synth_rows, len(kept["train"]), min_real_share)
     for r in synth_rows:
         neg_kinds.update(r["neg_kinds"])
         counts[("train", "synthetic", r["goal_type"])] += 1
@@ -421,6 +425,8 @@ def build() -> dict:
         "stored_profiles": len(cache),
         "events_extracted": Counter(e["goal_type"] for e in events),
         "counts": {f"{s}/{d}/{g}": n for (s, d, g), n in sorted(counts.items())},
+        "min_real_share": min_real_share,
+        "relaxed_events": relaxed,
         "train_mix": {"real": n_real, "synthetic": len(synth_rows), "synthetic_available": n_synth_available,
                       "real_share": round(n_real / max(1, len(kept["train"])), 3)},
         "dropped": dict(sorted(drops.items())),
@@ -505,10 +511,19 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--freeze-test", action="store_true",
                     help=f"after building, copy test + its corpora to {FROZEN_TEST} (once)")
+    ap.add_argument("--min-real-share", type=float, default=MIN_REAL_SHARE,
+                    help=f"floor on the real-event share of train; caps synthetic rows (default {MIN_REAL_SHARE})")
+    ap.add_argument("--relaxed", action="store_true",
+                    help="v5 event rules: both directions, history-less stored matches, >=2 prior papers, "
+                         "career gap <=10, every job move (see events.Relax)")
+    ap.add_argument("--out", type=Path, default=OUT, help=f"output directory (default {OUT})")
     args = ap.parse_args()
-    m = build()
+    OUT = args.out
+    if args.freeze_test and OUT != Path("data/sets"):
+        raise SystemExit("--freeze-test only with the default output directory")
+    m = build(min_real_share=args.min_real_share, relaxed=args.relaxed)
     if args.freeze_test:
         print("frozen test:", json.dumps(freeze_test(), default=str))
-    print(json.dumps({k: m[k] for k in ("counts", "train_mix", "dropped", "neg_kinds", "user_source", "split_stats",
+    print(json.dumps({k: m[k] for k in ("counts", "min_real_share", "train_mix", "dropped", "neg_kinds", "user_source", "split_stats",
                                          "corpus_text_problems", "same_institution_rate", "corpus_sizes")},
                      indent=2, default=str))

@@ -12,7 +12,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-GoalType = Literal["supervisor", "collaboration", "job", "feedback"]
+# The embedding model supports exactly these three goals.
+GoalType = Literal["supervisor", "collaboration", "job"]
 UserStage = Literal["student", "early-career", "mid-career", "senior", "industry"]
 CareerStage = Literal["early-career", "mid-career", "senior"]
 OutputLevel = Literal["low", "moderate", "high"]

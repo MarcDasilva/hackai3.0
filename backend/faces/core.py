@@ -36,6 +36,20 @@ def usable(face: dict, min_px: int = MIN_FACE_PX, min_det: float = MIN_DET_SCORE
     return face.get("embedding") is not None and face_px(face) >= min_px and face["det_score"] >= min_det
 
 
+PNG_MAGIC = bytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+JPEG_MAGIC = bytes([0xFF, 0xD8, 0xFF])
+
+
+def image_mime(data: bytes) -> str | None:
+    """'image/png' or 'image/jpeg' from the file's magic bytes, else None. Only these two are
+    accepted; the extension and the browser's content type are not trusted."""
+    if data[:8] == PNG_MAGIC:
+        return "image/png"
+    if data[:3] == JPEG_MAGIC:
+        return "image/jpeg"
+    return None
+
+
 def to_pgvector(v) -> str:
     return "[" + ",".join(f"{float(x):.6f}" for x in v) + "]"
 
