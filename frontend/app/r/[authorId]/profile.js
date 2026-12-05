@@ -106,10 +106,11 @@ function Full({ person: p }) {
   const inferredRole = !(p.role && p.role !== "unknown") && p.role_inferred && p.role_inferred !== "unknown";
   const roleText = inferredRole ? `Likely ${p.role_inferred.replace(/^likely\s+/i, "")}` : p.role !== "unknown" ? p.role : null;
   const rw = useRewind(p);
-  // Rewound fields come from the recompute once it lands; until then today's card stays up, dimmed.
+  // Rewound fields come from the recompute once it lands. Until it succeeds, today's card stays up
+  // and says "as of today" — a past-date tag over today's values would present them as history.
   const c = rw.snap || p;
   const today = rw.rewound ? <AsOf>as of today</AsOf> : null;
-  const then = rw.rewound ? <AsOf>as of {rw.label}</AsOf> : null;
+  const then = rw.snap ? <AsOf>as of {rw.label}</AsOf> : today;
   return (
     <article className="rp" aria-labelledby="rp-name">
       <Masthead person={p}>
@@ -122,10 +123,9 @@ function Full({ person: p }) {
       <section className="rp-band rp-careerband" aria-label="Career">
         <div>
           <p className="rp-career rp-recomputed" aria-busy={rw.loading}>
-            {[
-              p.first_paper_year && `First paper ${p.first_paper_year}`,
-              c.papers != null && `${plural(c.papers, "paper")} (${n(c.papers_last_2y ?? 0)} in the last 2 years)`,
-            ].filter(Boolean).join(" · ")}
+            {p.first_paper_year && `First paper ${p.first_paper_year}`}
+            {p.first_paper_year && c.papers != null && " · "}
+            {c.papers != null && <>{plural(c.papers, "paper")} ({n(c.papers_last_2y ?? 0)} in the last 2 years){then}</>}
             {p.coauthors_per_paper != null && <> · about {n(p.coauthors_per_paper)} <span className="rp-nowrap">co-authors</span> per paper{today}</>}
           </p>
           {p.past_institutions?.length > 0 && (
@@ -193,10 +193,12 @@ function useRewind(p) {
     getAllPapersFor(p.author_id, loaded => setAll(a => ({ ...a, loaded })))
       .then(papers => setAll(a => ({ ...a, papers })), e => setAll(a => ({ ...a, error: e.message })));
   }, [rewound, all.started, p.author_id]);
+  // A failed load keeps `started` set so it is NOT retried in a loop; ONLY Retry clears it.
+  const retry = () => setAll({ papers: null, loaded: 0, error: null, started: false });
 
   const snap = useMemo(() => (rewound && all.papers ? rewind(all.papers, asOf) : null), [rewound, all.papers, asOf]);
   return {
-    year, setYear, thisYear, rewound, snap, label: dateLabel(asOf),
+    year, setYear, thisYear, rewound, snap, retry, label: dateLabel(asOf),
     loading: rewound && !all.papers && !all.error, loaded: all.loaded, error: rewound ? all.error : null, stored: all.papers?.length,
   };
 }
@@ -215,7 +217,7 @@ function Rewind({ p, rw }) {
         {rw.rewound && <button type="button" onClick={() => rw.setYear(rw.thisYear)}>Back to today</button>}
       </div>
       <p className="rp-rewind-note" role="status">
-        {rw.error ? `Could not load papers: ${rw.error}`
+        {rw.error ? <>Could not load papers, so today&apos;s values stay up. <button type="button" onClick={rw.retry}>Retry</button></>
           : rw.loading ? (big ? `Loading papers… ${n(rw.loaded)} of about ${n(p.papers)}` : "Loading papers…")
           // The slim load can hold fewer papers than the card counted; say so rather than look precise.
           : rw.rewound && rw.stored < (p.papers || 0) ? `Recomputed from the ${n(rw.stored)} of ${n(p.papers)} papers loaded into the atlas.`
