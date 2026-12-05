@@ -30,6 +30,8 @@ function hopLabel(hop) {
   }
   // connect.py writes a `similar` hop when a candidate has no joint paper with anyone on the map yet.
   if (hop.type === "similar") return "works on the same problem, no joint paper yet";
+  // faces/web.py writes a `photo` hop when a face in the user's photo matched this researcher.
+  if (hop.type === "photo") return "in a photo with you";
   return hop.type; // find_path never returns another type; show it raw rather than hide it.
 }
 

@@ -93,23 +93,31 @@ create index if not exists researcher_edges_a_prob_idx on researcher_edges (a, p
  * Probability that one hop is a real working link. The ONE definition shared by find_path and the
  * UI — change it here and both agree. same_lab returns null because path search never uses it.
  */
-create or replace function hop_probability(type text, probability numeric, joint_papers int)
+-- The 3-argument version is replaced below; dropping it keeps calls unambiguous.
+drop function if exists hop_probability(text, numeric, int);
+create or replace function hop_probability(type text, probability numeric, joint_papers int, last_joint_year int default null)
 returns numeric
-language sql immutable parallel safe
+language sql stable parallel safe
 as $$
   select case
+    -- A joint paper inside five years is a live working tie: the ask is a formality (Marc, 2026-12-05).
+    when type = 'coauthor' and last_joint_year >= extract(year from current_date) - 5 then 1.0
     when type = 'coauthor' and probability is not null then probability
     -- Crawler formula at 0.2 per joint paper (six authors, no decay): one paper 0.16, three 0.34.
     when type = 'coauthor' then 0.05 + 0.85 * (1 - exp(-0.14 * coalesce(joint_papers, 1)))
-    when type = 'same_department' then 0.15
+    -- Same department, no joint paper: they see each other in the corridor, so the ask nearly always lands.
+    when type = 'same_department' then 0.9
     -- A connector's soft hop: the candidate embeds next to this researcher but has no joint paper yet.
     when type = 'similar' then 0.10
+    -- Seen together in the user's photo (faces/web.py): the stored probability IS the face match's cosine
+    -- similarity, so a surer identification is a surer hop. 0.5 only for a row written without it.
+    when type = 'photo' then coalesce(probability, 0.5)
   end
 $$;
 
 /**
  * The ONLY edges find_path may walk, with hop_probability precomputed into p: every coauthor edge,
- * same_department edges ONLY for pairs with no coauthor edge either way, NEVER same_lab. It exists
+ * same_department edges beside them (the search takes the better of the two), NEVER same_lab. It exists
  * so the search's working set (the two covering indexes, 55 MB against 189 MB for researcher_edges)
  * stays in the 224 MB of shared buffers; cold reads of researcher_edges pushed calls past the 8 s
  * `authenticated` timeout. Rebuilt by refresh_path_edges().
@@ -151,13 +159,12 @@ begin
   truncate path_edges;
   insert into path_edges (a, b, type, p, joint_papers, last_joint_year, supervisor_id, source,
                           evidence_paper_ids, b_name, b_institution)
-  select e.a, e.b, e.type, hop_probability(e.type, e.probability, e.joint_papers), e.joint_papers,
+  select e.a, e.b, e.type, hop_probability(e.type, e.probability, e.joint_papers, e.last_joint_year), e.joint_papers,
          e.last_joint_year, e.supervisor_id, e.source, e.evidence_paper_ids, e.b_name, e.b_institution
   from researcher_edges e
-  where e.type in ('coauthor', 'similar')
-     or (e.type = 'same_department'
-         and not exists (select 1 from researcher_edges c where c.a = e.a and c.b = e.b and c.type = 'coauthor')
-         and not exists (select 1 from researcher_edges c where c.a = e.b and c.b = e.a and c.type = 'coauthor'));
+  -- A pair may carry BOTH a coauthor and a same_department row; find_path keeps the cheaper hop, so an
+  -- old joint paper (p 0.2) never hides a shared corridor today (p 0.9).
+  where e.type in ('coauthor', 'similar', 'same_department');
   get diagnostics n = row_count;
   alter table path_edges add primary key (a, b, type);
   -- INCLUDE makes the search index-only: the frontier never touches the heap once the visibility
@@ -472,10 +479,12 @@ grant execute on function meet(text[], text[]) to anon, authenticated;
 
 /**
  * Writes connector hops ([{a, a_name, b, b_name, b_institution, joint_papers, last_joint_year,
- * evidence_paper_ids, type}], type coauthor or similar, default coauthor) to BOTH researcher_edges
- * (so refresh_path_edges keeps them) and path_edges (so find_path sees them now). Callers put the end
- * nearer the map as `a`: find_path reads an unexpanded node's name off b_name, so every off-map node
- * MUST be the b of some edge. Existing pairs are left alone. Service role ONLY — this writes the graph.
+ * evidence_paper_ids, type, probability}], type coauthor, similar or photo, default coauthor) to BOTH
+ * researcher_edges (so refresh_path_edges keeps them) and path_edges (so find_path sees them now).
+ * `probability` is ONLY for photo edges (the face match similarity); coauthor hops leave it null so
+ * hop_probability derives p from the papers. Callers put the end nearer the map as `a`: find_path reads
+ * an unexpanded node's name off b_name, so every off-map node MUST be the b of some edge. Existing pairs
+ * are left alone. Service role ONLY — this writes the graph.
  */
 create or replace function link_edges(edges jsonb)
 returns int
@@ -486,16 +495,17 @@ declare
   n int;
 begin
   create temp table le on commit drop as
-  select e.a, e.a_name, e.b, e.b_name, e.b_institution, e.joint_papers, e.last_joint_year,
+  select e.a, e.a_name, e.b, e.b_name, e.b_institution, e.joint_papers, e.last_joint_year, e.probability,
          coalesce(e.evidence_paper_ids, '{}') as evidence_paper_ids, coalesce(e.type, 'coauthor') as type
   from jsonb_to_recordset(edges) as e(a text, a_name text, b text, b_name text, b_institution text,
-                                      joint_papers int, last_joint_year int, evidence_paper_ids text[], type text)
+                                      joint_papers int, last_joint_year int, evidence_paper_ids text[], type text,
+                                      probability numeric)
   where e.a <> e.b;
-  insert into researcher_edges (a, b, type, a_name, b_name, b_institution, joint_papers, last_joint_year, source, evidence_paper_ids)
-  select a, b, type, a_name, b_name, b_institution, joint_papers, last_joint_year, 'connector', evidence_paper_ids from le
+  insert into researcher_edges (a, b, type, a_name, b_name, b_institution, joint_papers, last_joint_year, probability, source, evidence_paper_ids)
+  select a, b, type, a_name, b_name, b_institution, joint_papers, last_joint_year, probability, 'connector', evidence_paper_ids from le
   on conflict do nothing;
   insert into path_edges (a, b, type, p, joint_papers, last_joint_year, source, evidence_paper_ids, b_name, b_institution)
-  select a, b, type, hop_probability(type, null, joint_papers), joint_papers, last_joint_year, 'connector',
+  select a, b, type, hop_probability(type, probability, joint_papers), joint_papers, last_joint_year, 'connector',
          evidence_paper_ids, b_name, b_institution from le
   on conflict do nothing;
   get diagnostics n = row_count;
@@ -701,8 +711,9 @@ grant execute on function who(text) to anon, authenticated;
 grant execute on function prospect_graph_signals(text, uuid) to anon, authenticated;
 
 -- /graph: institution coordinates (from OpenAlex's institution geo, loaded once by .context/load-institutions.py)
--- and each researcher's distinct co-author count, the leaderboard's number. Refill coauthors after an edge load:
---   update researchers r set coauthors = c.n from (select a, count(distinct b) n from researcher_edges where type='coauthor' group by a) c where c.a = r.author_id;
+-- and each researcher's count of distinct co-authors who are in the atlas, the leaderboard's number. Refill coauthors after an edge load:
+--   update researchers r set coauthors = c.n from (select e.a, count(distinct e.b) n from researcher_edges e join researchers x on x.author_id = e.b where e.type='coauthor' group by e.a) c where c.a = r.author_id;
+-- Counted ONLY co-authors who are researchers in the atlas themselves (the join), not every name on a paper.
 create table if not exists institutions (
   id      text primary key,
   name    text not null,
@@ -716,3 +727,6 @@ drop policy if exists "public read" on institutions;
 create policy "public read" on institutions for select using (true);
 alter table researchers add column if not exists coauthors int;
 create index if not exists researchers_coauthors_idx on researchers (coauthors desc nulls last);
+-- Name search is `name ilike '%term%'` (researcher-search.js); the trigram index keeps it off a sequential scan.
+create extension if not exists pg_trgm;
+create index if not exists researchers_name_trgm_idx on researchers using gin (name gin_trgm_ops);

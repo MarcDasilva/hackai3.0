@@ -72,10 +72,12 @@ connect.oa_get = fake_oa
 connect.rpc = fake_rpc
 connect.embed_dense = fake_embed
 connect.sb_patch = lambda table, row, **eq: written.append((eq["rank"], row))
+harvested = []
+connect.headshots.harvest = lambda aid, name, pages: harvested.append((aid, name, pages)) or 1
 connect.sb_get = lambda table, **eq: (
     [{"user_id": "u1", "author_id": "ME", "anchor_author_id": None}] if table == "profiles" else
     [{"author_id": eq["author_id"], "embedding": "[1.0, 0.0]"}] if table == "researchers" else
-    [{"user_id": "u1", "rank": 1, "name": "Cand", "profile": {"name": "Cand", "openalex_id": "C", "institution": "MEE", "topics": ["hearing"], "summary": "hearing"}},
+    [{"user_id": "u1", "rank": 1, "name": "Cand", "profile": {"name": "Cand", "openalex_id": "C", "institution": "MEE", "topics": ["hearing"], "summary": "hearing", "homepage": "https://mee.edu/cand"}, "source_urls": ["https://openalex.org/C"]},
      {"user_id": "u1", "rank": 2, "name": "Direct", "profile": {"name": "Direct", "openalex_id": "D", "topics": ["hearing"], "summary": "hearing"}},
      {"user_id": "u1", "rank": 3, "name": "Soft", "profile": {"name": "Soft", "openalex_id": "E", "topics": ["hearing"], "summary": "hearing"}},
      {"user_id": "u1", "rank": 4, "name": "Far", "profile": {"name": "Far", "openalex_id": "F", "topics": ["battery"], "summary": "battery"}},
@@ -105,4 +107,6 @@ assert far["connector"] is None and far["path"] is None and "F" not in links
 assert onmap["connector"] == [] and "M1" not in links and onmap["path"]
 assert sum(1 for c in calls if c[0] == "find_path") == 4
 assert [r for r, _ in written] == [1, 2, 3, 4, 5] and set(written[0][1]) == {"author_id", "nearest", "connector", "path", "path_p"}
+# Headshots only for a routed candidate with an author id AND a page; the homepage is read first.
+assert harvested == [("C", "Cand", ["https://mee.edu/cand", "https://openalex.org/C"])], harvested
 print("ok")

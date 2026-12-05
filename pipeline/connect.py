@@ -9,6 +9,10 @@ query; this script embeds ONLY the candidate text, through the SAME model at EMB
 query for which of them are the nearest researchers or one map hop from them. If none, one level of off-map
 coauthors is scored by the same embedding and expanded. If still none, a soft `similar` hop to the nearest
 researcher, so the user is always told whom to ask. Hops are written by link_edges, then find_path routes.
+
+The same run fills the face gallery: for each linked candidate, headshots.py scrapes the pages graph.py
+found and embeds them with the face model on Modal (login: `cd backend && uv run modal token new` in the
+workspace that deployed `prospect-faces`). A user's group photo matched against them is a `photo` hop.
 """
 import json
 import math
@@ -21,6 +25,7 @@ import httpx
 from langchain_core.runnables import RunnableLambda
 from langgraph.graph import END, START, StateGraph
 
+import headshots
 from graph import EMBED_URL, sb_get, _sb  # also puts backend/ on sys.path
 from embedding.stored_profiles import render_stored  # noqa: E402  the format researchers.embedding was built from
 
@@ -267,6 +272,22 @@ def route(state: State) -> State:
     return {"routed": [route_one(state["source"], c) for c in state["connected"]]}
 
 
+def faces(state: State) -> State:
+    """Headshots for every candidate with an author id and a page: the face gallery grows with the links.
+    Sequential like route: the model has two containers and each image is one call."""
+    for c in state["routed"]:
+        p = c["profile"]
+        if c["author_id"] and (p.get("homepage") or c.get("source_urls")):
+            try:
+                n = headshots.harvest(c["author_id"], p["name"], [p.get("homepage"), *(c.get("source_urls") or [])])
+            except Exception as e:  # ponytail: a bad page never fails the run; the gallery is best effort
+                print(f"headshots failed for {c['name']}:", e, file=sys.stderr)
+                n = 0
+            if n:
+                print(f"headshots: {c['name']}: {n} stored")
+    return {}
+
+
 def write(state: State) -> State:
     for c in state["routed"]:
         sb_patch("candidates", {k: c[k] for k in ("author_id", "nearest", "connector", "path", "path_p")},
@@ -276,7 +297,7 @@ def write(state: State) -> State:
 
 def build():
     g = StateGraph(State)
-    steps = [("load", load), ("match", match), ("connect", connect), ("route", route), ("write", write)]
+    steps = [("load", load), ("match", match), ("connect", connect), ("route", route), ("faces", faces), ("write", write)]
     for name, fn in steps:
         g.add_node(name, fn)
     g.add_edge(START, steps[0][0])

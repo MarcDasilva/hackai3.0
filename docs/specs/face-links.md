@@ -16,8 +16,8 @@ This replaces the build spec's "facial recognition is out of scope" line for thi
 | Model on Modal (`faces/modal_faces.py`) | Deployed as `prospect-faces` |
 | Supabase schema (`faces/supabase_faces.sql`) | Applied and verified |
 | HTTP endpoints (`faces/web.py`) | Local FastAPI app; tested end to end (see Test results) |
-| Researcher gallery | Empty; the scraper does not collect headshots yet |
-| Path search | Does not read `user_links` yet |
+| Researcher gallery | Filled by `connect.py` (`pipeline/headshots.py`): the pages graph.py found for each linked candidate are scraped for a portrait and embedded. Empty until a run has candidates with a homepage |
+| Path search | A match is also a `photo` edge (`link_edges`, p = the match similarity) when the user has an author id, so `find_path` routes through it |
 | Dashboard upload screen | Not built; test with local images |
 | Match threshold | 0.45, provisional (see Test results) |
 
@@ -141,8 +141,12 @@ Only the model runs on Modal; it holds no secrets and knows nothing about Supaba
    `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` from `backend/.env` (or the environment), plus the
    optional `FACE_ALLOWED_ORIGINS` (default `http://localhost:3000`) and `FACE_*` thresholds.
 3. The API reaches the model through `modal.Cls.from_name("prospect-faces", "Faces")`, so whoever
-   runs it needs a Modal login in the workspace that deployed it: join the workspace (Starter
-   includes 3 seats), then `uv run modal token new`.
+   runs it needs a Modal login in the workspace that deployed it: accept the invite, then
+   `uv run modal token new` and pick that workspace, not a personal one. With several profiles,
+   `uv run modal profile list` and `uv run modal profile activate <workspace>`. Check with
+   `uv run python -c "import modal; print(len(modal.Cls.from_name('prospect-faces','Faces')().sample_faces.remote()), 'faces')"`,
+   which prints 6 faces; "app not found" means the wrong workspace. The same login serves
+   `pipeline/connect.py`, whose `faces` step fills the gallery and skips with a hint without it.
 
 Both endpoints take a multipart `file` and `Authorization: Bearer <Supabase access token>`.
 `POST /self` stores the user's reference face (exactly one face required). `POST /photos` returns
