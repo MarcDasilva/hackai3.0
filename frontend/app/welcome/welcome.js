@@ -446,7 +446,7 @@ function CandidateCard({ data, sources }) {
       {data.suggestions?.length > 0 && (
         <ol className="candidate-ideas">{data.suggestions.map((s, i) => <li key={i}><strong>{s.title}</strong> {s.why}</li>)}</ol>
       )}
-      <p className="candidate-source">{sources?.openalex ? "From your OpenAlex record" : "From your documents"}{sources?.model ? ", read by Claude." : ". Set ANTHROPIC_API_KEY for the CV reading and suggestions."}</p>
+      <p className="candidate-source">{sources?.openalex ? "From your OpenAlex record" : "From your documents"}{sources?.model ? ", read by Claude." : ". Set OPENROUTER_API_KEY for the CV reading and suggestions."}</p>
     </section>
   );
 }
