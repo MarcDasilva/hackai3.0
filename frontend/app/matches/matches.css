@@ -30,7 +30,7 @@
 .mt-figure:hover .mt-idle, .mt-figure[aria-pressed="true"] .mt-idle { opacity: 0; }
 .mt-figure:hover .mt-still img { transform: translateY(-4px); }
 /* The still fades the moment the live figure mounts, so the swap reads as the same figure waking up. */
-.mt-still[data-alive] img { opacity: 0; }
+.mt-figure[aria-pressed="true"] .mt-still[data-alive] img { opacity: 0; } /* outranks the pressed-state happy still above */
 /* The stage frames the whole figure on a taller canvas than the head-and-shoulders still; keep it inside the slot. */
 .mt-live { position: absolute; inset: 0; }
 .mt-live canvas { width: 100% !important; height: 100% !important; }
