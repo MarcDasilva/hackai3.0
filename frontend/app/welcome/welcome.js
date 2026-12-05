@@ -42,7 +42,7 @@ export default function Welcome() {
       .then(([s, a]) => { setSelf(pickOf(s)); setAnchor(pickOf(a)); })
       .catch(e => setStatus(e.message))
       .finally(() => setReady(true));
-  }, [loading, session, profile, leaving]);
+  }, [loading, session, profile, leaving, error]);
 
   const canContinue = Boolean(self || anchor) && name.trim() !== "" && !busy;
 
@@ -64,7 +64,7 @@ export default function Welcome() {
     }
   }
 
-  if (error && !profile) return <p className="welcome-wait" role="alert">Your profile could not be loaded, so nothing is shown here to avoid overwriting it. <a href="/welcome">Try again</a>.</p>;
+  if (error && !profile) return <p className="welcome-wait" role="alert">Your profile could not be loaded, so nothing is shown here to avoid overwriting it. <a href={edit ? "/welcome?edit=1" : "/welcome"}>Try again</a>.</p>;
   if (!ready) return <p className="welcome-wait" role="status">Loading…</p>;
 
   return (
