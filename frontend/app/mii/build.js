@@ -95,6 +95,8 @@ export const HAIR = {
   "fringe": [{ yFront: 0.27, ySide: -0.1, yBack: -0.55, thick: 0.08 }],
   "curtains": [{ yFront: 0.22, ySide: -0.2, yBack: -0.6, dip: 0.32, thick: 0.08 }],
 };
+/** Eye half-extents [x, y, z] in head units. Tall oval; the stage scales from these when blinking. */
+export const EYE = [0.105, 0.2, 0.06];
 export const FLOOR = -4.2; // world y of the torso base before g.position.y is applied
 
 export function buildFigure(person, finish = FINISHES[0]) {
@@ -106,7 +108,7 @@ export function buildFigure(person, finish = FINISHES[0]) {
   const g = new T.Group(), add = (o) => { g.add(o); return o; };
   add(sphere(head, [1, 1, 1]));
   add(mesh(torsoGeo(), body, [1, 1, 0.6]));
-  for (const side of [-1, 1]) add(sphere(ink, [0.12, 0.17, 0.06], onHead(side * 0.33, 0.05)));
+  for (const side of [-1, 1]) { const eye = add(sphere(ink, EYE, onHead(side * 0.33, 0.05))); eye.userData.eye = true; }
 
   const F = new Set(person.features), hair = F.has("grey-hair") ? grey : ink;
   // Hair: every named style is a smooth shell (see HAIR). Add-ons below ride on a crop crown.
