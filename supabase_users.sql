@@ -93,15 +93,20 @@ create index if not exists researcher_edges_a_prob_idx on researcher_edges (a, p
  * Probability that one hop is a real working link. The ONE definition shared by find_path and the
  * UI — change it here and both agree. same_lab returns null because path search never uses it.
  */
-create or replace function hop_probability(type text, probability numeric, joint_papers int)
+-- The 3-argument version is replaced below; dropping it keeps calls unambiguous.
+drop function if exists hop_probability(text, numeric, int);
+create or replace function hop_probability(type text, probability numeric, joint_papers int, last_joint_year int default null)
 returns numeric
-language sql immutable parallel safe
+language sql stable parallel safe
 as $$
   select case
+    -- A joint paper inside five years is a live working tie: the ask is a formality (Marc, 2026-12-05).
+    when type = 'coauthor' and last_joint_year >= extract(year from current_date) - 5 then 1.0
     when type = 'coauthor' and probability is not null then probability
     -- Crawler formula at 0.2 per joint paper (six authors, no decay): one paper 0.16, three 0.34.
     when type = 'coauthor' then 0.05 + 0.85 * (1 - exp(-0.14 * coalesce(joint_papers, 1)))
-    when type = 'same_department' then 0.15
+    -- Same department, no joint paper: they see each other in the corridor, so the ask nearly always lands.
+    when type = 'same_department' then 0.9
     -- A connector's soft hop: the candidate embeds next to this researcher but has no joint paper yet.
     when type = 'similar' then 0.10
   end
@@ -151,7 +156,7 @@ begin
   truncate path_edges;
   insert into path_edges (a, b, type, p, joint_papers, last_joint_year, supervisor_id, source,
                           evidence_paper_ids, b_name, b_institution)
-  select e.a, e.b, e.type, hop_probability(e.type, e.probability, e.joint_papers), e.joint_papers,
+  select e.a, e.b, e.type, hop_probability(e.type, e.probability, e.joint_papers, e.last_joint_year), e.joint_papers,
          e.last_joint_year, e.supervisor_id, e.source, e.evidence_paper_ids, e.b_name, e.b_institution
   from researcher_edges e
   where e.type in ('coauthor', 'similar')
