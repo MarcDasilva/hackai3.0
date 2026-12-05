@@ -101,6 +101,7 @@ html[data-intro] { --intro: 1; }
   position: relative; isolation: isolate; container-type: inline-size;
   --side-distance: min(17vw, max(0px, calc((100cqw - var(--diameter)) / 2 - 2px)));
   --copy-gap: clamp(20px, 3vw, 48px);
+  --tour-scale: .7; /* settled globe size as a fraction of --diameter; globe.js reads it for the shrink */
   --frame-inset: calc(50vw - 50cqw);
   --lift: calc((100svh - var(--diameter)) / 2);
 }
@@ -125,8 +126,8 @@ html[data-intro] { --intro: 1; }
 .tour-stop { min-height: 100svh; display: flex; align-items: center; padding-block: calc(var(--diameter) / 2 + var(--copy-gap)); }
 .tour-stop:nth-child(even) { justify-content: flex-end; }
 .feature-copy {
-  /* Equal gutters from the viewport edge and the settled globe's rim. */
-  width: calc(50% + var(--side-distance) - var(--diameter) / 2 + var(--frame-inset) - 2 * var(--copy-gap));
+  /* Equal gutters from the viewport edge and the settled (scaled) globe's rim. */
+  width: calc(50% + var(--side-distance) - var(--diameter) * var(--tour-scale) / 2 + var(--frame-inset) - 2 * var(--copy-gap));
   margin-inline: calc(var(--copy-gap) - var(--frame-inset));
   display: flex; flex-direction: column; align-items: center; text-align: center; pointer-events: auto;
 }
@@ -275,9 +276,33 @@ body:has(.avatar-stage) .dither-field { display: none; }
   color: inherit;
   transform: translateY(2.4em);
 }
+/* Same ink wordmark and orange mark as the dock, larger, with the hero title's ink-to-orange dither on the word. */
 .waterfront .brand {
   position: absolute; z-index: 1; bottom: clamp(12px, 1.5vw, 24px); left: 50%; transform: translateX(-50%);
-  color: #fff; font-size: clamp(28px, 4vw, 60px); gap: .25em;
-  -webkit-text-stroke: 1.5px #000; paint-order: stroke fill;
+  color: var(--ink); font-size: clamp(28px, 4vw, 60px); gap: .25em;
 }
-.waterfront .brand svg { width: .98em; height: .98em; color: inherit; }
+.waterfront .brand .word { display: grid; justify-items: center; margin-bottom: -.22em; }
+.waterfront .brand .word > span { grid-area: 1 / 1; padding: 0 .08em .22em; }
+.waterfront .brand .under { color: var(--orange); }
+.waterfront .brand .word span:not(.under) {
+  mask-image: linear-gradient(to bottom, black 42%, transparent 100%), var(--dither);
+  mask-repeat: no-repeat, repeat;
+}
+.waterfront .brand svg { width: .98em; height: .98em; }
+
+/* /avatar/figure — the felt figures on paper, same captions as the orb. */
+body:has(.avatar-stage.figure) { background: var(--paper); color: var(--ink); }
+/* The stage wrapper is pinned to its cell: a percent height inside a 1fr track feeds back and grows without bound. */
+.avatar-stage.figure > div:first-child, .figure-sheet figure { position: relative; }
+.avatar-stage.figure .figure-wrap { position: absolute; inset: 0; }
+.avatar-stage.figure .figure-stage { display: block; width: 100%; height: 100%; }
+.figure-sheet { display: grid; grid-template-columns: repeat(6, 1fr); min-height: 0; }
+.figure-sheet figure { margin: 0; min-height: 0; }
+.figure-sheet .figure-wrap { bottom: 30px; }
+.figure-sheet figcaption { position: absolute; left: 0; right: 0; bottom: 8px; font: 400 10px/1.4 var(--mono); letter-spacing: .115em; text-transform: uppercase; color: var(--orange); text-align: center; }
+.figure-pick { display: flex; gap: 6px; justify-content: center; margin-top: 18px; }
+.figure-pick label { cursor: pointer; }
+.figure-pick input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.figure-pick img { display: block; border-radius: 50%; background: #eef0ea; border: 1px solid var(--line); transition: transform .2s ease-out; }
+.figure-pick label:hover img { transform: translateY(-3px); }
+.figure-pick label:has(input:checked) img { box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--orange); }

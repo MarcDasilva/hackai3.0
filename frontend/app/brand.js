@@ -6,14 +6,17 @@ const globeLines = (
   </>
 );
 
-export default function Brand({ outlined = false }) {
+// gradient: the hero-title treatment — an orange copy under the dither-masked ink copy, both in one grid cell.
+// Styles live under .waterfront .brand .word in globals.css.
+export default function Brand({ gradient = false }) {
   return (
     <a className="brand" href="/" aria-label="Prospect home">
       <svg aria-hidden="true" viewBox="0 0 32 32" width="29" height="29" fill="none" stroke="currentColor" strokeWidth="1.6">
-        {outlined && <g stroke="#000" strokeWidth="2.2">{globeLines}</g>}
         {globeLines}
       </svg>
-      <span>prospect</span>
+      {gradient
+        ? <span className="word"><span className="under" aria-hidden="true">prospect</span><span>prospect</span></span>
+        : <span>prospect</span>}
     </a>
   );
 }

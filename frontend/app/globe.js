@@ -86,18 +86,23 @@ export default function Globe({ children }) {
     }
 
     function paint() {
-      const { bounds, height, diameter, shift, lift, columns, centers } = geometry;
+      const { bounds, height, diameter, shift, lift, columns, centers, tourScale } = geometry;
       const leg = Math.min(Math.floor(progress), centers.length - 1);
       const ease = (1 - Math.cos(Math.PI * (progress - leg))) / 2;
       const side = leg === 0 ? ease : (leg % 2 ? 1 : -1) * (1 - 2 * ease);
       const settled = leg === 0 ? ease : 1;
       const middle = bounds.left + bounds.width / 2;
+      // ONE shrink on the way to the first stop, then the size holds for every stop after it. lift centres a
+      // FULL-size globe in the viewport, so the shrunken one needs half the lost diameter added to sit centred.
+      const scale = 1 - (1 - tourScale) * settled;
+      const radius = diameter / 2 * scale;
+      const top = (lift + diameter / 2 * (1 - scale)) * settled;
       const stageY = Math.min(Math.max(scrollY, bounds.top), bounds.bottom - height);
-      const y = stageY + lift * settled + diameter / 2;
+      const y = stageY + top + radius;
       let x = middle + shift * side;
       if (!stacked.matches) {
         // Move around the copy using the actual circular rim and a 16px gutter.
-        const clearance = diameter / 2 + 16;
+        const clearance = radius + 16;
         for (const [index, box] of columns.entries()) {
           const dy = Math.max(0, box.top - y, y - box.bottom);
           if (dy >= clearance) continue;
@@ -105,7 +110,7 @@ export default function Globe({ children }) {
           x = index % 2 === 0 ? Math.max(x, box.right + dx) : Math.min(x, box.left - dx);
         }
       }
-      frame.style.transform = `translate3d(${x - middle}px,${lift * settled}px,0)`;
+      frame.style.transform = `translate3d(${x - middle}px,${top}px,0) scale(${scale})`; // origin is top centre, set in layout()
       camera.current.degrees = 100 * settled + 155 * progress;
       camera.current.tilt = 16 * clamp(scrollY / height);
       if (!camera.current.playing && scrollY + height >= bounds.top && scrollY < bounds.bottom) camera.current.redraw?.();
@@ -138,6 +143,7 @@ export default function Globe({ children }) {
       request = 0;
       scrollY = window.scrollY;
       frame.style.removeProperty("transform");
+      frame.style.transformOrigin = "50% 0"; // scale about the top so the globe keeps its top edge while shrinking
       if (!motion.matches) {
         camera.current.degrees = camera.current.tilt = 0;
         camera.current.redraw?.();
@@ -152,6 +158,7 @@ export default function Globe({ children }) {
       geometry = {
         bounds: { left: rect.left, width: rect.width, top: rect.top + scrollY, bottom: rect.bottom + scrollY },
         height, diameter: frame.offsetWidth, shift: end.m41, lift: end.m42,
+        tourScale: Number(getComputedStyle(stage).getPropertyValue("--tour-scale")) || 1,
         centers: chapters.map(chapter => {
           const box = chapter.getBoundingClientRect();
           return box.top + scrollY + (box.height - height) / 2;

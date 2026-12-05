@@ -1,34 +1,197 @@
-/* /welcome — builds on .login-card in globals.css */
-.welcome-stage { align-items: start; padding-top: clamp(24px, 6vh, 72px); }
-.welcome-card { width: min(100%, 440px); gap: 18px; }
-.welcome-card .introduction { margin-bottom: 4px; }
+/* /welcome — the figure in the middle, four floating glass cards around it. */
+/* Full viewport height pulled up behind the header so the figure sits at the TRUE screen centre, not the centre of what is left below the header. */
+.welcome-stage { min-height: 100svh; margin-top: -84px; padding: 0; } /* 84px = the sticky masthead (14px padding + 56px dock + 14px) */
 .welcome-wait { color: var(--muted); font-size: 14px; }
 
-.figure-picker { margin: 0; padding: 0; border: 0; min-width: 0; }
-.figure-picker legend { padding: 0; margin-bottom: 10px; font-size: 13px; color: var(--muted); }
-.figure-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px 4px; }
-.welcome-card .figure-grid label {
-  position: relative; display: grid; justify-items: center; gap: 4px; cursor: pointer;
-  font-size: 11px; color: var(--muted);
-}
-.figure-grid input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
-.figure-grid img {
-  display: block; border-radius: 50%; background: #eef0ea; border: 1px solid var(--line);
-  transition: transform .2s ease-out;
-}
-.figure-grid label:hover img { transform: translateY(-3px); }
-.figure-grid label:has(input:checked) { color: var(--ink); }
-.figure-grid label:has(input:checked) img { box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--orange); }
-.figure-grid label:has(input:focus-visible) img { outline: 2px solid var(--orange); outline-offset: 5px; }
+/* Fixed centre track: an auto track stretches to fill and pushes the side cards to the edges. */
+.welcome-scene { display: grid; grid-template-columns: minmax(200px, 280px) 600px minmax(200px, 280px); justify-content: center; gap: clamp(14px, 2vw, 28px); align-items: center; width: 100%; }
+/* Each column's items are fit-content and hug the figure's side of the track, so the two columns mirror and a
+   margin moves a card the same distance on either side. A stretched block ignores justify and shifts its neighbours. */
+/* ONE fixed track: an auto track grows to the widest margin box, which slides every end-aligned card outward by
+   exactly the margin meant to push the middle ones out. */
+.welcome-side { display: grid; grid-template-columns: 100%; gap: clamp(18px, 3vh, 34px); align-content: center; justify-items: end; }
+.welcome-side > * { width: fit-content; }
+.welcome-side:last-child { justify-items: start; }
+/* A slight bow around the figure: the first and last item in each column sit at the track's inner edge, the ones
+   between step out. Margins, not transforms — the pop animation owns transform on these wrappers. */
+.welcome-side:first-child > :not(:first-child, :last-child) { margin-right: 40px; }
+.welcome-side:last-child > :not(:first-child, :last-child) { margin-left: 40px; }
+/* Measured, not derived: the perspective projection lands the right column ~14px further from its arrow than the
+   left column is from its own. Nudge the column, not the cards, so the arch margins stay mirrored. */
+.welcome-side:last-child { position: relative; left: -14px; }
 
-/* The ONE motion on this page: the figures settle into the grid in reading order. */
-@keyframes figure-in { from { opacity: 0; transform: translateY(10px) scale(.92); } }
-.figure-grid label { animation: figure-in .36s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(var(--i) * 32ms); }
+.welcome-center { display: grid; justify-items: center; text-align: center; gap: 10px; width: min(100%, 600px); }
+.welcome-center h1 { font: 500 clamp(36px, 4vw, 56px)/1 var(--display); letter-spacing: -.06em; margin: 0; }
+/* The selector: glass arrows either side of the figure, same glass as the dock. */
+/* The picker is as wide as its three parts, not the column: a stretched middle track would re-centre the avatar
+   and push the arrows back out whatever their margins. */
+/* The picker is the avatar square; the arrows hang off it absolutely, so they sit the SAME distance either side of
+   the figure. They overlap the canvas edges, which are empty: the figure stands in the middle of its square. */
+.welcome-picker { position: relative; width: 420px; max-width: 100%; margin: 0 auto; }
+.welcome-picker > .welcome-enter { position: absolute; top: calc(50% - 28px); z-index: 1; }
+.welcome-picker > .welcome-enter:first-child { left: -4px; }
+.welcome-picker > .welcome-enter:last-child { right: -4px; }
+.welcome-avatar { width: 420px; max-width: 100%; aspect-ratio: 1; margin: 0 auto; }
+.figure-stage { display: block; width: 100%; height: 100%; }
+.welcome-arrow { transition: transform .2s ease-out; }
+.welcome-arrow .glass-surface__content { padding: 0; }
+.welcome-arrow button { width: 100%; height: 100%; border: 0; background: none; cursor: pointer; }
+.welcome-arrow:has(button:hover) { transform: scale(1.08); }
+.welcome-arrow--prev:has(button:active) { transform: translateX(-4px); }
+.welcome-arrow--next:has(button:active) { transform: translateX(4px); }
+.welcome-arrow:has(button:focus-visible) { outline: 2px solid var(--orange); outline-offset: 6px; }
+.welcome-figure-name { margin: -8px 0 0; font: 400 11px/1.4 var(--mono); letter-spacing: .115em; text-transform: uppercase; color: var(--ink); }
+.welcome-figure-name i { font-style: normal; color: var(--muted); margin-left: 10px; }
+
+.welcome-field { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.welcome-field input { font: 400 15px var(--body); color: var(--ink); background: transparent; border: 0; border-bottom: 1px solid #a8afa3; padding: 6px 0; outline: 0; min-width: 0; }
+.welcome-field input:focus, .welcome-field select:focus, .welcome-field textarea:focus { border-bottom-color: var(--orange); }
+.welcome-field select, .welcome-field textarea { font: 400 15px var(--body); color: var(--ink); background: transparent; border: 0; border-bottom: 1px solid #a8afa3; padding: 6px 0; outline: 0; min-width: 0; border-radius: 0; }
+.welcome-field textarea { resize: none; line-height: 1.4; }
+.welcome-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.welcome-name input { font: 400 15px var(--body); color: var(--ink); background: transparent; border: 0; border-bottom: 1px solid #a8afa3; padding: 8px 0; outline: 0; }
+.welcome-name input:focus { border-bottom-color: var(--orange); }
+.welcome-continue { display: inline-flex; align-items: center; gap: 10px; margin-top: 6px; padding: 11px 20px; border: 0; border-radius: 999px; background: var(--ink); color: var(--paper); font: inherit; cursor: pointer; transition: background .2s; }
+.welcome-continue:hover { background: var(--orange); }
+.welcome-continue span { transition: transform .18s; }
+.welcome-continue:hover span { transform: translateX(3px); }
+.welcome-continue:disabled { opacity: .5; cursor: not-allowed; background: var(--ink); }
+.welcome-continue[aria-busy="true"] { cursor: progress; }
+
+/* Each card drifts on its own phase; the ONE ambient motion on the page besides the figure. */
+/* Three layers: drift (bob and a slow sway), tilt (toward the cursor, set by Card), and the glass slab with its
+   own depth shadow. Perspective sits on the drift wrapper so neighbours do not share one vanishing point. */
+@keyframes welcome-drift {
+  0%, 100% { transform: translateY(0) rotate(0); }
+  33% { transform: translateY(-10px) rotate(.4deg); }
+  66% { transform: translateY(-4px) rotate(-.3deg); }
+}
+.welcome-float { perspective: 900px; animation: welcome-drift 9s ease-in-out infinite; animation-delay: calc(var(--phase) * -2.25s); }
+/* Resting angle: every slab faces the figure a little, so one side face is ALWAYS in view, cursor or not. */
+/* Resting angle follows the arch: the end cards, furthest out, turn most toward the figure; the ones that step
+   in sit nearly square. Negative turns the right (inner) face toward the viewer. */
+.welcome-side:first-child .welcome-tilt { --base-y: -22deg; }
+.welcome-side:last-child .welcome-tilt { --base-y: -22deg; }
+.welcome-side:first-child > :not(:first-child, :last-child) .welcome-tilt { --base-y: -7deg; }
+.welcome-side:last-child > :not(:first-child, :last-child) .welcome-tilt { --base-y: -7deg; }
+.welcome-tilt { transform: rotateX(calc(8deg + var(--tilt-x, 0deg))) rotateY(calc(var(--base-y, 0deg) + var(--tilt-y, 0deg))); transform-style: preserve-3d; transition: transform .4s cubic-bezier(.2, .7, .2, 1); }
+/* Under the cursor, or holding keyboard focus, a card squares up and comes forward so its fields are easy to hit. */
+.welcome-tilt:is(:hover, :focus-within) { transform: translateZ(24px); }
+.welcome-tilt:is(:hover, :focus-within) .slab-sheen { background-position: 50% 0; }
+/* The slab is geometry, not shading: the glass is the front face, .slab-back sits --depth behind it and the four
+   edges are rotated 90° into the gap. Edges stop short of the corners by the front's radius so they do not poke
+   past the rounded outline. The back shows THROUGH the glass, which is what makes the front read as thick. */
+.welcome-slab { --depth: 34px; --r: 22px; position: relative; transform-style: preserve-3d; }
+.welcome-glass { box-shadow: none; transform: translateZ(var(--depth)); }
+.slab-back, .slab-edge, .slab-sheen { position: absolute; display: block; backface-visibility: hidden; }
+.slab-back { inset: 0; border-radius: var(--r); background: rgb(236 233 224 / 92%); }
+/* Specular sweep over the front: a bright band whose position follows the tilt, so the face reads as polished. */
+.slab-sheen { inset: 0; border-radius: var(--r); pointer-events: none; transform: translateZ(calc(var(--depth) + 1px));
+  background: linear-gradient(115deg, transparent 0 32%, rgb(255 255 255 / 55%) 46%, rgb(255 255 255 / 18%) 52%, transparent 62% 100%);
+  background-size: 260% 100%; background-position: var(--sheen, 50%) 0; transition: background-position .6s cubic-bezier(.2, .7, .2, 1); }
+/* NO blend mode on the sheen: it would isolate the slab and the glass's backdrop-filter would see only grey. */
+/* Edges are polished glass: a hard highlight line along the outer rim, falling to a cooler tone toward the back. */
+.slab-edge { background: linear-gradient(rgb(255 255 255 / 95%) 0 8%, rgb(255 255 255 / 55%) 30%, rgb(214 210 200 / 90%) 100%); }
+.slab-left, .slab-right { background: linear-gradient(90deg, rgb(255 255 255 / 95%) 0 8%, rgb(255 255 255 / 55%) 30%, rgb(214 210 200 / 90%) 100%); }
+.slab-right { background: linear-gradient(-90deg, rgb(255 255 255 / 95%) 0 8%, rgb(255 255 255 / 55%) 30%, rgb(214 210 200 / 90%) 100%); }
+.slab-bottom { background: linear-gradient(0deg, rgb(255 255 255 / 95%) 0 8%, rgb(255 255 255 / 55%) 30%, rgb(200 196 186 / 90%) 100%); }
+.slab-top, .slab-bottom { left: var(--r); right: var(--r); height: var(--depth); }
+.slab-left, .slab-right { top: var(--r); bottom: var(--r); width: var(--depth); }
+.slab-top { top: 0; transform-origin: top; transform: rotateX(-90deg) translateZ(0); }
+.slab-bottom { bottom: 0; transform-origin: bottom; transform: rotateX(90deg); }
+.slab-left { left: 0; transform-origin: left; transform: rotateY(90deg); }
+.slab-right { right: 0; transform-origin: right; transform: rotateY(-90deg); }
+
+.welcome-glass .glass-surface__content { display: grid; gap: 12px; padding: 20px 22px; align-content: start; text-align: left; }
+.welcome-glass h2 { margin: 0; font: 500 20px/1 var(--display); letter-spacing: -.04em; }
+.welcome-drop { display: grid; gap: 6px; cursor: pointer; }
+.welcome-drop input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.welcome-drop strong { font: 500 20px/1 var(--display); letter-spacing: -.04em; }
+.welcome-drop span { font-size: 13px; line-height: 1.45; color: var(--muted); }
+.welcome-drop span::after { content: " Click to choose files."; color: var(--orange); }
+.welcome-drop ul { margin: 4px 0 0; padding: 0; list-style: none; font: 400 12px/1.5 var(--mono); color: var(--ink); }
+/* Connector slabs: a 4 x 2 grid in the right column, the same 280px width as the cards above it. Each cell is a
+   Card, so slab geometry, sheen and cursor tilt come from the rules above; only size and depth are set here. */
+.connector-grid { display: grid; grid-template-columns: repeat(4, 60px); gap: 13px; width: 280px; justify-content: space-between; }
+.connector-grid .welcome-float { animation-delay: calc(var(--phase) * -1.1s); }
+.connector-grid .welcome-slab { --depth: 18px; }
+.connector-glass .glass-surface__content { padding: 0; display: block; }
+.connector { width: 60px; height: 60px; border: 0; border-radius: inherit; background: none; padding: 0; cursor: pointer; color: var(--brand); display: grid; place-items: center; position: relative; transition: transform .18s ease-out; }
+.connector svg { width: 72%; height: 72%; fill: currentColor; display: block; }
+.connector:hover, .connector[aria-pressed="true"] { transform: scale(1.1); }
+.connector[data-linked]::after { content: ""; position: absolute; right: 3px; top: 3px; width: 9px; height: 9px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--paper); }
+.connector:focus-visible { outline: 2px solid var(--orange); outline-offset: 3px; }
+.connector-input { display: grid; gap: 4px; width: min(100%, 300px); font-size: 13px; color: var(--muted); text-align: left; }
+.connector-input input { font: 400 15px var(--body); color: var(--ink); background: transparent; border: 0; border-bottom: 1px solid #a8afa3; padding: 8px 0; outline: 0; min-width: 0; }
+.connector-input input:focus { border-bottom-color: var(--orange); }
+@media (prefers-reduced-motion: reduce) { .connector { transition: none; } }
+
+/* Chat phase: the side cards go, the centre column takes the width, the figure's bubble label rides the canvas. */
+.welcome-scene--chat { grid-template-columns: 1fr; justify-items: center; }
+.figure-wrap { position: relative; width: 100%; height: 100%; }
+/* Position and tilt come from avatar-stage.js every frame (inline transform); the pop-in lives on the inner
+   surface so the CSS animation never fights that transform. */
+.figure-bubble { position: absolute; left: 50%; top: 20%; transform: translate(-50%, -50%); pointer-events: none; transform-style: preserve-3d; will-change: transform, left, top; }
+.figure-bubble > .glass-surface { animation: bubble-in .5s cubic-bezier(.34, 1.56, .64, 1) both; transform-origin: 15% 115%; }
+.figure-bubble .glass-surface__content { padding: 14px 18px; }
+.figure-bubble p { margin: 0; font: 400 14px/1.4 var(--body); color: var(--ink); text-align: center; animation: line-in .4s cubic-bezier(.34, 1.56, .64, 1) both; }
+@keyframes bubble-in { from { opacity: 0; transform: scale(.6); } }
+@keyframes line-in { from { opacity: 0; transform: translateY(6px) scale(.94); } }
+/* NOT .welcome-glass: that class drops the frame for the floating cards, and the chat box keeps its glass edge. */
+.welcome-chat { margin-top: -18px; animation: chat-in .5s cubic-bezier(.2, .7, .2, 1) .35s both; }
+@keyframes chat-in { from { opacity: 0; transform: translateY(14px); } }
+/* The glass surface IS the composer: toolbar on top, text area under it, nothing else in the box. */
+.welcome-chat .glass-surface__content { display: grid; grid-template-columns: minmax(0, 1fr); justify-content: stretch; justify-items: stretch; gap: 2px; padding: 10px 12px 12px; text-align: left; }
+.welcome-chat textarea { font: 400 15px/1.45 var(--body); color: var(--ink); background: transparent; border: 0; outline: 0; resize: none; padding: 6px 6px 2px; min-height: 30px; max-height: 140px; field-sizing: content; }
+.welcome-chat textarea::placeholder { color: #8a9087; }
+.composer-bar { display: flex; align-items: center; gap: 4px; }
+.composer-bar svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.composer-icon, .composer-model, .composer-send { display: inline-flex; align-items: center; justify-content: center; height: 32px; border: 0; border-radius: 10px; background: none; color: var(--muted); font: 400 13px var(--body); cursor: pointer; transition: background .15s, color .15s; }
+.composer-icon { width: 32px; }
+.composer-model { gap: 4px; padding: 0 8px; margin-right: auto; }
+.composer-model svg { width: 14px; height: 14px; }
+.composer-icon:hover, .composer-model:hover { background: rgb(36 41 34 / .07); color: var(--ink); }
+.composer-send { width: 32px; border-radius: 50%; background: var(--ink); color: var(--paper); }
+.composer-send:hover { background: var(--orange); }
+.composer-send:disabled { background: rgb(36 41 34 / .18); color: var(--paper); cursor: default; }
+.welcome-chat .welcome-continue { justify-self: center; margin: 4px 0; }
+/* Candidate profile inside the glass: the same label/value rhythm as the researcher card. */
+.candidate { display: grid; gap: 10px; padding: 6px 6px 2px; font-size: 13px; line-height: 1.45; color: var(--ink); }
+.candidate-summary { margin: 0; font-size: 14px; }
+.candidate dl { margin: 0; display: grid; gap: 5px; }
+.candidate-row { display: grid; grid-template-columns: 84px 1fr; gap: 10px; }
+.candidate-row dt { font: 400 11px/1.6 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.candidate-row dd { margin: 0; display: grid; gap: 2px; }
+.candidate-ideas { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+.candidate-ideas strong { font-weight: 500; }
+.candidate-source, .candidate-note { margin: 0; font-size: 12px; color: var(--muted); }
+.candidate-note { padding: 6px; }
+
+/* Entrance. The figure pops first (a scale spring in avatar-stage.js); everything else follows in --enter order.
+   `backwards` fill only: once a pop ends the element's normal transform (tilt, hover) must take over again. */
+/* The pop runs on a plain wrapper outside the glass and the 3D slab, and it animates TRANSFORM ONLY. Opacity (or a
+   will-change for it) on any ancestor makes that ancestor a backdrop root: the glass then samples only what is inside
+   it — its own frost — and renders flat grey with the displacement fringes showing as red and blue lines. */
+@keyframes welcome-pop { from { transform: translateY(26px) scale(0); } 60% { transform: translateY(-5px) scale(1.03); } to { transform: none; } }
+@keyframes welcome-fade { from { opacity: 0; } }
+.welcome-center h1 { animation: welcome-fade .6s ease-out .25s backwards; }
+.welcome-enter { display: block; animation: welcome-pop .65s cubic-bezier(.22, .9, .3, 1) backwards; animation-delay: calc(.65s + var(--enter, 0) * .16s); }
+.welcome-continue { animation: welcome-pop .7s cubic-bezier(.22, .9, .3, 1) backwards; animation-delay: calc(.65s + var(--enter, 0) * .16s); }
+
 @media (prefers-reduced-motion: reduce) {
-  .figure-grid label { animation: none; }
-  .figure-grid img { transition: none; }
+  .welcome-chat, .figure-bubble > .glass-surface, .figure-bubble p { animation: none; }
+  .welcome-float, .welcome-enter, .welcome-continue, .welcome-center h1 { animation: none; }
+  .welcome-tilt, .slab-sheen { transition: none; }
+  .welcome-arrow { transition: none; }
+}
+@media (max-width: 1100px) {
+  .welcome-scene { grid-template-columns: 1fr; }
+  .welcome-side, .welcome-side:last-child { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); justify-items: center; }
+  .welcome-center { order: -1; }
 }
 
-.welcome-card .welcome-continue { justify-self: end; }
-.welcome-card .welcome-continue:disabled { cursor: not-allowed; background: var(--ink); }
-.welcome-card .welcome-continue[aria-busy="true"] { cursor: progress; }
+/* The landing horizon, mirrored and pinned to the foot of the page: brightest at the bottom edge, gone by mid-page.
+   The mirror would reverse the field's scroll, so ascii-field.js passes drift=-1 to keep it rising. */
+.gradient-ascii-container.ascii-field--bottom { position: fixed; top: auto; bottom: -14svh; height: 58svh; transform: scaleY(-1); /* sits partly below the fold */
+  mask-image: linear-gradient(to bottom, rgb(0 0 0 / .9) 0%, #000 40%, transparent 100%); }

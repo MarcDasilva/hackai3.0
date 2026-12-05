@@ -35,7 +35,7 @@ void main() {
   float f = fbm(q + vec2(t, -t * .6) + .35 * fbm(q * 1.4 - t));
   f = smoothstep(.22, .78, f);
   float tone = floor(f * 2. + bayer8(gl_FragCoord.xy) - .5 + .5) / 2.;
-  gl_FragColor = vec4(vec3(.70, .40, .27), tone * .2);
+  gl_FragColor = vec4(vec3(.72, .40, .26), tone * .36);
 }`;
 
   const gl = canvas.getContext("webgl", { premultipliedAlpha: false, antialias: false, depth: false });

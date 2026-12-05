@@ -16,6 +16,17 @@ create table if not exists profiles (
   created_at       timestamptz not null default now(),
   check (author_id is not null or anchor_author_id is not null)
 );
+-- /welcome no longer asks whether the user is in the atlas or who they work with: a profile may hold NEITHER id
+-- until the candidate step matches an author by chance, so the original check has to go. Run once on existing DBs.
+alter table profiles drop constraint if exists profiles_check;
+alter table profiles add column if not exists email text;
+-- Self-reported at /welcome: where they work, their stage, where they are, and interests in their own words.
+alter table profiles add column if not exists institution text, add column if not exists department text,
+  add column if not exists career_stage text, add column if not exists city text, add column if not exists interests text;
+-- Answers from the /welcome figure's three questions ({field, reach, goal}); written as the user types, read nowhere yet.
+alter table profiles add column if not exists onboarding jsonb;
+-- The candidate profile built at /welcome from uploads, links and OpenAlex (see frontend/app/api/candidate/route.js).
+alter table profiles add column if not exists candidate jsonb;
 
 create table if not exists saved (
   user_id    uuid not null references auth.users on delete cascade,
@@ -26,12 +37,34 @@ create table if not exists saved (
   primary key (user_id, kind, author_id)
 );
 
+/**
+ * Output of pipeline/graph.py: the ranked researchers found on the web for one user, each a
+ * `researchers`-shaped object in `profile` (same column names, unknowns null, signal vocabulary
+ * students yes/no/unknown, openings text/'unknown', upcoming_talk text/'none'). A run REPLACES the
+ * user's rows, so rank is dense from 1. These people are NOT in `researchers` yet; the later
+ * network-integration step reads from here.
+ */
+create table if not exists candidates (
+  user_id     uuid not null references auth.users on delete cascade,
+  rank        int  not null,
+  name        text not null,
+  score       numeric,          -- cosine against the user's text under the embedding in use
+  profile     jsonb not null,
+  source_urls text[] not null default '{}',
+  run_at      timestamptz not null default now(),
+  primary key (user_id, rank)
+);
+
 alter table profiles enable row level security;
 alter table saved enable row level security;
+alter table candidates enable row level security;
 drop policy if exists "own profile" on profiles;
 drop policy if exists "own saved" on saved;
+drop policy if exists "own candidates" on candidates;
 create policy "own profile" on profiles for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 create policy "own saved"   on saved    for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+-- Read-only for the user; ONLY the pipeline's service key writes.
+create policy "own candidates" on candidates for select using (auth.uid() = user_id);
 
 -- Edge lookups from either end; the primary key already covers a.
 create index if not exists researcher_edges_b_prob_idx on researcher_edges (b, probability desc);
@@ -50,6 +83,8 @@ as $$
     -- Crawler formula at 0.2 per joint paper (six authors, no decay): one paper 0.16, three 0.34.
     when type = 'coauthor' then 0.05 + 0.85 * (1 - exp(-0.14 * coalesce(joint_papers, 1)))
     when type = 'same_department' then 0.15
+    -- A connector's soft hop: the candidate embeds next to this researcher but has no joint paper yet.
+    when type = 'similar' then 0.10
   end
 $$;
 
@@ -100,7 +135,7 @@ begin
   select e.a, e.b, e.type, hop_probability(e.type, e.probability, e.joint_papers), e.joint_papers,
          e.last_joint_year, e.supervisor_id, e.source, e.evidence_paper_ids, e.b_name, e.b_institution
   from researcher_edges e
-  where e.type = 'coauthor'
+  where e.type in ('coauthor', 'similar')
      or (e.type = 'same_department'
          and not exists (select 1 from researcher_edges c where c.a = e.a and c.b = e.b and c.type = 'coauthor')
          and not exists (select 1 from researcher_edges c where c.a = e.b and c.b = e.a and c.type = 'coauthor'));
@@ -131,8 +166,9 @@ begin
 end $$;
 
 /**
- * Fewest-hops path from `source` to `target`, and among paths of that length the one with the
- * highest product of hop_probability. Row step 0 is the source with the via_* columns null; row
+ * Path from `source` to `target` with the lowest cost, cost being the summed -ln(hop_probability)
+ * plus hop_penalty per hop; with look_further 0 only the first meeting layer is searched, which makes
+ * it the fewest-hops path with the best product. Row step 0 is the source with the via_* columns null; row
  * step n is the node reached at hop n with the edge that reached it, and `probability` is that
  * edge's hop_probability (the same number the search used). No rows means no route within
  * max_hops. `exclude` drops nodes as intermediates so the UI can ask for alternatives.
@@ -163,7 +199,8 @@ end $$;
  * round; freezing nodes at first reach removes that case. The demo does not need exact optimality.
  */
 create or replace function find_path(
-  source text, target text, max_hops int default 4, exclude text[] default '{}', fanout int default 1000
+  source text, target text, max_hops int default 4, exclude text[] default '{}', fanout int default 1000,
+  look_further int default 0
 )
 returns setof find_path_step
 language plpgsql volatile security invoker
@@ -171,6 +208,11 @@ set search_path = public, pg_temp
 as $$
 declare
   early_floor constant numeric := 0;
+  -- Each extra ask costs this much on top of its -ln p: a hop at p = 0.7 is free of penalty in effect,
+  -- so a four-hop chain of strong ties can beat a three-hop chain with one weak link. The path page
+  -- still shows the plain product.
+  hop_penalty constant float8 := 0.36;
+  met int := 0;
   blocked text[];
   depth int[] := array[0, 0];   -- layers grown so far: [1] from the source, [2] from the target
   sd int;                        -- side grown this round: 0 = source, 1 = target
@@ -247,9 +289,15 @@ begin
     select f.node, f.hops + b.hops into meet, len
     from fp_best f join fp_best b on b.side = 1 and b.node = f.node
     where f.side = 0
-    order by f.hops + b.hops, f.cost + b.cost
+    order by f.cost + b.cost + hop_penalty * (f.hops + b.hops)
     limit 1;
-    exit when meet is not null;
+    -- The first meeting layer holds the fewest-hop routes; `look_further` extra rounds let a longer
+    -- route with a lower penalised cost show up. Nodes stay frozen at first reach, so this is still
+    -- not exact; the pipeline (service role, 300 s) asks for 1, the UI (8 s) keeps 0.
+    if meet is not null then
+      met := met + 1;
+      exit when met > look_further;
+    end if;
     analyze fp_best;
   end loop;
 
@@ -305,7 +353,129 @@ end;
 $$;
 
 grant execute on function hop_probability(text, numeric, int) to anon, authenticated;
-grant execute on function find_path(text, text, int, text[], int) to anon, authenticated;
+grant execute on function find_path(text, text, int, text[], int, int) to anon, authenticated;
+
+
+-- Network integration (pipeline/connect.py): the connector from a web-found candidate, who is off the
+-- map, to the map. The embedding is the map-wide search: every researcher carries one (same model as the
+-- candidate text), nearest_researchers finds where a candidate belongs in one query, meet checks for a
+-- real coauthor link into that neighbourhood, link_edges writes the hops, find_path routes from the user.
+-- On the candidate row: author_id (OpenAlex), nearest [{author_id, name, institution, similarity}],
+-- connector (people from the candidate to the first on-map researcher), path (find_path rows), path_p.
+create extension if not exists vector with schema extensions;
+-- JEREMY FILLS THIS COLUMN with his model, one vector per researcher, over the text
+-- "{name}. {institution}. {department}. {topics joined}. {venues joined}. {five recent paper titles}";
+-- connect.py embeds the candidate side with the same model through EMBED_URL and compares against it.
+-- 1536 is a placeholder dimension: if his model differs, alter the type and rebuild the index below
+-- BEFORE loading. The HNSW index is NOT optional: embeddings live in TOAST, and a brute-force scan over
+-- 5.7k of them took 86 s cold on this instance against 85 ms indexed. set_embeddings() is the bulk loader.
+alter table researchers add column if not exists embedding extensions.vector(1536);
+create index if not exists researchers_embedding_idx on researchers using hnsw (embedding extensions.vector_cosine_ops);
+alter table candidates add column if not exists author_id text;
+alter table candidates add column if not exists nearest   jsonb;
+alter table candidates add column if not exists connector jsonb;
+alter table candidates add column if not exists path      jsonb;
+alter table candidates add column if not exists path_p    numeric;
+
+/** Bulk write of embeddings: [{author_id, v: [..]}], 50 rows per call keeps a request under a minute. Service role ONLY. */
+create or replace function set_embeddings(rows jsonb)
+returns int
+language plpgsql volatile security invoker
+set search_path = public, extensions
+as $$
+declare
+  n int;
+begin
+  update researchers r set embedding = (e.v)::text::extensions.vector
+  from jsonb_to_recordset(rows) as e(author_id text, v jsonb)
+  where r.author_id = e.author_id;
+  get diagnostics n = row_count;
+  return n;
+end;
+$$;
+revoke execute on function set_embeddings(jsonb) from public, anon, authenticated;
+
+/** The k researchers whose embedding is closest to q (cosine), never anyone in `exclude`. */
+create or replace function nearest_researchers(q extensions.vector(1536), k int default 5, exclude text[] default '{}')
+returns table (author_id text, name text, institution text, similarity float8)
+language sql stable
+set search_path = public, extensions
+as $$
+  select r.author_id, r.name, r.institution, 1 - (r.embedding <=> q)
+  from researchers r
+  where r.embedding is not null and r.author_id <> all(exclude)
+  order by r.embedding <=> q
+  limit k
+$$;
+grant execute on function nearest_researchers(extensions.vector, int, text[]) to anon, authenticated;
+
+/** Which of `ids` are on the map: an expanded researcher or the far end of any path edge. */
+create or replace function graph_members(ids text[])
+returns setof text
+language sql stable parallel safe
+set search_path = public
+as $$
+  select author_id from researchers where author_id = any(ids)
+  union
+  select distinct b from path_edges where b = any(ids)
+$$;
+grant execute on function graph_members(text[]) to anon, authenticated;
+
+/**
+ * Where a candidate's coauthors touch the targets' neighbourhood: a coauthor who IS a target (hops 0,
+ * p 1) or who shares a path edge with one (hops 1, that edge's p). Best first. ONE query replaces a
+ * level of graph expansion: the targets' coauthors are already in path_edges.
+ */
+create or replace function meet(coauthors text[], targets text[])
+returns table (node text, target text, hops int, p numeric)
+language sql stable
+set search_path = public
+as $$
+  select t, t, 0, 1::numeric from unnest(targets) t where t = any(coauthors)
+  union all
+  select case when e.a = any(coauthors) then e.a else e.b end,
+         case when e.a = any(coauthors) then e.b else e.a end, 1, e.p
+  from path_edges e
+  where (e.a = any(coauthors) and e.b = any(targets))
+     or (e.b = any(coauthors) and e.a = any(targets))
+  order by 3, 4 desc
+$$;
+grant execute on function meet(text[], text[]) to anon, authenticated;
+
+/**
+ * Writes connector hops ([{a, a_name, b, b_name, b_institution, joint_papers, last_joint_year,
+ * evidence_paper_ids, type}], type coauthor or similar, default coauthor) to BOTH researcher_edges
+ * (so refresh_path_edges keeps them) and path_edges (so find_path sees them now). Callers put the end
+ * nearer the map as `a`: find_path reads an unexpanded node's name off b_name, so every off-map node
+ * MUST be the b of some edge. Existing pairs are left alone. Service role ONLY — this writes the graph.
+ */
+create or replace function link_edges(edges jsonb)
+returns int
+language plpgsql volatile security invoker
+set search_path = public
+as $$
+declare
+  n int;
+begin
+  create temp table le on commit drop as
+  select e.a, e.a_name, e.b, e.b_name, e.b_institution, e.joint_papers, e.last_joint_year,
+         coalesce(e.evidence_paper_ids, '{}') as evidence_paper_ids, coalesce(e.type, 'coauthor') as type
+  from jsonb_to_recordset(edges) as e(a text, a_name text, b text, b_name text, b_institution text,
+                                      joint_papers int, last_joint_year int, evidence_paper_ids text[], type text)
+  where e.a <> e.b;
+  insert into researcher_edges (a, b, type, a_name, b_name, b_institution, joint_papers, last_joint_year, source, evidence_paper_ids)
+  select a, b, type, a_name, b_name, b_institution, joint_papers, last_joint_year, 'connector', evidence_paper_ids from le
+  on conflict do nothing;
+  insert into path_edges (a, b, type, p, joint_papers, last_joint_year, source, evidence_paper_ids, b_name, b_institution)
+  select a, b, type, hop_probability(type, null, joint_papers), joint_papers, last_joint_year, 'connector',
+         evidence_paper_ids, b_name, b_institution from le
+  on conflict do nothing;
+  get diagnostics n = row_count;
+  drop table le;
+  return n;
+end;
+$$;
+revoke execute on function link_edges(jsonb) from public, anon, authenticated;
 
 -- Populate on first apply; re-applying rebuilds it, which is cheap (~470k rows).
 select refresh_path_edges();

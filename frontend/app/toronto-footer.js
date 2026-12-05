@@ -11,7 +11,7 @@ export default function TorontoFooter() {
         <div className="skyline-print" role="img" aria-label="The CN Tower and downtown Toronto seen across Lake Ontario, rendered in ASCII from a photograph.">
           <pre aria-hidden="true">{skyline.join("\n")}</pre>
         </div>
-        <Brand outlined />
+        <Brand gradient />
       </div>
     </footer>
   );

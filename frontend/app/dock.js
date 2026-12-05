@@ -4,6 +4,7 @@ import { useState } from "react";
 import Brand from "./brand";
 import GlassSurface from "./glass/GlassSurface";
 import { Figure } from "./figure";
+import { signInWithGoogle } from "./google-login";
 import { supabase } from "./supabase";
 import { useSession } from "./use-session";
 
@@ -42,7 +43,8 @@ export default function Dock() {
             <>
               <a href="/#features">Features</a>
               <a className="external" href="https://github.com/MarcDasilva/hackai3.0">GitHub <span aria-hidden="true">↗</span></a>
-              <a className="login" href="/login">Log in</a>
+              {/* Same Google hop as the hero button. The href stays as the no-JS and OAuth-failure fallback: the password page. */}
+              <a className="login" href="/login" onClick={async e => { e.preventDefault(); if (await signInWithGoogle()) window.location.assign("/login"); }}>Log in</a>
             </>
           )}
         </nav>

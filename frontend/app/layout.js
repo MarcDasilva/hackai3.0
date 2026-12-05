@@ -1,6 +1,6 @@
 import localFont from "next/font/local";
 import "./globals.css";
-import AsciiField from "./ascii-field";
+import DitherField from "./dither-field";
 
 const chillax = localFont({
   src: "./fonts/Chillax-Variable.woff2",
@@ -18,13 +18,13 @@ const synonym = localFont({
 
 export const metadata = {
   title: "Prospect — A research atlas",
-  description: "Trace the people, papers and collaborations that connect the research world.",
+  description: "Your collaborations, your field, your next introduction.",
 };
 
 export default function RootLayout({ children }) {
   return (
     <html lang="en" className={chillax.variable + " " + synonym.variable}>
-      <body><AsciiField />{children}</body>
+      <body><DitherField />{children}</body>
     </html>
   );
 }

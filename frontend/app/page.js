@@ -1,3 +1,4 @@
+import AsciiField from "./ascii-field";
 import Dock from "./dock";
 import Globe from "./globe";
 import GoogleLogin from "./google-login";
@@ -9,11 +10,12 @@ export default function Home() {
       <main id="atlas" className="shell">
         <Dock />
         <section className="atlas" aria-labelledby="atlas-title">
+          <AsciiField />
           <div className="title-block">
             <noscript><style>{"html { --intro: 1 }"}</style></noscript>
             <h1 id="atlas-title"><span className="under" aria-hidden="true">prospect</span><span>prospect</span></h1>
             <div className="summary">
-              <p className="introduction">Trace the people, papers and collaborations that shape the world of research.</p>
+              <p className="introduction">Your collaborations, your field, your next introduction.</p>
             </div>
             <GoogleLogin />
           </div>

@@ -97,6 +97,17 @@ export async function upsertProfile(row) {
   return fail(await supabase.from("profiles").upsert(row).select().single());
 }
 
+/** Patch columns on an existing row (the /welcome chat writes `onboarding` after the row exists). */
+export async function updateProfile(userId, patch) {
+  return fail(await supabase.from("profiles").update(patch).eq("user_id", userId));
+}
+
+/** Shift+P on /welcome: drop the user's rows so the one-time setup can be run again. Auth user stays. */
+export async function resetUser(userId) {
+  fail(await supabase.from("saved").delete().eq("user_id", userId));
+  fail(await supabase.from("profiles").delete().eq("user_id", userId));
+}
+
 export async function listSaved(userId) {
   return fail(await supabase.from("saved").select("kind,author_id,label,created_at").eq("user_id", userId).order("created_at", { ascending: false }));
 }

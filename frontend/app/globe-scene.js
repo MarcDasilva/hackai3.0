@@ -24,20 +24,6 @@ const landmarks = cities.map(({ name }) => (
   <g key={name}>
     <circle r="3.6" opacity=".14" />
     <circle r="1.8" />
-    {(name === "Princeton" || name === "Nairobi") && (
-      <text
-        x="5"
-        y="7"
-        fontFamily="monospace"
-        fontSize="6"
-        fill="#585b50"
-        stroke="#f9faf6"
-        strokeWidth="3"
-        paintOrder="stroke"
-      >
-        {name.toUpperCase()}
-      </text>
-    )}
   </g>
 ));
 const movingSignals = signals.map((_, i) => <circle key={i} r="1.25" />);
@@ -46,9 +32,6 @@ const glyph = (text, size) => <text fontFamily="ui-monospace, Menlo, monospace" 
 const asciiLandmarks = cities.map(({ name }) => (
   <g key={name}>
     {glyph("@", 9)}
-    {(name === "Princeton" || name === "Nairobi") && (
-      <text x="6" y="7" fontFamily="monospace" fontSize="6" fill="#dc552b">{name.toUpperCase()}</text>
-    )}
   </g>
 ));
 const asciiSignals = signals.map((_, i) => <g key={i}>{glyph("*", 7)}</g>);

@@ -8,17 +8,22 @@ import { useSession } from "./use-session";
 // Hero sign-in. Supabase owns the OAuth hop (its /auth/v1/authorize endpoint sends the user on to Google),
 // so the Google provider MUST be enabled in the Supabase dashboard and the site origin listed under
 // redirect URLs — otherwise Supabase bounces back with "provider is not enabled" or to its default site URL.
+/** Starts the Google hop; resolves with the error (if any) instead of throwing so callers pick their own fallback. */
+export async function signInWithGoogle() {
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider: "google",
+    // /atlas sends a user with no profiles row on to /welcome, same as the password form does.
+    options: { redirectTo: `${window.location.origin}/atlas` },
+  });
+  return error;
+}
+
 export default function GoogleLogin() {
   const { session } = useSession();
   const [failed, setFailed] = useState(false);
 
   async function signIn() {
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: "google",
-      // /atlas sends a user with no profiles row on to /welcome, same as the password form does.
-      options: { redirectTo: `${window.location.origin}/atlas` },
-    });
-    if (error) setFailed(true);
+    if (await signInWithGoogle()) setFailed(true);
   }
 
   // Logged-in visitors (and the pre-hydration render, where the session is still unknown) see nothing here;

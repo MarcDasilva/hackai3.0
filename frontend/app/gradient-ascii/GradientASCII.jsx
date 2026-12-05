@@ -47,6 +47,7 @@ uniform int uCount;
 uniform float uScale;
 uniform float uSoftness;
 uniform float uFlow;
+uniform float uDrift; // +1 scrolls the warp up the frame, -1 down — a host that mirrors the canvas passes -1
 uniform vec2 uSeed;
 uniform vec4 uTrail[24];
 uniform float uRadius;
@@ -154,8 +155,8 @@ void main() {
   float time = uTime;
   vec2 q = p / uScale;
   vec2 warp = vec2(
-    noise(q * 1.6 + uSeed + vec2(0.0, time * 0.3)),
-    noise(q * 1.6 + uSeed.yx + vec2(4.3, -time * 0.24))
+    noise(q * 1.6 + uSeed + vec2(0.0, time * 0.3 * uDrift)),
+    noise(q * 1.6 + uSeed.yx + vec2(4.3, -time * 0.24 * uDrift))
   ) - 0.5;
   q += warp * uFlow * (uShape == 3 ? 0.04 : 0.18);
   float order = 0.0;
@@ -433,6 +434,7 @@ const GradientASCII = ({
   softness = 0.5,
   scale = 1,
   flow = 0.5,
+  drift = 1,
   speed = 1,
   gradientOpacity = 0.9,
   grain = 0.08,
@@ -465,6 +467,7 @@ const GradientASCII = ({
     softness: clamp(softness, 0, 1),
     scale: clamp(scale, 0.4, 2.5),
     flow: clamp(flow, 0, 2),
+    drift: drift < 0 ? -1 : 1,
     speed: Math.max(0, speed),
     gradientOpacity: clamp(gradientOpacity, 0, 1),
     grain: clamp(grain, 0, 0.4),
@@ -642,6 +645,7 @@ const GradientASCII = ({
       gl.uniform1f(fu.uScale, s.scale);
       gl.uniform1f(fu.uSoftness, s.softness);
       gl.uniform1f(fu.uFlow, s.flow);
+      gl.uniform1f(fu.uDrift, s.drift);
       gl.uniform2f(fu.uSeed, s.variation * 3.17, s.variation * 1.91);
       gl.uniform4fv(fu.uTrail, trailData);
       gl.uniform1f(fu.uRadius, s.scrambleRadius);

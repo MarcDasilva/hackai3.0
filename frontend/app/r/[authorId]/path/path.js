@@ -27,6 +27,8 @@ function hopLabel(hop) {
     const year = hop.lastYear ? (n === 1 ? `, in ${hop.lastYear}` : `, last in ${hop.lastYear}`) : "";
     return `co-authored ${n} paper${n === 1 ? "" : "s"}${year}`;
   }
+  // connect.py writes a `similar` hop when a candidate has no joint paper with anyone on the map yet.
+  if (hop.type === "similar") return "works on the same problem, no joint paper yet";
   return hop.type; // find_path never returns another type; show it raw rather than hide it.
 }
 
