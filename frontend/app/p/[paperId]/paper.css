@@ -1,0 +1,41 @@
+/* /p/[paperId]: one paper and the people on it. Same editorial grid as the profile. */
+.pp { max-width: 1120px; margin: 0 auto; padding: clamp(28px, 6vh, 64px) 0 96px; }
+.pp-quiet { max-width: 1120px; margin: 64px auto; color: var(--muted); font-size: 14px; }
+.pp h1 { max-width: 24ch; margin: 0 0 18px; font: 500 clamp(32px, 4.6vw, 60px)/1 var(--display); letter-spacing: -.05em; text-wrap: balance; }
+.pp-facts { display: flex; flex-wrap: wrap; gap: 4px 0; margin: 0; color: var(--muted); font-size: 15px; }
+/* Trailing dot, so a wrapped line never STARTS with a separator. */
+.pp-facts span:not(:last-child)::after { content: "·"; margin: 0 10px; }
+.pp-doi { display: inline-flex; gap: 6px; margin-top: 12px; font: 13px var(--mono); text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 4px; }
+.pp-doi:hover { text-decoration-color: var(--ink); }
+.pp-doi span { transition: transform .18s; }
+.pp-doi:hover span { transform: translate(2px, -2px); }
+
+.pp-band { margin-top: 34px; padding-top: 26px; border-top: 1px solid var(--line); }
+.pp h2 { display: flex; align-items: baseline; gap: 10px; margin: 0 0 16px; font: 500 21px/1.1 var(--display); letter-spacing: -.035em; }
+.pp h2 span { font: 12px var(--mono); color: var(--muted); }
+.pp-abstract { max-width: 70ch; margin: 0; font-size: 16px; line-height: 1.6; }
+
+.pp-authors { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0 32px; margin: 0; padding: 0; list-style: none; }
+.pp-authors li { border-bottom: 1px solid var(--line); }
+.pp-authors a { display: grid; grid-template-columns: 40px 1fr; column-gap: 14px; align-items: center; min-height: 64px; padding: 11px 0; }
+.pp-authors img, .pp-dot { grid-row: span 2; width: 40px; height: 40px; border-radius: 50%; }
+.pp-authors img { background: #eef0ea; border: 1px solid var(--line); transition: transform .2s ease-out; }
+/* Not expanded by the crawler: no figure is drawn for them on the paper, just an outline. */
+.pp-dot { border: 1px dashed var(--muted); }
+.pp-authors a:hover img { transform: translateY(-3px); }
+.pp-authors a:hover .pp-name { text-decoration: underline; text-underline-offset: 3px; }
+.pp-name { font: 500 16px/1.2 var(--display); letter-spacing: -.02em; }
+.pp-stub .pp-name { font: 13px var(--mono); letter-spacing: 0; color: var(--muted); }
+.pp-inst { color: var(--muted); font-size: 13px; }
+
+/* Signature motion: the title sets once on first paint. */
+@media (prefers-reduced-motion: no-preference) {
+  .pp h1 { animation: pp-set .4s cubic-bezier(.2, .7, .25, 1) both; }
+}
+@keyframes pp-set {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pp-authors a:hover img, .pp-doi:hover span { transform: none; }
+}

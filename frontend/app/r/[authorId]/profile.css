@@ -1,0 +1,114 @@
+/* /r/[authorId]: researcher profile. Editorial grid on the dither paper; orange ONLY on Find my path. */
+.rp { max-width: 1120px; margin: 0 auto; padding: clamp(28px, 6vh, 64px) 0 96px; }
+.rp h2 { margin: 0 0 14px; font: 500 21px/1.1 var(--display); letter-spacing: -.035em; }
+.rp-quiet { margin: 0; color: var(--muted); font-size: 14px; }
+.shell > .rp-quiet { max-width: 1120px; margin: 64px auto; }
+
+.rp-mast { display: grid; grid-template-columns: auto 1fr; gap: clamp(18px, 3vw, 36px); align-items: center; padding-bottom: 34px; }
+.rp-figure { display: block; width: clamp(80px, 9vw, 112px); height: auto; aspect-ratio: 1; border-radius: 50%; background: #eef0ea; border: 1px solid var(--line); }
+.rp-who h1 { margin: 0 0 10px; font: 500 clamp(42px, 6.4vw, 84px)/.95 var(--display); letter-spacing: -.065em; text-wrap: balance; }
+.rp-inst { margin: 0; font-size: 17px; }
+.rp-role, .rp-note { display: flex; align-items: center; gap: 10px; margin: 6px 0 0; color: var(--muted); font-size: 15px; }
+.rp-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+.rp-path, .rp-save, .rp-more {
+  display: inline-flex; align-items: center; gap: 10px; padding: 10px 19px; border-radius: 999px;
+  font: 400 15px var(--body); cursor: pointer; transition: background .2s, color .2s, border-color .2s;
+}
+.rp-path { background: var(--orange); color: var(--paper); }
+.rp-path:hover { background: var(--ink); }
+.rp-path span { transition: transform .18s; }
+.rp-path:hover span { transform: translateX(3px); }
+.rp-save, .rp-more { border: 1px solid var(--ink); background: transparent; color: var(--ink); }
+.rp-save:hover, .rp-more:hover { background: var(--ink); color: var(--paper); }
+.rp-save[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+.rp-save:disabled, .rp-more:disabled { opacity: .55; cursor: progress; }
+
+/* Inferred values are NEVER shown as fact (spec anti-goal); the tag carries the rule in its title. */
+.rp-inferred {
+  display: inline-block; padding: 2px 6px; border: 1px dashed #a8afa3; border-radius: 3px;
+  font: 400 10px/1.2 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); cursor: help;
+}
+
+.rp-band { padding: 26px 0; border-top: 1px solid var(--line); }
+.rp-career { margin: 0; font: 400 clamp(19px, 2vw, 25px)/1.3 var(--display); letter-spacing: -.02em; }
+.rp-past { display: flex; flex-wrap: wrap; gap: 6px 24px; margin: 14px 0 0; padding: 0; list-style: none; color: var(--muted); font-size: 14px; }
+.rp-past span { font: 12px var(--mono); }
+.rp-nowrap { white-space: nowrap; }
+
+/* Rewind (M5). The slider is ink, not orange — orange stays on Find my path ALONE. */
+.rp-careerband { display: grid; grid-template-columns: 1fr minmax(220px, 280px); gap: 20px clamp(28px, 5vw, 72px); align-items: start; }
+.rp-rewind { display: grid; gap: 8px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 4px; background: var(--paper); }
+.rp-rewind label { font: 500 17px var(--display); letter-spacing: -.02em; }
+.rp-rewind input { width: 100%; margin: 4px 0; accent-color: var(--ink); cursor: pointer; }
+.rp-rewind-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.rp-rewind output { font: 13px var(--mono); }
+.rp-rewind button { padding: 0; border: 0; border-bottom: 1px solid #a8afa3; background: none; color: var(--muted); font-size: 13px; cursor: pointer; }
+.rp-rewind button:hover { color: var(--ink); border-color: var(--ink); }
+.rp-rewind-note { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.rp-rewind-note:empty { display: none; }
+.rp .rp-asof {
+  display: inline-block; margin-left: 10px; padding: 2px 6px; border: 1px solid var(--line); border-radius: 3px; vertical-align: middle;
+  font: 400 10px/1.2 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); white-space: nowrap;
+}
+.rp-past li:has(> .rp-asof) .rp-asof { margin-left: 0; }
+/* Recomputed values stay on screen, dimmed, while the papers load — no layout jump. */
+.rp-recomputed { transition: opacity .2s ease-out; }
+.rp-recomputed[aria-busy="true"] { opacity: .4; }
+
+.rp-tags { display: grid; grid-template-columns: 3fr 2fr; gap: 28px; }
+.rp-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.rp-chips li { padding: 5px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); font-size: 14px; }
+
+.rp-signals { display: grid; grid-template-columns: repeat(4, 1fr); margin: 0; border: 1px solid var(--line); border-radius: 4px; background: var(--paper); }
+.rp-signals > div { padding: 16px 18px 18px; }
+.rp-signals > div + div { border-left: 1px solid var(--line); }
+.rp-signals dt { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+.rp-signals dd { margin: 10px 0 0; font: 450 34px/1 var(--display); letter-spacing: -.04em; }
+
+.rp-split { display: grid; grid-template-columns: 7fr 5fr; gap: clamp(28px, 5vw, 72px); padding-top: 26px; border-top: 1px solid var(--line); }
+.rp-papers { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
+.rp-papers li { display: grid; gap: 3px; }
+.rp-papers a { font-size: 16px; line-height: 1.35; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 4px; transition: text-decoration-color .2s; }
+.rp-papers a:hover { text-decoration-color: var(--ink); }
+.rp-papers span { color: var(--muted); font-size: 13px; }
+.rp-all { margin-top: 24px; }
+.rp-all h3 { display: flex; align-items: baseline; gap: 10px; margin: 8px 0 14px; font: 500 17px var(--display); letter-spacing: -.02em; }
+.rp-all h3 span { font: 12px var(--mono); color: var(--muted); }
+.rp-all .rp-more { margin-top: 18px; }
+
+/* Stub mode: the list stands alone under the masthead. */
+.rp > .rp-collab { max-width: 620px; padding-top: 26px; border-top: 1px solid var(--line); }
+.rp-collab ul { margin: 0; padding: 0; list-style: none; }
+.rp-collab li + li { border-top: 1px solid var(--line); }
+.rp-collab a { display: grid; grid-template-columns: 40px 1fr; column-gap: 14px; align-items: center; padding: 11px 0; }
+.rp-collab img { grid-row: span 3; border-radius: 50%; background: #eef0ea; border: 1px solid var(--line); transition: transform .2s ease-out; }
+.rp-collab a:hover img { transform: translateY(-3px); }
+.rp-collab a:hover .rp-c-name { text-decoration: underline; text-underline-offset: 3px; }
+/* Not expanded by the crawler: same row, dashed figure, as on the atlas orbit. */
+.rp-collab .rp-unexpanded img { border: 1px dashed var(--muted); }
+.rp-c-name { font: 500 16px/1.2 var(--display); letter-spacing: -.02em; }
+.rp-c-inst { color: var(--muted); font-size: 13px; }
+.rp-c-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font: 12px var(--mono); }
+.rp-supervised { padding: 1px 6px; border: 1px solid var(--ink); border-radius: 3px; color: var(--ink); }
+
+/* Signature motion: the figure settles into the masthead once, on first paint. */
+@media (prefers-reduced-motion: no-preference) {
+  .rp-figure { animation: rp-settle .4s cubic-bezier(.2, .7, .25, 1) both; }
+}
+@keyframes rp-settle {
+  from { opacity: 0; transform: translateY(10px) scale(.92); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rp-collab a:hover img, .rp-path:hover span { transform: none; }
+}
+
+@media (max-width: 860px) {
+  .rp-split, .rp-tags, .rp-careerband { grid-template-columns: 1fr; }
+  .rp-signals { grid-template-columns: repeat(2, 1fr); }
+  .rp-signals > div:nth-child(3) { border-left: 0; }
+  .rp-signals > div:nth-child(n + 3) { border-top: 1px solid var(--line); }
+}
+@media (max-width: 520px) {
+  .rp-mast { grid-template-columns: 1fr; }
+}
