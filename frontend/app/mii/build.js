@@ -97,6 +97,19 @@ export const HAIR = {
 };
 /** Eye half-extents [x, y, z] in head units; the stage scales from these when blinking. */
 export const EYE = [0.15, 0.235, 0.05];
+export const EYE_N = 2.6; // superellipse exponent chosen in review: a broader top and bottom than an ellipse, same width and height
+/** Unit superellipsoid: superellipse (exponent n) in XY, round in Z. Drop-in for the eye's sphere. */
+const superEye = (n) => geo(class SuperEyeGeometry extends T.BufferGeometry {
+  constructor(n) {
+    super(); const NU = 64, NV = 24, pos = [], idx = [], sp = (c) => Math.sign(c) * Math.abs(c) ** (2 / n);
+    for (let i = 0; i <= NU; i++) for (let j = 0; j <= NV; j++) {
+      const u = (i / NU) * PI * 2, v = -PI / 2 + (j / NV) * PI, cv = Math.cos(v);
+      pos.push(sp(Math.cos(u)) * cv, sp(Math.sin(u)) * cv, Math.sin(v));
+      if (i < NU && j < NV) { const a0 = i * (NV + 1) + j, b0 = a0 + NV + 1; idx.push(a0, b0, a0 + 1, a0 + 1, b0, b0 + 1); }
+    }
+    this.setAttribute("position", new T.Float32BufferAttribute(pos, 3)); this.setIndex(idx); this.computeVertexNormals();
+  }
+}, n);
 export const EYE_LIFT = 0.03;
 export const FLOOR = -4.2; // world y of the torso base before g.position.y is applied
 
@@ -115,7 +128,7 @@ export function buildFigure(person, finish = FINISHES[0]) {
   const eyeInk = new T.MeshBasicMaterial({ color: inkHex });
   for (const side of [-1, 1]) {
     // Lifted off the surface by EYE_LIFT so the full outline clears the head's curve at every tilt.
-    const eye = add(mesh(geo(T.SphereGeometry, 1, 48, 32), eyeInk, EYE, onHead(side * 0.33, 0.05, EYE_LIFT)));
+    const eye = add(mesh(superEye(EYE_N), eyeInk, EYE, onHead(side * 0.33, 0.05, EYE_LIFT)));
     eye.userData.eye = true; eye.userData.eyePart = { side, dx: 0, dy: 0, out: EYE_LIFT, sx: EYE[0], sy: EYE[1], rz: 0 };
   }
 
