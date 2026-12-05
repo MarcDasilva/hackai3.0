@@ -110,8 +110,10 @@ export function buildFigure(person, finish = FINISHES[0]) {
   add(mesh(torsoGeo(), body, [1, 1, 0.6]));
   // Eyes: one plain tall oval each (width : height ≈ 2 : 3). `eyePart` records the rest offset so the
   // animated stage can move and blink it; see avatar-stage.js.
+  // Unlit: a lit squashed sphere shades like a pebble and stops reading as a flat oval.
+  const eyeInk = new T.MeshBasicMaterial({ color: inkHex });
   for (const side of [-1, 1]) {
-    const eye = add(mesh(geo(T.SphereGeometry, 1, 36, 24), ink, EYE, onHead(side * 0.33, 0.05)));
+    const eye = add(mesh(geo(T.SphereGeometry, 1, 48, 32), eyeInk, EYE, onHead(side * 0.33, 0.05)));
     eye.userData.eye = true; eye.userData.eyePart = { side, dx: 0, dy: 0, out: 0, sx: EYE[0], sy: EYE[1], rz: 0 };
   }
 
