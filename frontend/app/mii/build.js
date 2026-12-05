@@ -95,8 +95,8 @@ export const HAIR = {
   "fringe": [{ yFront: 0.27, ySide: -0.1, yBack: -0.55, thick: 0.08 }],
   "curtains": [{ yFront: 0.22, ySide: -0.2, yBack: -0.6, dip: 0.32, thick: 0.08 }],
 };
-/** Eye half-extents [x, y, z] in head units. Tall oval; the stage scales from these when blinking. */
-export const EYE = [0.105, 0.2, 0.06];
+/** Eye half-extents [x, y, z] in head units; the stage scales from these when blinking. */
+export const EYE = [0.12, 0.17, 0.06];
 export const FLOOR = -4.2; // world y of the torso base before g.position.y is applied
 
 export function buildFigure(person, finish = FINISHES[0]) {
