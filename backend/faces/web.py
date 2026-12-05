@@ -1,0 +1,134 @@
+"""HTTP endpoints for face links. A separate Modal app so the model app runs without secrets.
+
+Deploy from backend/, model first:
+  uv run modal deploy -m faces.modal_faces
+  uv run modal deploy -m faces.web
+
+Needs a Modal secret named `prospect-faces` with SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY;
+optional FACE_ALLOWED_ORIGINS (comma-separated, default http://localhost:3000) and the
+FACE_MATCH_THRESHOLD / FACE_MATCH_MARGIN / FACE_SELF_THRESHOLD overrides read by core.py.
+
+Both endpoints take a multipart `file` and the browser's Supabase session as
+`Authorization: Bearer <access_token>`:
+  POST /self    the user's own photo, exactly one face -> user_faces
+  POST /photos  a group photo -> photo_uploads, photo_faces, user_links; returns every face box
+"""
+
+from __future__ import annotations
+
+import modal
+
+from faces.modal_faces import APP_NAME as MODEL_APP
+
+MAX_UPLOAD_BYTES = 15 * 1024 * 1024
+
+image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .uv_pip_install("fastapi[standard]", "httpx", "numpy")
+    .add_local_python_source("faces")
+)
+app = modal.App("prospect-faces-web", image=image)
+
+
+@app.function(secrets=[modal.Secret.from_name("prospect-faces")], timeout=120)
+@modal.asgi_app()
+def web():
+    import os
+    import uuid
+
+    from fastapi import FastAPI, File, Header, HTTPException, UploadFile
+    from fastapi.middleware.cors import CORSMiddleware
+
+    from faces import core
+    from faces.supa import Supa
+
+    faces_model = modal.Cls.from_name(MODEL_APP, "Faces")()
+    sb = Supa(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_ROLE_KEY"])
+    origins = os.environ.get("FACE_ALLOWED_ORIGINS", "http://localhost:3000").split(",")
+    api = FastAPI(title="prospect-faces")
+    api.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["POST"],
+                       allow_headers=["Authorization", "Content-Type"])
+
+    def _user(authorization: str | None) -> str:
+        token = (authorization or "").removeprefix("Bearer ").strip()
+        uid = sb.user_id(token) if token else None
+        if not uid:
+            raise HTTPException(401, "sign in first")
+        return uid
+
+    async def _read(file: UploadFile) -> bytes:
+        data = await file.read()
+        if not data:
+            raise HTTPException(400, "empty file")
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise HTTPException(413, "photo is over 15 MB")
+        return data
+
+    def _embed(data: bytes) -> dict:
+        try:
+            return faces_model.embed.remote(data)
+        except Exception as e:  # most often PIL could not read the file
+            raise HTTPException(400, f"could not read that image: {type(e).__name__}") from e
+
+    @api.post("/self")
+    async def enroll_self(file: UploadFile = File(...), authorization: str | None = Header(None)):
+        """The user's own reference face, used to drop them from their group photos."""
+        uid = _user(authorization)
+        faces = [f for f in _embed(await _read(file))["faces"] if core.usable(f)]
+        if len(faces) != 1:
+            raise HTTPException(422, f"need a photo with exactly one face, found {len(faces)}")
+        sb.insert("user_faces", {"user_id": uid, "embedding": core.to_pgvector(faces[0]["embedding"]),
+                                 "model": core.MODEL, "updated_at": "now()"}, upsert_on="user_id")
+        return {"ok": True}
+
+    @api.post("/photos")
+    async def group_photo(file: UploadFile = File(...), authorization: str | None = Header(None)):
+        uid = _user(authorization)
+        data = await _read(file)
+        res = _embed(data)
+        faces = res["faces"]
+
+        # 1. Drop the uploader: their closest face, and their own researcher id if they have one.
+        ref_rows = sb.select("user_faces", {"select": "embedding", "user_id": f"eq.{uid}", "model": f"eq.{core.MODEL}"})
+        ref = core.from_pgvector(ref_rows[0]["embedding"]) if ref_rows else None
+        self_idx = core.find_self(faces, ref)
+        prof = sb.select("profiles", {"select": "author_id", "user_id": f"eq.{uid}"})
+        exclude = [prof[0]["author_id"]] if prof and prof[0].get("author_id") else []
+
+        # 2. Search each remaining usable face against the researcher headshots.
+        candidates: dict[int, list[tuple[str, float]]] = {}
+        for i, f in enumerate(faces):
+            if i == self_idx or not core.usable(f):
+                continue
+            hits = sb.rpc("match_researcher_faces", {"q": core.to_pgvector(f["embedding"]),
+                                                      "model_name": core.MODEL, "k": 5, "exclude": exclude})
+            candidates[i] = [(h["author_id"], float(h["sim"])) for h in hits]
+        matches = core.assign(candidates)
+
+        # 3. Keep the photo as evidence and store one row per face; embeddings are discarded.
+        upload_id = str(uuid.uuid4())
+        path = f"{uid}/{upload_id}"
+        sb.upload("group-photos", path, data, file.content_type or "image/jpeg")
+        sb.insert("photo_uploads", {"id": upload_id, "user_id": uid, "storage_path": path,
+                                    "width": res["width"], "height": res["height"]})
+        rows = []
+        for i, f in enumerate(faces):
+            aid, sim = matches.get(i, (None, None))
+            status = "self" if i == self_idx else ("matched" if aid else "unmatched")
+            rows.append({"face_index": i, "bbox": f["bbox"], "det_score": f["det_score"],
+                         "status": status, "author_id": aid, "sim": round(sim, 4) if sim else None})
+        sb.rpc("save_photo_matches", {"p_user": uid, "p_upload": upload_id, "p_faces": rows})
+
+        names = {}
+        if matches:
+            ids = ",".join(sorted({a for a, _ in matches.values()}))
+            names = {r["author_id"]: r for r in sb.select("researchers", {"select": "author_id,name,institution",
+                                                                           "author_id": f"in.({ids})"})}
+        for r in rows:
+            if r["author_id"]:
+                r["name"] = names.get(r["author_id"], {}).get("name")
+                r["institution"] = names.get(r["author_id"], {}).get("institution")
+        return {"upload_id": upload_id, "width": res["width"], "height": res["height"],
+                "self_removed": self_idx is not None, "has_reference": ref is not None, "faces": rows}
+
+    return api
