@@ -56,10 +56,13 @@ export async function getNeighbours(id, limit = 12) {
   });
 }
 
-/** Papers by one author, newest first. Uses the GIN index via `contains`; NEVER `= any`, which scans. */
+/**
+ * Papers by one author, newest first. Uses the GIN index via `contains`; NEVER `= any`, which scans.
+ * paper_id breaks year ties — without it, consecutive ranges overlap and skip rows.
+ */
 export async function getPapersFor(id, from = 0, to = 24) {
   return fail(await supabase.from("papers").select("paper_id,title,year,publication_date,venue,primary_topic,doi,cited_by_count,author_ids")
-    .contains("author_ids", [id]).order("year", { ascending: false, nullsFirst: false }).range(from, to));
+    .contains("author_ids", [id]).order("year", { ascending: false, nullsFirst: false }).order("paper_id").range(from, to));
 }
 
 export async function getPaper(id) {
