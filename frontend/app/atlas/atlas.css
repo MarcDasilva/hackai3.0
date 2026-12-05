@@ -1,0 +1,22 @@
+/* /atlas — search on top, orbit in the middle, saved below. Stacked; the orbit owns its own styles. */
+.atlas-wait { color: var(--muted); font-size: 14px; text-align: center; padding: 20vh 0; }
+.atlas-page {
+  display: grid; gap: clamp(28px, 5vh, 56px); width: min(100%, 880px); margin: 0 auto;
+  padding: clamp(24px, 6vh, 64px) 0 clamp(48px, 10vh, 120px);
+}
+
+.atlas-search { width: min(100%, 560px); justify-self: center; }
+.atlas-search h1.researcher-search-label {
+  margin: 0 0 10px; font: 500 clamp(36px, 5vw, 60px)/1 var(--display); letter-spacing: -.06em; color: var(--ink);
+}
+.atlas-search .researcher-field input { font-size: 17px; padding: 10px 0; }
+.atlas-via { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+
+.atlas-saved { border-top: 1px solid var(--line); padding-top: 20px; }
+.atlas-saved h2 { margin: 0 0 14px; font: 500 24px/1 var(--display); letter-spacing: -.04em; }
+.atlas-saved-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 24px 48px; }
+.atlas-saved h3 { margin: 0 0 8px; font: 500 13px var(--body); color: var(--muted); }
+.atlas-saved ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; }
+.atlas-saved li a { display: block; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 15px; transition: color .15s; }
+.atlas-saved li a:hover { color: var(--orange); }
+.atlas-empty { margin: 0; font-size: 14px; color: var(--muted); }
