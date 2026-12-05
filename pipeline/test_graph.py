@@ -8,8 +8,9 @@ from graph import Enrichment, Queries
 
 graph.TARGET = 2
 graph.COLLECT = 3
-graph.llm_queries = lambda prompt: Queries(queries=["engines"], institutions=["Analytical Society"],
-                                           goal_type="supervisor", stage="student")
+graph.QUERIES = 2
+graph.llm_queries = lambda prompt: Queries(queries=[graph.Query(label="Engines", query="engines"), graph.Query(label="Looms", query="looms")],
+                                           institutions=["Analytical Society"], goal_type="supervisor", stage="student")
 
 
 def oa(path, **params):
@@ -45,13 +46,16 @@ def oa(path, **params):
 graph.oa = oa
 
 
-def enrich(prompt):
+def enrich(prompt, person=None):
     if "Grace" in prompt:
         raise RuntimeError("page unreachable")
     return Enrichment(role="Countess", students="yes", openings="We are hiring", source_urls=["https://ada"])
 
 
 graph.llm_enrich = enrich
+graph.llm_judge = lambda prompt: graph.Judgment(fit="Gone" not in prompt, why="engines are the user's field")
+graph.llm_refine = lambda prompt: graph.Query(label="Engines", query="difference engines")
+graph.llm_pitch = lambda prompt: graph.Pitches(items=[graph.Pitch(openalex_id=i, who="w", why="y", way_in="shared venue") for i in __import__("re").findall(r"openalex_id: (\S+)", prompt)])
 graph.sb_get = lambda table, **eq: [{"user_id": eq.get("user_id"), "display_name": "Marc", "author_id": "ME",
                                      "onboarding": {"field": "mechanical computation and analytical engines",
                                                     "reach": "someone at the Analytical Society", "goal": "collaborate"}}
@@ -65,10 +69,14 @@ for mode, chunk in graph.build().stream({"user_id": "u1"}, stream_mode=["updates
     events.append(chunk if mode == "custom" else {"type": "node", "name": next(iter(chunk))})
 out = graph.build().invoke({"user_id": "u1"})
 types = [e["type"] for e in events]
-for t_ in ("user", "queries", "tool", "candidates", "embed", "shortlist", "ranked", "enriched", "done"):
+for t_ in ("user", "queries", "agents", "tool", "finding", "agent_done", "candidates", "embed", "shortlist", "ranked", "enriched", "done"):
     assert t_ in types, f"UI never sees a {t_} event: {types}"
-assert [e["name"] for e in events if e["type"] == "node"] == ["load_user", "plan", "search", "shortlist", "build_profiles", "rank", "enrich", "write"]
+assert [e["name"] for e in events if e["type"] == "node"] == ["load_user", "plan", "search", "shortlist", "build_profiles", "rank", "enrich", "consolidate", "write"]
 assert next(e for e in events if e["type"] == "candidates")["people"][0]["name"] == "Ada Lovelace"
+finds = [e for e in events if e["type"] == "finding"]
+assert len(finds) == 2 and len({f["person"]["openalex_id"] for f in finds}) == 2, "both agents saw the same people; each person is sent ONCE"
+assert all(f["why"] for f in finds) and "pitched" in types, "every find carries its reason; the consolidator pitched"
+assert all("ms" in e for e in events if e["type"] == "tool") and all(e.get("agent") in (0, 1) for e in events if e["type"] in ("tool", "finding", "enriched"))
 
 q = graph.user_query_text(out)
 assert q.startswith('Goal: supervisor — "collaborate someone at the Analytical Society"\nStage: student, no papers'), q
@@ -79,6 +87,7 @@ assert "Old Place" in out["profiles"][0]["_text"] and "Proc. Engines" in out["pr
 assert [c["display_name"] for c in out["candidates"]] == ["Ada Lovelace", "Grace Hopper"], "user and inactive author must drop"
 assert [p["name"] for p in out["ranked"]] == ["Ada Lovelace", "Grace Hopper"]
 ada, grace = out["ranked"]
+assert ada["pitch"]["way_in"] == "shared venue" and ada["why"], "the consolidator's pitch and the finder's reason reach the row"
 assert ada["role"] == "Countess" and ada["openings"] == "We are hiring" and ada["students"] == "yes"
 assert grace["role"] is None and grace["openings"] == "unknown", "a failed enrich keeps the OpenAlex profile"
 assert ada["recent_papers"][0]["venue"] == "Proc. Engines" and ada["past_institutions"][0]["name"] == "Old Place"

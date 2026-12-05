@@ -730,3 +730,25 @@ create index if not exists researchers_coauthors_idx on researchers (coauthors d
 -- Name search is `name ilike '%term%'` (researcher-search.js); the trigram index keeps it off a sequential scan.
 create extension if not exists pg_trgm;
 create index if not exists researchers_name_trgm_idx on researchers using gin (name gin_trgm_ops);
+
+/**
+ * The numbers on /graph's stats strip, in ONE call. Big tables (papers, edges) read the planner's live-tuple
+ * estimate so the call stays instant under load; the small ones are exact. SECURITY DEFINER so anon can count
+ * profiles (members) without reading them.
+ */
+create or replace function atlas_stats()
+returns json
+language sql stable security definer
+set search_path = public
+as $$
+  select json_build_object(
+    'researchers', (select count(*) from researchers),
+    'papers', (select n_live_tup from pg_stat_user_tables where relname = 'papers'),
+    'connections', (select n_live_tup from pg_stat_user_tables where relname = 'path_edges'),
+    'institutions', (select count(distinct institution_id) from researchers where institution_id is not null),
+    'pinned', (select count(*) from institutions),
+    'members', (select count(*) from profiles),
+    'paths_saved', (select count(*) from saved where kind = 'path')
+  );
+$$;
+grant execute on function atlas_stats() to anon, authenticated;

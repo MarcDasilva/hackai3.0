@@ -1,24 +1,40 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import GlassSurface from "../glass/GlassSurface";
 import { figureFor } from "../figure";
+import { PERSONALITIES } from "../mii/personalities";
+
+// The SAME glass as the welcome cards and the chat box, sized to its column.
+const PANEL = { width: "100%", height: "auto", borderRadius: 22, brightness: 70, opacity: 0.9, blur: 9, displace: 0.4, distortionScale: -110 };
+const TRACE_LINES = 4;
 
 /**
  * The research run, live. POSTs the user to /api/research and reads the event stream back; the
- * pipeline emits one JSON object per step (see pipeline/graph.py emit()). Three regions fill in the
- * order the figure promised: the tool calls as they happen, then every researcher found, then the
- * embedding's ranked twenty, which the homepage reads then annotate in place.
+ * pipeline emits one JSON object per step (see pipeline/graph.py emit()).
+ *
+ * Three looks, in order. While the ten researcher agents search, five figures stand either side of
+ * the user's, each with its own trace of tool calls, and every person an agent finds flies as a dot
+ * from that figure's head to the user's figure. Once the embedding has ranked, the agents step aside:
+ * left shows the steps and everyone found, right shows ONE list that was there from the first find
+ * and re-sorts itself into the ranked twenty. Every person links out: their homepage once it has been
+ * read, else their OpenAlex page.
  */
 export default function Research({ payload, onStatus }) {
   const [steps, setSteps] = useState([]);
+  const [agents, setAgents] = useState([]);   // [{agent, label, query}]
+  const [traces, setTraces] = useState({});   // agent -> [{tool, text, ms, kind}]
+  const [sent, setSent] = useState({});       // agent -> people sent
+  const [summary, setSummary] = useState({}); // agent -> closing line
+  const [mood, setMood] = useState({});       // agent -> idle | thinking | happy | surprised | sad
+  const moodTimers = useRef({});
   const [found, setFound] = useState([]);
-  const [kept, setKept] = useState(null);     // openalex ids the shortlist embedding kept, for the dimming
-  const [ranked, setRanked] = useState([]);
+  const [kept, setKept] = useState(null);     // openalex ids the shortlist embedding kept
+  const [ranked, setRanked] = useState(null); // openalex id -> {rank, score, role, openings, homepage, ...}
   const [phase, setPhase] = useState("searching"); // searching | embedding | reading | done | error
   const started = useRef(false);
-  const log = useRef(null);
-  // The parent passes a fresh arrow every render; reading it through a ref keeps the effect's dependency
-  // list empty, because its cleanup ABORTS the stream and the run must not restart on a re-render.
+  const seq = useRef(0);                      // stable keys: a row keyed by its position remounts, and re-fades, on every event
+  const heads = useRef({});                   // agent -> its figure <img>, the dots' launch pads
   const status = useRef(onStatus);
   status.current = onStatus;
 
@@ -26,7 +42,14 @@ export default function Research({ payload, onStatus }) {
     if (started.current) return;
     started.current = true;
     const ctrl = new AbortController();
-    const step = s => setSteps(list => [...list.slice(-39), { at: Date.now(), ...s }]);
+    const step = s => setSteps(list => [...list.slice(-39), { id: ++seq.current, ...s }]);
+    const trace = (agent, line) => setTraces(t => ({ ...t, [agent]: [...(t[agent] || []).slice(-(TRACE_LINES * 3)), { id: ++seq.current, ...line }] }));
+    // A passing feeling (happy at a find, surprised at a rich batch) and the mood it settles back into.
+    const feel = (agent, m, back = "thinking", hold = 1500) => {
+      setMood(x => ({ ...x, [agent]: m }));
+      clearTimeout(moodTimers.current[agent]);
+      if (back) moodTimers.current[agent] = setTimeout(() => setMood(x => (x[agent] === m ? { ...x, [agent]: back } : x)), hold);
+    };
     (async () => {
       try {
         const res = await fetch("/api/research", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload), signal: ctrl.signal });
@@ -51,14 +74,44 @@ export default function Research({ payload, onStatus }) {
     })();
     function handle(ev) {
       switch (ev.type) {
-        case "node": step({ kind: "node", text: NODE_LABEL[ev.name] || ev.name }); if (ev.name === "enrich") setPhase("reading"); break;
+        case "node":
+          step({ kind: "node", text: NODE_LABEL[ev.name] || ev.name });
+          if (ev.name === "rank") setPhase("reading");
+          if (ev.name === "enrich") { setPhase("consolidating"); status.current?.("consolidating"); }
+          break;
         case "queries": step({ kind: "tool", tool: "claude.plan", text: `${ev.queries.length} search queries · goal ${ev.goal_type} · stage ${ev.stage}`, detail: ev.queries }); break;
-        case "tool": step({ kind: "tool", tool: ev.name, text: TOOL_TEXT[ev.name]?.(ev) || ev.input }); break;
+        case "agents": setAgents(ev.agents); setMood(Object.fromEntries(ev.agents.map(a => [a.agent, "thinking"]))); break;
+        case "tool": {
+          const text = TOOL_TEXT[ev.name]?.(ev) || ev.input;
+          step({ kind: "tool", tool: ev.name, text });
+          if (ev.agent != null) {
+            trace(ev.agent, { tool: ev.name.split(".").pop(), text, ms: ev.ms, kind: "tool" });
+            if (ev.name === "openalex.authors" && ev.active >= 10) feel(ev.agent, "surprised", "thinking", 1200);
+            else if (ev.name === "openalex.authors" && ev.active === 0) feel(ev.agent, "sad", "thinking", 2000);
+            else feel(ev.agent, "thinking", null);
+          }
+          break;
+        }
+        case "finding":
+          trace(ev.agent, { tool: "sent", text: `${ev.person.name} · ${ev.why || ev.person.institution || ""}`, kind: "finding" });
+          setSent(s => ({ ...s, [ev.agent]: (s[ev.agent] || 0) + 1 }));
+          feel(ev.agent, "happy", "thinking", 1400);
+          fly(heads.current[ev.agent]);
+          break;
+        case "agent_done": setSummary(s => ({ ...s, [ev.agent]: ev.summary })); feel(ev.agent, ev.sent ? "happy" : "sad", "idle", 1800); break;
         case "candidates": setFound(ev.people); step({ kind: "list", text: `${ev.people.length} researchers found` }); break;
         case "embed": setPhase("embedding"); step({ kind: "embed", tool: ev.model.split("/").pop(), text: `embedding ${ev.texts} texts (${ev.stage})` }); break;
         case "shortlist": setKept(new Set(ev.kept)); break;
-        case "ranked": setRanked(ev.people.map(p => ({ ...p }))); step({ kind: "list", text: `ranked ${ev.people.length} by fit` }); break;
-        case "enriched": setRanked(list => list.map(p => (p.openalex_id === ev.openalex_id ? { ...p, ...ev, role: ev.role || p.role } : p))); step({ kind: "tool", tool: "web.read", text: `${ev.name}${ev.role ? ` · ${ev.role}` : ""}${ev.openings ? " · hiring" : ""}` }); break;
+        case "ranked": setRanked(Object.fromEntries(ev.people.map((p, i) => [p.openalex_id, { ...p, rank: i + 1 }]))); step({ kind: "list", text: `ranked ${ev.people.length} by fit` }); break;
+        case "pitched":
+          setRanked(r => (r && r[ev.openalex_id] ? { ...r, [ev.openalex_id]: { ...r[ev.openalex_id], pitch: ev } } : r));
+          step({ kind: "tool", tool: "sonnet.consolidate", text: ev.who });
+          break;
+        case "enriched":
+          setRanked(r => (r && r[ev.openalex_id] ? { ...r, [ev.openalex_id]: { ...r[ev.openalex_id], ...ev, role: ev.role || r[ev.openalex_id].role } } : r));
+          step({ kind: "tool", tool: "web.read", text: `${ev.name}${ev.role ? ` · ${ev.role}` : ""}${ev.openings ? " · hiring" : ""}` });
+          if (ev.agent != null) trace(ev.agent, { tool: "read", text: `${ev.name}${ev.role ? ` · ${ev.role}` : ""}`, ms: ev.ms, kind: "tool" });
+          break;
         case "done": setPhase("done"); step({ kind: "done", text: `saved ${ev.written} · $${ev.spent_usd}` }); status.current?.("done"); break;
         case "log": if (/failed|error/i.test(ev.text)) step({ kind: "log", text: ev.text.slice(0, 160) }); break;
         case "error": setPhase("error"); step({ kind: "error", text: ev.text }); status.current?.("error"); break;
@@ -71,68 +124,180 @@ export default function Research({ payload, onStatus }) {
     return () => { ctrl.abort(); started.current = false; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Scroll the log's own box, never the page: scrollIntoView walks every ancestor and yanked the figure off screen.
-  useEffect(() => { const el = log.current; if (el) el.scrollTo({ top: el.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }, [steps]);
+
+  // The right-hand list: discovery order until the embedding ranks, then the ranked twenty on top in rank
+  // order and everyone else gone. Shortlist losers dim in place before that.
+  const people = useMemo(() => {
+    const rows = found.map(p => ({ ...p, ...(ranked?.[p.openalex_id] || {}), out: kept ? !kept.has(p.openalex_id) : false }));
+    if (!ranked) return rows;
+    return rows.filter(p => p.rank).sort((a, b) => a.rank - b.rank);
+  }, [found, kept, ranked]);
 
   const running = phase !== "done" && phase !== "error";
-  // Two asides, not one block: the form is a three-column grid in the research phase and these take the
-  // outer columns either side of the figure (CSS order -1 and 1), each scrolling inside its own height.
+  const link = p => p.homepage || `https://openalex.org/${p.openalex_id}`;
+  // The agents hold the stage until the ranking lands; then the results take their columns.
+  const showAgents = agents.length > 0 && !ranked;
+  const half = Math.ceil(agents.length / 2);
+  const panel = a => (
+    <AgentPanel key={a.agent} agent={a} lines={traces[a.agent] || []} sent={sent[a.agent] || 0} summary={summary[a.agent]}
+      mood={mood[a.agent] || "thinking"} side={a.agent < half ? "left" : "right"}
+      headRef={el => { if (el) heads.current[a.agent] = el; else delete heads.current[a.agent]; }} />
+  );
+
   return (<>
-    <aside className="research research--left" aria-label="Research steps" data-phase={phase}>
-      <div className="research-steps">
-        <h3>Steps{running && <i className="research-live" aria-hidden="true" />}</h3>
-        <ol ref={log} aria-live="polite" aria-busy={running}>
-          {steps.map((s, i) => (
-            <li key={s.at + "-" + i} className={`step step--${s.kind}`}>
-              {s.tool && <code>{s.tool}</code>}<span>{s.text}</span>
-              {s.detail && <ul className="step-detail">{s.detail.map((d, j) => <li key={j}>{d}</li>)}</ul>}
-            </li>
-          ))}
-        </ol>
-      </div>
-      {found.length > 0 && (
-        <div className="research-found">
-          <h3>{found.length} researchers found{kept && <small> · {kept.size} kept by the embedding</small>}</h3>
-          <ul>
-            {found.map((p, i) => (
-              <li key={p.openalex_id} className={kept && !kept.has(p.openalex_id) ? "found found--out" : "found"} style={{ "--i": i }}>
-                <img src={`/miis/${figureFor(p.openalex_id)}.png`} alt="" width={22} height={22} />
-                <span>{p.name}</span>{p.institution && <small>{p.institution}</small>}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+    <aside className={`research research--left${showAgents ? " research--agents" : ""}`} aria-label="Research" data-phase={phase}>
+      {showAgents ? agents.slice(0, half).map(panel) : (<>
+        <GlassSurface {...PANEL} className="research-glass">
+          <div className="research-steps">
+            <h3>Steps{running && <i className="research-live" aria-hidden="true" />}</h3>
+            {/* The last lines only, no scroll box: a scrolling child under the glass's backdrop filter rendered the text as a faded ghost. */}
+            <ol aria-live="polite" aria-busy={running}>
+              {steps.slice(-9).map(s => (
+                <li key={s.id} className={`step step--${s.kind}`}>
+                  {s.tool && <code>{s.tool}</code>}<span>{s.text}</span>
+                  {s.detail && <ul className="step-detail">{s.detail.map((d, j) => <li key={j}>{d}</li>)}</ul>}
+                </li>
+              ))}
+            </ol>
+          </div>
+        </GlassSurface>
+        {found.length > 0 && (
+          <GlassSurface {...PANEL} className="research-glass">
+            <div className="research-found">
+              <h3>{found.length} researchers found{kept && <small> · {kept.size} kept by the embedding</small>}</h3>
+              <ul>
+                {found.map((p, i) => (
+                  <li key={p.openalex_id} className={kept && !kept.has(p.openalex_id) ? "found found--out" : "found"} style={{ "--i": i }}>
+                    <a href={link({ ...p, ...(ranked?.[p.openalex_id] || {}) })} target="_blank" rel="noreferrer" title={(p.why || []).join("\n") || p.topics?.join(" · ")}>
+                      <img src={`/miis/${figureFor(p.openalex_id)}.png`} alt="" width={22} height={22} />
+                      <span>{p.name}</span>{p.institution && <small>{p.institution}</small>}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </GlassSurface>
+        )}
+      </>)}
     </aside>
-    <aside className="research research--right" aria-label="Best fit" data-phase={phase}>
-      {ranked.length > 0 ? (
-        <div className="research-ranked">
-          <h3>Best fit{phase === "reading" && <small> · reading homepages</small>}</h3>
-          <ol>
-            {ranked.map((p, i) => (
-              <li key={p.openalex_id} className="pick" style={{ "--i": i, "--score": p.score }}>
-                <b>{i + 1}</b>
-                <img src={`/miis/${figureFor(p.openalex_id)}.png`} alt="" width={36} height={36} />
-                <div className="pick-who">
-                  <strong>{p.name}</strong>
-                  <span title={[p.role, p.institution].filter(Boolean).join(" · ")}>{[p.role, p.institution].filter(Boolean).join(" · ")}</span>
-                  {p.openings && <em>{p.openings}</em>}
-                </div>
-                <i className="pick-bar" aria-hidden="true" /><code>{p.score.toFixed(2)}</code>
-              </li>
-            ))}
-          </ol>
-        </div>
-      ) : (
-        <p className="research-wait" role="status">{found.length ? "Ranking by fit…" : "The best matches land here."}</p>
+    <aside className={`research research--right${showAgents ? " research--agents" : ""}`} aria-label="People" data-phase={phase}>
+      {showAgents ? agents.slice(half).map(panel) : (
+        <GlassSurface {...PANEL} className="research-glass">
+          <div className="research-ranked">
+            <h3>{ranked ? "Best fit" : found.length ? "Found so far" : "People"}{phase === "reading" && <small> · reading homepages</small>}{!ranked && found.length > 0 && <small> · ranking next</small>}</h3>
+            {people.length > 0
+              ? <People people={people} link={link} />
+              : <p className="research-wait" role="status">The people it finds land here.</p>}
+          </div>
+        </GlassSurface>
       )}
     </aside>
   </>);
 }
 
-const NODE_LABEL = { load_user: "profile read", plan: "queries written", search: "OpenAlex searched", shortlist: "first embedding pass done", build_profiles: "profiles built", rank: "ranked by fit", enrich: "homepages read", write: "saved" };
+/**
+ * One researcher agent: its corner of the field, what it has sent, its last tool calls. The figure's head
+ * stands OUTSIDE the glass on the edge facing the user's figure, and changes face with the work:
+ * thinking while it searches, happy at a find, surprised at a rich batch, sad when a lookup comes back
+ * empty, idle once done. The heads are pre-rendered stills of the same 3D figure in each AvatarStage
+ * state (public/miis/<id>-<state>.png); ten live stages would be ten WebGL contexts.
+ */
+function AgentPanel({ agent, lines, sent, summary, mood, side, headRef }) {
+  const who = PERSONALITIES[agent.agent % PERSONALITIES.length];
+  const list = useRef(null);
+  useEffect(() => { const el = list.current; if (el) el.scrollTop = el.scrollHeight; }, [lines]);
+  return (
+    <div className={`agent agent--${side}`} data-mood={mood}>
+      <img ref={headRef} src={`/miis/${who.id}-${mood}.png`} alt={`${who.name}, ${mood}`} width={88} height={88} className="agent-face" />
+      <GlassSurface {...PANEL} className="research-glass agent-glass">
+      <div className="agent-body" data-done={!!summary}>
+        <header className="agent-head">
+          <div>
+            <strong>{agent.label}</strong>
+            <small>{who.name}</small>
+          </div>
+        </header>
+        <ol ref={list} className="agent-trace" aria-live="polite">
+          {lines.slice(-TRACE_LINES).map(l => (
+            <li key={l.id} className={`trace trace--${l.kind}`}>
+              <code>{l.tool}</code><span>{l.text}</span>{l.ms != null && <em>{(l.ms / 1000).toFixed(1)}s</em>}
+            </li>
+          ))}
+        </ol>
+        <p className="agent-summary">{summary || agent.query}</p>
+      </div>
+      </GlassSurface>
+    </div>
+  );
+}
+
+/**
+ * A dot leaves the agent's head and lands on the user's figure's head. The target is the avatar canvas:
+ * the head sits at about forty percent of its height when the camera is dollied back for the chat.
+ */
+function fly(from) {
+  if (!from || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const stage = document.querySelector(".welcome-avatar canvas, .welcome-avatar");
+  if (!stage) return;
+  const a = from.getBoundingClientRect(), b = stage.getBoundingClientRect();
+  const x0 = a.left + a.width / 2, y0 = a.top + a.height / 2;
+  const x1 = b.left + b.width / 2, y1 = b.top + b.height * 0.4;
+  const dot = document.createElement("i");
+  dot.className = "research-dot";
+  dot.style.left = `${x0}px`; dot.style.top = `${y0}px`;
+  document.body.appendChild(dot);
+  const dx = x1 - x0, dy = y1 - y0;
+  dot.animate([
+    { transform: "translate(-50%, -50%) scale(.6)", opacity: 0 },
+    { transform: "translate(-50%, -50%) scale(1.1)", opacity: 1, offset: 0.12 },
+    { transform: `translate(calc(-50% + ${dx * 0.5}px), calc(-50% + ${dy * 0.5 - 70}px)) scale(1)`, opacity: 1, offset: 0.55 },
+    { transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(.4)`, opacity: 0.1 },
+  ], { duration: 1100 + Math.random() * 300, easing: "cubic-bezier(.3,.1,.3,1)" }).onfinish = () => dot.remove();
+}
+
+/** The list with FLIP: when the order changes, each row slides from where it was to where it is now. */
+function People({ people, link }) {
+  const rows = useRef(new Map());
+  const before = useRef(new Map());
+  before.current = new Map([...rows.current].map(([id, el]) => [id, el.getBoundingClientRect().top]));
+  useLayoutEffect(() => {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    for (const [id, el] of rows.current) {
+      const was = before.current.get(id);
+      if (was == null) continue;
+      const dy = was - el.getBoundingClientRect().top;
+      if (Math.abs(dy) > 1) el.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: 650, easing: "cubic-bezier(.2,.7,.2,1)" });
+    }
+  });
+  return (
+    <ol>
+      {people.map((p, i) => (
+        <li key={p.openalex_id} ref={el => (el ? rows.current.set(p.openalex_id, el) : rows.current.delete(p.openalex_id))}
+          className={`pick${p.out ? " pick--out" : ""}${p.rank ? " pick--ranked" : ""}`} style={{ "--i": i }}>
+          <a href={link(p)} target="_blank" rel="noreferrer">
+            <b>{p.rank ?? i + 1}</b>
+            <img src={`/miis/${figureFor(p.openalex_id)}.png`} alt="" width={30} height={30} />
+            <div className="pick-who">
+              <strong>{p.name}</strong>
+              <span title={[p.role, p.institution].filter(Boolean).join(" · ")}>{[p.role, p.institution].filter(Boolean).join(" · ") || p.topics?.slice(0, 2).join(" · ")}</span>
+              {!p.pitch && p.openings && <em>{p.openings}</em>}
+            </div>
+            {p.score != null ? <code>{p.score.toFixed(2)}</code> : <code className="pick-works">{p.works ? `${p.works} papers` : ""}</code>}
+            {p.pitch && <p className="pick-pitch"><span>{p.pitch.why}</span><small>{p.pitch.way_in}</small></p>}
+          </a>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+// LangGraph reports a node when it has FINISHED, so these read as completions under the tool calls they close.
+const NODE_LABEL = { load_user: "profile read", plan: "queries written", search: "agents reported", shortlist: "first embedding pass done", build_profiles: "profiles built", rank: "ranked by fit", enrich: "homepages read", consolidate: "consolidated", write: "saved" };
 const TOOL_TEXT = {
-  "openalex.works.search": ev => `“${ev.input}” · ${ev.works} papers · ${ev.new_authors} new authors`,
+  "openalex.works.search": ev => `“${ev.input}” · ${ev.works} papers · ${ev.new_authors} authors`,
   "openalex.authors": ev => `${ev.input} → ${ev.active} active, ${ev.dropped} dropped`,
   "openalex.works.author": ev => `${ev.input} · ${ev.papers} recent papers${ev.role ? ` · ${ev.role}` : ""}`,
+  "web.read": ev => { try { return `${new URL(ev.input).hostname} · ${ev.chars} chars`; } catch { return ev.input; } },
+  "judge": ev => `${ev.input} · ${ev.fit ? "fits" : "no"} · ${ev.why}`,
+  "refine": ev => `rewrote the search: “${ev.input}”`,
 };

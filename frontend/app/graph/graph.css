@@ -1,20 +1,29 @@
 /* /graph: leaderboard and search on the left, the globe on the right, hanging off the edge so only about three
    quarters of it shows. The shell's max-width still bounds the left column; the globe escapes with overflow. */
 .graph-shell { overflow-x: clip; }
-.graph { position: relative; display: grid; grid-template-columns: minmax(300px, 420px) 1fr; gap: 24px; min-height: calc(100svh - 84px); padding-top: 16px; }
+.graph { position: relative; display: grid; grid-template-columns: minmax(300px, calc(60vw - 24px - clamp(20px, 4.4vw, 80px))) 1fr; gap: 24px; min-height: calc(100svh - 84px); padding-top: 16px; }
 .graph-side { display: grid; gap: 18px; align-content: start; z-index: 1; }
 /* The globe is pinned to the viewport, not the column, so it stays put while the leaderboard scrolls: a square
    sized from the viewport height, vertically centred, placed so about a quarter of it hangs past the right edge,
    but never over the left column. Behind the dock and the column (z-index 0 vs their 1+). */
-.graph-globe { --d: min(94vh, 1000px); position: fixed; top: 50%; left: max(500px, calc(100vw - .76 * var(--d))); width: var(--d); height: var(--d); transform: translateY(-50%); z-index: 0; }
+.graph-globe { --d: min(94vh, 1000px); position: fixed; top: 50%; left: 60vw; width: var(--d); height: var(--d); transform: translateY(-50%); z-index: 0; }
 .graph-globe .research-globe { width: 100%; height: 100%; cursor: grab; }
 .graph-globe .research-globe:active { cursor: grabbing; }
 .graph-globe .research-globe svg { pointer-events: none; }
 .globe-pin--active text { fill: #dc552b; }
 .globe-pin:not(.globe-pin--active) text { fill: #596157; opacity: .8; }
 
+/* Stats strip: four cells in a row, each a button into the full list, numbers in the display face, labels in mono caps like the card labels elsewhere. */
+.graph-stats { margin: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.graph-stats div { display: grid; border-radius: 12px; background: rgb(255 255 255 / .55); border: 1px solid rgb(36 41 34 / .08); }
+.graph-stats button { display: grid; gap: 2px; padding: 10px 12px; border: 0; border-radius: inherit; background: none; font: inherit; text-align: left; cursor: pointer; transition: background .2s; }
+.graph-stats button:hover { background: rgb(36 41 34 / .06); }
+.graph-stats dt { font: 400 10px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+.graph-stats dd { margin: 0; font: 500 clamp(18px, 1.6vw, 24px)/1 var(--display); letter-spacing: -.03em; color: var(--ink); font-variant-numeric: tabular-nums; }
+.graph-stats[aria-busy="true"] dd { color: var(--line); }
+@media (max-width: 900px) { .graph-stats { grid-template-columns: repeat(2, 1fr); } }
 .leaderboard { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; }
-.leaderboard button { display: grid; grid-template-columns: 28px 32px 1fr auto; gap: 12px; align-items: center; width: 100%; padding: 8px 10px; border: 0; border-radius: 12px; background: none; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
+.leaderboard :is(button, .graph-row) { display: grid; grid-template-columns: 28px 32px 1fr auto; gap: 12px; align-items: center; width: 100%; padding: 8px 10px; border: 0; border-radius: 12px; background: none; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
 .leaderboard button:hover { background: rgb(36 41 34 / .06); }
 .leaderboard .rank { font: 400 12px var(--mono); color: var(--muted); text-align: right; }
 .leaderboard .who { display: grid; min-width: 0; }
@@ -26,13 +35,30 @@
 .graph-profile { display: grid; gap: 14px; }
 .graph-back { justify-self: start; border: 0; background: none; font: inherit; color: var(--muted); cursor: pointer; padding: 0; }
 .graph-back:hover { color: var(--orange); }
-.graph-profile header { display: grid; grid-template-columns: 88px 1fr; gap: 16px; align-items: center; }
-.graph-profile header img { border-radius: 50%; background: #eef0ea; }
-.graph-profile h2 { margin: 0; font: 500 clamp(24px, 2.4vw, 34px)/1.05 var(--display); letter-spacing: -.04em; }
-.graph-profile header p { margin: 4px 0 0; font-size: 14px; color: var(--muted); }
-.graph-line { font-family: var(--mono); font-size: 12px !important; letter-spacing: .02em; }
+/* AvatarStage sizes its renderer from the canvas box, so the wrapper and canvas MUST both fill the square. */
+.graph-profile-grid { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 28px; align-items: start; }
+.graph-person { display: grid; gap: 4px; justify-items: start; }
+/* AvatarStage sizes its renderer from the canvas box, so the wrapper and canvas MUST both fill the square. */
+.graph-avatar { width: 240px; aspect-ratio: 1; margin: -20px 0 8px -28px; }
+.graph-avatar .figure-wrap { position: relative; width: 100%; height: 100%; }
+.graph-avatar canvas { display: block; width: 100%; height: 100%; }
+.graph-avatar .figure-bubble { display: none; }
+.graph-person h2 { margin: 0; font: 500 clamp(24px, 2.2vw, 32px)/1.05 var(--display); letter-spacing: -.04em; }
+.graph-person p { margin: 0; font-size: 14px; color: var(--muted); }
+.graph-work { display: grid; gap: 8px; padding-top: 6px; }
+.graph-work h3 { margin: 0; font: 400 11px/1.6 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.graph-degrees { margin: 0; padding: 12px 14px; border-radius: 14px; background: rgb(255 255 255 / .6); border: 1px solid rgb(36 41 34 / .08); font-size: 14px; display: grid; gap: 8px; }
+.graph-degrees p { margin: 0; }
+.graph-chain { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 4px 6px; font-size: 13px; color: var(--muted); }
+.graph-chain li:not(:last-child)::after { content: "→"; margin-left: 6px; color: var(--line); }
+.graph-chain button { border: 0; background: none; padding: 0; font: inherit; color: var(--ink); cursor: pointer; }
+.graph-chain button:hover { color: var(--orange); }
+.graph-chain li:last-child span { color: var(--ink); font-weight: 500; }
+.graph-chain-you { color: var(--orange); }
+.graph-path-link { font-size: 13px; color: var(--orange); justify-self: start; }
+.graph-line { font-family: var(--mono); font-size: 11px !important; letter-spacing: .02em; }
 .graph-topics { margin: 0; font-size: 14px; color: var(--muted); }
-.graph-papers { margin: 0; padding-left: 18px; display: grid; gap: 8px; font-size: 14px; }
+.graph-papers { margin: 0; padding-left: 18px; display: grid; gap: 10px; font-size: 14px; line-height: 1.45; }
 .graph-papers a { color: var(--ink); } .graph-papers a:hover { color: var(--orange); }
 .graph-papers small { display: block; font-size: 12px; color: var(--muted); }
 .graph-actions { display: flex; gap: 10px; margin: 4px 0 0; }
@@ -43,5 +69,14 @@
 
 @media (max-width: 900px) {
   .graph { grid-template-columns: 1fr; }
+  .graph-profile-grid { grid-template-columns: 1fr; }
   .graph-globe { position: relative; top: auto; left: 50%; transform: translateX(-50%); --d: 110vw; margin: -10vw 0; }
 }
+
+/* Browse list: same rows as the leaderboard minus the figure column. */
+.graph-browse { display: grid; gap: 12px; }
+.graph-browse h2 { margin: 0; font: 500 22px/1.1 var(--display); letter-spacing: -.03em; }
+.graph-browse .leaderboard :is(button, .graph-row) { grid-template-columns: 28px 1fr; text-decoration: none; color: var(--ink); }
+.graph-browse .who strong { white-space: normal; }
+.graph-more { justify-self: start; background: none; font: inherit; color: var(--ink); cursor: pointer; }
+.graph-retry { border: 0; padding: 0; background: none; font: inherit; color: var(--orange); text-decoration: underline; cursor: pointer; }

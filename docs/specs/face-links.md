@@ -16,10 +16,10 @@ This replaces the build spec's "facial recognition is out of scope" line for thi
 | Model on Modal (`faces/modal_faces.py`) | Deployed as `prospect-faces` |
 | Supabase schema (`faces/supabase_faces.sql`) | Applied and verified |
 | HTTP endpoints (`faces/web.py`) | Local FastAPI app; tested end to end (see Test results) |
-| Researcher gallery | Filled by `connect.py` (`pipeline/headshots.py`): the pages graph.py found for each linked candidate are scraped for a portrait and embedded. Empty until a run has candidates with a homepage |
+| Researcher gallery | Filled by `connect.py` (`pipeline/headshots.py`): the pages graph.py found for each linked candidate are scraped for a portrait and embedded. Ten researchers as of Dec 5, 2026 (see Test results) |
 | Path search | A match is also a `photo` edge (`link_edges`, p = the match similarity) when the user has an author id, so `find_path` routes through it |
 | Dashboard upload screen | Not built; test with local images |
-| Match threshold | 0.45, provisional (see Test results) |
+| Match threshold | 0.7 (see Test results) |
 
 ## How it works
 
@@ -54,7 +54,7 @@ searches filter on it; changing the model means re-embedding the gallery.
   least **0.40**. Only one face is removed, so a lookalike in the photo is still searched.
   Their own `author_id` (from `profiles`) is also excluded from results.
 - A face matches only its **top** researcher, and only when the score is at least
-  **0.45** (`FACE_MATCH_THRESHOLD`) and beats the runner-up by **0.08** (`FACE_MATCH_MARGIN`).
+  **0.7** (`FACE_MATCH_THRESHOLD`) and beats the runner-up by **0.08** (`FACE_MATCH_MARGIN`).
   A face is never given its second choice.
 - If two faces claim the same researcher, the higher score keeps it; the other stays unmatched.
 - Uploads must be PNG or JPEG, checked from the file's first bytes (415 otherwise), and at most
@@ -89,9 +89,9 @@ All code lives in `backend/faces/`.
 
 | Table | Holds | Who can read |
 |---|---|---|
-| `researcher_faces` | One embedding per accepted headshot, with source URL and quality | Service role only |
+| `researcher_faces` | One embedding per accepted headshot, with source URL, quality and our copy in `face-images` | Service role only |
 | `face_opt_outs` | Researchers excluded from matching, checked on every search | Service role only |
-| `user_faces` | The user's reference embedding | Service role only |
+| `user_faces` | The user's reference embedding and their reference photo in `face-images` | Service role only |
 | `photo_uploads` | Each uploaded photo (stored in the private `group-photos` bucket) | Owner |
 | `photo_faces` | Every detected face: box, status (`self`, `matched`, `unmatched`), match | Owner |
 | `user_links` | User to researcher links; `source = 'photo'` for this feature | Owner (may delete) |
@@ -100,7 +100,9 @@ Functions (service role only): `match_researcher_faces(q, model_name, k, exclude
 nearest researchers, best headshot per researcher, skipping opt-outs; `save_photo_matches` writes
 the face rows and upserts the links in one transaction, keeping the stronger link on a repeat.
 
-Group-photo embeddings are not stored: once matching is done only the boxes and results remain.
+Group-photo embeddings are not stored: once matching is done only the boxes and results remain. Every
+image a face was taken from is kept in the private `face-images` bucket (`researchers/<author_id>/<sha>.<ext>`,
+`users/<uid>/self.<ext>`), with the path on the row, so a match can be checked against the picture later.
 
 `user_links` is separate from `researcher_edges` / `path_edges` on purpose: users are keyed by
 `auth.users` id and often have no OpenAlex id, these links are private while `path_edges` is
@@ -176,6 +178,20 @@ credits a month.
 
 ## Test results
 
+Gallery and matching (Dec 5, 2026), `pipeline/headshots.py` against the deployed model and the real
+project: 14 atlas researchers' faculty pages were given to the scraper; 10 produced a stored
+headshot with our copy in `face-images` (Zemel, Urtasun, Papernot, Erdogdu, Duvenaud, Poupart,
+Grossman, Precup, Salakhutdinov, Hinton), each visually confirmed to be the right person. Rejected
+for the right reasons: Fidler's photo has a 46 px face (gallery bar 80 px); three pages were
+unreachable or image-less. Then a DIFFERENT photo of four gallery members was matched against the
+gallery: Papernot 0.594, Precup 0.764, Poupart 0.867, Zemel 0.925, every one linked to the right
+person with the runner-up at most 0.13. Three people outside the gallery (Mitchell, Malik, Fidler)
+scored at most 0.121 and got no link. On that evidence Marc set the threshold to 0.7: Papernot's
+seven-year-older photo (0.594) no longer links, the other three do, and a stranger sits 0.58 below the bar.
+Writes under a concurrent bulk load hit Supabase 503s and
+lock timeouts, so the scraper retries three times.
+
+
 End to end (Dec 5, 2026): the local API against the deployed model and the real Supabase project,
 with a temporary user deleted afterwards. No session gave 401; a group photo before `/self` gave
 409; a text file gave 415; a group photo sent to `/self` gave 422 (12 faces); the user's own photo
@@ -195,7 +211,7 @@ Run with `compare` and `pipeline_test` on photos in `backend/data/faces/` (not c
 | Twelve people, 1440x1080 | 12 | 56-73 px | One match at 0.776 (runner-up 0.059); other 11 unmatched |
 
 Across these runs same-person pairs scored 0.72-0.78 and every different-person pair scored at
-most 0.31, so 0.45 sits in the gap. That is 2 same-person pairs against a small gallery, enough to
+most 0.31, so 0.45 sat in the gap (since raised to 0.7, above). That is 2 same-person pairs against a small gallery, enough to
 show the model works but not to fix the threshold. Wrong matches grow with gallery size, so the
 threshold must be rechecked once the gallery holds hundreds of researchers.
 

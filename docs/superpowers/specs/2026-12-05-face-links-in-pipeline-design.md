@@ -24,7 +24,7 @@ model's match accuracy.
 - Headshots for connector people found only through OpenAlex (no page to scrape).
 - A users-without-author_id story: a profile with only `anchor_author_id` gets `user_links` rows but
   no path edge, because paths start at an author id.
-- Recalibrating the match threshold. 0.45 stays provisional; the gallery this fills is what the
+- Recalibrating the match threshold by measurement. Marc set 0.7 from the ten-researcher run; the gallery this fills is what a fuller
   recalibration needs.
 
 ## Approaches

@@ -17,7 +17,16 @@ export const RESEARCHER_CARD =
 export async function searchResearchers(term, limit = 8) {
   const t = term.trim();
   if (!t) return [];
-  return fail(await supabase.from("researchers").select("author_id,name,institution").ilike("name", `%${t}%`).order("papers", { ascending: false, nullsFirst: false }).limit(limit));
+  // The REST layer stalls under crawler load and a stalled search looks like a broken one: give each attempt
+  // 6 s, then try once more. The query itself is sub-second (trigram index on name).
+  for (let attempt = 0; ; attempt++) {
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 6000);
+    try {
+      return fail(await supabase.from("researchers").select("author_id,name,institution").ilike("name", `%${t}%`).order("papers", { ascending: false, nullsFirst: false }).limit(limit).abortSignal(ctl.signal));
+    } catch (e) {
+      if (attempt >= 1) throw new Error(/abort/i.test(e.message) ? "Search timed out. The database is busy; try again in a moment." : e.message);
+    } finally { clearTimeout(timer); }
+  }
 }
 
 export async function getResearcher(id) {

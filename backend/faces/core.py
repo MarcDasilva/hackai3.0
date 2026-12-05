@@ -13,9 +13,10 @@ import numpy as np
 
 MODEL = "buffalo_l"
 
-# PROVISIONAL until `modal run faces/modal_faces.py::calibrate` runs on real photos. Override per
-# deploy with env vars rather than editing, so the calibrated numbers live with the deployment.
-MATCH_THRESHOLD = float(os.environ.get("FACE_MATCH_THRESHOLD", "0.45"))
+# Override per deploy with env vars rather than editing, so a calibrated number lives with the deployment.
+# 0.7 is Marc's call (2026-12-05) after the ten-researcher run: same-person pairs scored 0.59-0.93 and
+# strangers at most 0.13, so 0.7 trades a missed older photo (Papernot 0.59) for a near-zero false link.
+MATCH_THRESHOLD = float(os.environ.get("FACE_MATCH_THRESHOLD", "0.7"))
 MATCH_MARGIN = float(os.environ.get("FACE_MATCH_MARGIN", "0.08"))
 SELF_THRESHOLD = float(os.environ.get("FACE_SELF_THRESHOLD", "0.40"))
 

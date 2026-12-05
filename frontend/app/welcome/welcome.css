@@ -212,20 +212,24 @@
    under the dock. From the top the asides' own max-height keeps everything inside one screen. */
 .welcome-scene--research { grid-template-columns: minmax(320px, 1fr) minmax(420px, 520px) minmax(320px, 1fr); justify-items: stretch; gap: 0 clamp(16px, 2.5vw, 40px); width: 100%; align-self: start; margin-top: 92px; }
 .welcome-scene--chat.welcome-scene--research .welcome-center h1 { margin-top: 44px; } /* level with the asides' headings, clear of the dock */
-.welcome-scene--research .pick { grid-template-columns: 20px 30px minmax(0, 1fr) 36px; }
+.welcome-scene--research .pick a { grid-template-columns: 20px 30px minmax(0, 1fr) 72px; }
 .welcome-scene--research .pick-bar { display: none; } /* the number carries the score; the bar cost the name its room */
 .welcome-scene--research .research h3 { display: block; }
 .welcome-scene--research .research h3 .research-live { display: inline-block; margin-left: 8px; vertical-align: middle; }
 .welcome-scene--research .welcome-center { justify-self: center; }
-.research { position: sticky; top: 92px; max-height: calc(100vh - 112px); overflow-y: auto; scrollbar-width: thin; display: grid; gap: 18px; align-content: start; text-align: left; padding: 4px 6px 24px; animation: chat-in .5s cubic-bezier(.2, .7, .2, 1) both; }
+.research { position: sticky; top: 92px; max-height: calc(100vh - 112px); overflow-y: auto; scrollbar-width: none; display: grid; gap: 14px; align-content: start; text-align: left; padding: 4px 2px 24px; }
+.research::-webkit-scrollbar { display: none; }
 .research--left { order: -1; }
 .research--right { order: 1; }
 .research-wait { margin: 0; font: 400 13px/1.5 var(--body); color: #8a9087; }
-.research h3 { margin: 0 0 8px; font: 400 11px/1.6 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+.research-glass { animation: chat-in .5s cubic-bezier(.2, .7, .2, 1) both; }
+.research-glass .glass-surface__content { display: block; padding: 14px 16px 16px; text-align: left; }
+.research-glass + .research-glass { margin-top: 0; }
+.research h3 { margin: 0 0 10px; font: 400 11px/1.6 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); display: flex; align-items: center; gap: 8px; }
 .research h3 small { font: inherit; letter-spacing: inherit; text-transform: none; color: #8a9087; }
 .research-live { width: 7px; height: 7px; border-radius: 50%; background: var(--orange); animation: live 1.2s ease-in-out infinite; }
 @keyframes live { 50% { transform: scale(.5); opacity: .4; } }
-.research-steps ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; max-height: 34vh; overflow-y: auto; scrollbar-width: thin; mask-image: linear-gradient(#000 85%, transparent); padding-bottom: 24px; }
+.research-steps ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; }
 .step { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; align-items: baseline; font: 400 12.5px/1.5 var(--body); color: var(--ink); animation: step-in .35s cubic-bezier(.2, .7, .2, 1) both; }
 .step code { font: 400 11px/1.6 var(--mono); color: var(--orange); white-space: nowrap; }
 .step--node { grid-template-columns: 1fr; color: var(--muted); margin-top: 6px; font-family: var(--mono); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
@@ -237,25 +241,37 @@
 .step-detail { grid-column: 1 / -1; margin: 2px 0 4px; padding-left: 14px; color: var(--muted); font-size: 12px; display: grid; gap: 1px; }
 @keyframes step-in { from { opacity: 0; transform: translateY(5px); } }
 .research-found ul { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 6px; }
-.found { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px 3px 4px; border-radius: 999px; background: rgb(36 41 34 / .06); font: 400 12.5px/1.4 var(--body); color: var(--ink); animation: step-in .4s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(var(--i) * 18ms); transition: opacity .5s, transform .5s; }
+.found { display: inline-flex; animation: step-in .4s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(var(--i) * 18ms); transition: opacity .5s, transform .5s; }
+.found a { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px 3px 4px; border-radius: 999px; background: rgb(36 41 34 / .06); font: 400 12.5px/1.4 var(--body); color: var(--ink); text-decoration: none; transition: background .15s, transform .15s; }
+.found a:hover { background: rgb(36 41 34 / .12); transform: translateY(-1px); }
 .found img { width: 22px; height: 22px; border-radius: 50%; background: var(--paper); }
 .found small { color: var(--muted); font-size: 11px; }
 .found--out { opacity: .32; transform: scale(.96); }
 .research-ranked ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
-.pick { display: grid; grid-template-columns: 20px 30px minmax(0, 1fr) 56px 36px; gap: 0 10px; align-items: center; padding: 6px 8px; border-radius: 12px; background: rgb(253 253 249 / .7); animation: pick-in .5s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(var(--i) * 60ms); }
+.pick { animation: pick-in .5s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(min(var(--i), 12) * 50ms); transition: opacity .5s; }
+.pick a { display: grid; grid-template-columns: 20px 30px minmax(0, 1fr) 56px 36px; gap: 0 10px; align-items: center; padding: 6px 8px; border-radius: 12px; background: rgb(253 253 249 / .55); color: inherit; text-decoration: none; transition: background .15s, transform .15s; }
+.pick a:hover { background: rgb(253 253 249 / .95); transform: translateX(2px); }
+.pick--out { opacity: .38; }
+.pick--ranked a { background: rgb(253 253 249 / .8); }
+.pick-works { font-size: 10.5px; white-space: nowrap; }
 .pick b { font: 500 12px var(--mono); color: var(--muted); text-align: right; }
 .pick img { width: 30px; height: 30px; border-radius: 50%; background: rgb(36 41 34 / .06); }
 .pick-who { display: grid; gap: 1px; min-width: 0; }
 .pick-who strong { font-weight: 500; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pick-who span, .pick-who em { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick a { align-items: start; }
 .pick-who em { color: var(--orange); font-style: normal; }
+/* The consolidator's pitch takes a full row under the name line, so it wraps across the whole card. */
+.pick-pitch { grid-column: 1 / -1; margin: 4px 0 0; font: 400 12px/1.4 var(--body); color: var(--ink); animation: step-in .4s ease-out both; }
+.pick-pitch span, .pick-pitch small { display: block; white-space: normal; }
+.pick-pitch small { font-size: 11.5px; color: var(--orange); margin-top: 2px; }
 .pick-bar { height: 4px; border-radius: 2px; background: rgb(36 41 34 / .1); position: relative; overflow: hidden; }
 .pick-bar::after { content: ""; position: absolute; inset: 0; background: var(--orange); transform-origin: left; transform: scaleX(calc(var(--score) * 1.6)); animation: bar-in .8s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(var(--i) * 60ms + .2s); }
-.pick code { font: 400 11px var(--mono); color: var(--muted); text-align: right; }
+.pick code { font: 400 11px var(--mono); color: var(--muted); text-align: right; grid-column: -2 / -1; }
 @keyframes pick-in { from { opacity: 0; transform: translateX(-10px); } }
 @keyframes bar-in { from { transform: scaleX(0); } }
 @media (max-width: 1000px) { .welcome-scene--research { grid-template-columns: 1fr; } .research { position: static; max-height: none; } .research--left { order: 1; } .research--right { order: 2; } .research-steps ol { max-height: 220px; } .pick { grid-template-columns: 18px 30px minmax(0, 1fr) 40px; } .pick-bar { display: none; } }
-@media (prefers-reduced-motion: reduce) { .research, .step, .found, .pick, .pick-bar::after, .research-live { animation: none; } .found { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .research, .research-glass, .step, .found, .pick, .pick-bar::after, .research-live { animation: none; } .found, .pick, .found a, .pick a { transition: none; } }
 
 /* Chat phase placement (Marc, 2026-12-05): the greeting sits high, the figure between, the composer low and LARGE,
    so the eye runs top to bottom: name, figure and bubble, then the box to type in. */
@@ -270,3 +286,39 @@
 .welcome-scene--chat .composer-model { height: 38px; font-size: 14px; }
 .welcome-scene--chat .composer-bar svg { width: 20px; height: 20px; }
 @media (max-width: 760px) { .welcome-scene--chat .welcome-center h1 { margin: -12px 0 -8px; } .welcome-scene--chat .welcome-chat textarea { font-size: 18px; min-height: 84px; } }
+
+/* Ten researcher agents, five a side, while the search runs. Each is its own glass with the figure that is
+   "working", its corner of the field, the last few tool calls in mono with their timing, and a closing line. */
+.research--agents { gap: 8px; overflow: visible; }
+/* The head stands half outside the glass on the inner edge, so the glass leaves it room on that side. */
+.agent { position: relative; }
+.agent-glass .glass-surface__content { padding: 8px 12px 8px; }
+.agent--left .agent-glass .glass-surface__content { padding-right: 58px; }
+.agent--right .agent-glass .glass-surface__content { padding-left: 58px; }
+.agent-face { position: absolute; top: 50%; width: 88px; height: 88px; transform: translateY(-50%); z-index: 2; pointer-events: none; filter: drop-shadow(0 6px 10px rgb(36 41 34 / .18)); transition: transform .25s cubic-bezier(.34, 1.56, .64, 1); }
+.agent--left .agent-face { right: -44px; }
+.agent--right .agent-face { left: -44px; }
+.agent[data-mood="happy"] .agent-face { transform: translateY(-56%) scale(1.06); }
+.agent[data-mood="surprised"] .agent-face { transform: translateY(-54%) scale(1.08); }
+.agent[data-mood="sad"] .agent-face { transform: translateY(-44%) scale(.97); }
+.agent[data-mood="thinking"] .agent-face { animation: agent-think 2.4s ease-in-out infinite; }
+.research--left .agent-glass, .research--right .agent-glass { width: calc(100% - 44px) !important; }
+.agent--right .agent-glass { margin-left: 44px; }
+.agent-body { display: grid; gap: 4px; }
+.agent-head { display: grid; grid-template-columns: 1fr; align-items: center; }
+.agent-head img { width: 30px; height: 30px; border-radius: 50%; background: rgb(36 41 34 / .06); }
+.agent-head strong { display: block; font: 500 13.5px/1.2 var(--body); color: var(--ink); }
+.agent-head small { display: block; font: 400 11px/1.4 var(--mono); letter-spacing: .04em; color: var(--muted); }
+@keyframes agent-think { 50% { transform: translateY(calc(-50% - 3px)) rotate(-4deg); } }
+.agent-trace { margin: 0; padding: 0; list-style: none; display: grid; gap: 1px; align-content: end; height: calc(4 * 16px); overflow: hidden; }
+.trace { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 7px; align-items: baseline; font: 400 11px/16px var(--body); color: var(--ink); animation: step-in .3s ease-out both; }
+.trace code { font: 400 10px/16px var(--mono); color: var(--orange); }
+.trace span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trace em { font: 400 9.5px/16px var(--mono); color: #8a9087; font-style: normal; }
+.trace--finding code { color: #3f6fa8; }
+.trace--finding span { font-weight: 500; }
+.agent-summary { margin: 0; font: 400 11px/1.35 var(--body); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-body[data-done="true"] .agent-summary { color: var(--ink); }
+/* The find flying home: a small warm dot on the page layer, animated by research.js with the Web Animations API. */
+.research-dot { position: fixed; z-index: 30; width: 9px; height: 9px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 3px rgb(220 85 43 / .18), 0 0 14px rgb(220 85 43 / .55); pointer-events: none; will-change: transform, opacity; }
+@media (prefers-reduced-motion: reduce) { .agent-face, .trace { animation: none; transition: none; } }

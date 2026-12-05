@@ -29,10 +29,13 @@ import json
 import math
 import os
 import re
+import socket
+import subprocess
 import sys
 import threading
 import time
 from collections import Counter, defaultdict
+from html.parser import HTMLParser
 from typing import TypedDict
 
 import httpx
@@ -48,13 +51,29 @@ from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
 
 MODEL = "anthropic/claude-sonnet-5.5"
+# LLM=local (default) runs every model call on Marc's desktop through LM Studio's OpenAI-compatible server,
+# the same qwen 4B the crawler's laptop_agents.py uses; web pages are fetched by this process and handed to
+# it as text. LLM=openrouter restores Sonnet plus OpenRouter's Exa plugin. The desktop's address changes
+# when it rejoins the Wi-Fi: see LMSTUDIO_URL.
+LLM = os.environ.get("LLM", "local")
+# The MAIN agent (the plan and the final consolidation) runs on Sonnet when an OpenRouter key is present:
+# twenty-odd calls a run, and the words the user reads. The ten children stay on the local 4B.
+MAIN = "openrouter" if os.environ.get("OPENROUTER_API_KEY") and os.environ.get("MAIN_LLM", "openrouter") == "openrouter" else "local"
+LOCAL_URL = os.environ.get("LMSTUDIO_URL", "http://192.168.150.183:41234/v1")
+LOCAL_MODEL = os.environ.get("LMSTUDIO_MODEL", "qwen/qwen3.5-4b")
+UA = {"User-Agent": "Mozilla/5.0 (Macintosh) prospect-research/1.0"}
 EMBED_MODEL = "helperfci/researcher-matcher-bge-base-v5"
-# The matcher served on Modal (POST {"texts"} -> {"vectors"}, 768-d normalized); scales to zero when idle.
+# The same model served remotely (backend/embedding/embed_service.py, POST {"texts"} -> {"vectors"});
+# connect.py imports this name and has no local fallback, so it always has a value: the deployed endpoint
+# unless EMBED_URL overrides it. EMBED=local loads the model in this process instead.
 EMBED_URL = os.environ.get("EMBED_URL") or "https://jeremy-siu1234567890--hackai-embed-embedder-embed.us-east.modal.run"
 TARGET = int(os.environ.get("CANDIDATES", "20"))
 # Over-collect so the rank does real work; OpenAlex candidates are free, so collect generously.
 COLLECT = TARGET * 4
-QUERIES = 6
+# Ten researcher agents, one query each: the UI shows them as five figures either side of the user's.
+QUERIES = 10
+PER_AGENT = 8             # authors each agent looks up and judges; it sends at most HANDFUL of them
+HANDFUL = 6
 SINCE = dt.date.today().year - 5          # works older than this do not count toward discovery
 BUDGET_USD = float(os.environ.get("BUDGET_USD", "3"))
 OA = "https://api.openalex.org"
@@ -69,12 +88,33 @@ AUTHOR_FIELDS = ("id,display_name,orcid,works_count,cited_by_count,summary_stats
 
 # --- schemas -----------------------------------------------------------------------------------
 
+class Query(BaseModel):
+    label: str = Field(description="Two or three words naming this agent's corner of the field, e.g. 'Implant electrodes'")
+    query: str = Field(description="Short keyword search over paper titles and abstracts, 3-6 words, no boolean operators")
+
+
 class Queries(BaseModel):
-    queries: list[str] = Field(description="Short keyword searches over paper titles and abstracts, each aimed at a different corner of the field")
+    queries: list[Query] = Field(description="One per agent, each aimed at a different corner of the field")
     institutions: list[str] = Field([], description="Institutions the user named wanting to reach, if any")
     # The two UserEmbedView fields a form cannot fill; the matcher model was trained with them present.
     goal_type: str = Field("collaboration", description="'supervisor' (wants an advisor), 'collaboration' or 'job' (a postdoc or research position)")
     stage: str = Field("student", description="'student', 'early-career', 'mid-career', 'senior' or 'industry'")
+
+
+class Judgment(BaseModel):
+    fit: bool = Field(description="True if this researcher is someone the user would plausibly want an introduction to")
+    why: str = Field(description="One line, under twenty words, on why they fit or do not")
+
+
+class Pitch(BaseModel):
+    openalex_id: str
+    who: str = Field(description="One line: who they are and what they work on")
+    why: str = Field(description="One or two lines: why they fit this user's goal, drawing on the finder's reason and the profile")
+    way_in: str = Field(description="One line: the warmest route to an introduction (shared venue, topic, opening, talk, a mutual)")
+
+
+class Pitches(BaseModel):
+    items: list[Pitch]
 
 
 class Paper(BaseModel):
@@ -117,7 +157,7 @@ class State(TypedDict, total=False):
     titles: list[str]
     goal_type: str
     stage: str
-    queries: list[str]
+    queries: list[dict]        # [{label, query}], one per agent
     institutions: list[str]
     candidates: list[dict]
     profiles: list[dict]
@@ -140,9 +180,12 @@ def _llm(web: bool):
                       max_tokens=8000, timeout=300, extra_body=body)
 
 
-def _call(messages, schema, web: bool = False):
-    """Every model call goes through here so the budget is checked BEFORE and charged AFTER."""
+def _call(messages, schema, web: bool = False, main: bool = False):
+    """Every model call goes through here so the budget is checked BEFORE and charged AFTER.
+    `main` marks the consolidator's calls, which may run on Sonnet while the children stay local."""
     global spent
+    if (MAIN if main else LLM) == "local":
+        return _call_local(messages, schema)
     if spent >= BUDGET_USD:
         raise BudgetExceeded(f"${spent:.2f} spent, budget ${BUDGET_USD:.2f}")
     out = _llm(web).with_structured_output(schema, method="json_schema", include_raw=True).invoke(messages)
@@ -151,12 +194,119 @@ def _call(messages, schema, web: bool = False):
     return out["parsed"]
 
 
+def _call_local(messages, schema):
+    """LM Studio with a JSON schema. With response_format this model writes its JSON into
+    reasoning_content and leaves content EMPTY (see laptop_agents.py), so read either; one retry."""
+    if isinstance(messages, str):
+        messages = [("human", messages)]
+    body = {"model": LOCAL_MODEL, "temperature": 0.2, "max_tokens": 2500,
+            "response_format": {"type": "json_schema", "json_schema": {"name": schema.__name__, "schema": schema.model_json_schema()}},
+            "messages": [{"role": "user" if r in ("human", "user") else r, "content": c} for r, c in messages]}
+    last = None
+    for _ in range(2):
+        r = httpx.post(LOCAL_URL + "/chat/completions", json=body, timeout=300)
+        r.raise_for_status()
+        m = r.json()["choices"][0]["message"]
+        text = (m.get("content") or m.get("reasoning_content") or "").strip()
+        text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
+        try:
+            return schema.model_validate_json(text)
+        except Exception as e:   # malformed JSON from a small model: ask once more
+            last = e
+    raise last
+
+
 def llm_queries(prompt: str) -> Queries:
-    return _call(prompt, Queries)
+    return _call(prompt, Queries, main=True)
 
 
-def llm_enrich(prompt: str) -> Enrichment:
-    return _call(prompt, Enrichment, web=True)
+def llm_judge(prompt: str) -> Judgment:
+    return _call(prompt, Judgment)
+
+
+def llm_refine(prompt: str) -> Query:
+    return _call(prompt, Query)
+
+
+def llm_pitch(prompt: str) -> Pitches:
+    return _call(prompt, Pitches, main=True)
+
+
+def web_search(q: str, n: int = 3) -> list[str]:
+    """Top result URLs from DuckDuckGo's HTML endpoint: no key, no budget. ponytail: a regex over the
+    results page; switch to a search API if DuckDuckGo starts blocking the Mac's address."""
+    try:
+        html = httpx.get("https://html.duckduckgo.com/html/", params={"q": q}, headers=UA, timeout=15, follow_redirects=True).text
+    except Exception:
+        return []
+    out = []
+    for href in re.findall(r'<a[^>]+class="result__a"[^>]+href="([^"]+)"', html):
+        url = httpx.URL("https:" + href if href.startswith("//") else href)
+        url = url.params.get("uddg") or str(url)
+        if url and url not in out and not re.search(r"openalex\.org|scholar\.google|semanticscholar|researchgate\.net", url):
+            out.append(url)
+        if len(out) >= n:
+            break
+    return out
+
+
+class _Text(HTMLParser):
+    SKIP = {"script", "style", "noscript", "svg", "nav", "footer"}
+
+    def __init__(self):
+        super().__init__()
+        self.parts, self.skip = [], 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.SKIP:
+            self.skip += 1
+
+    def handle_endtag(self, tag):
+        if tag in self.SKIP and self.skip:
+            self.skip -= 1
+
+    def handle_data(self, data):
+        if not self.skip and data.strip():
+            self.parts.append(data.strip())
+
+
+def read_page(url: str, limit: int = 5000) -> str:
+    """The visible text of one page, capped so three pages fit the 4B model's window."""
+    r = httpx.get(url, headers=UA, timeout=12, follow_redirects=True)
+    if "html" not in r.headers.get("content-type", ""):
+        return ""
+    t = _Text()
+    t.feed(r.text[:400_000])
+    return re.sub(r"\s+", " ", " ".join(t.parts))[:limit]
+
+
+def llm_enrich(prompt: str, person: dict | None = None) -> Enrichment:
+    """Local: this process searches and fetches the pages and hands their text to the model.
+    OpenRouter: the Exa plugin does the reading server-side."""
+    if LLM != "local":
+        return _call(prompt, Enrichment, web=True)
+    pages = []
+    for url in web_search(f"{person['name']} {person.get('institution') or ''}".strip()) if person else []:
+        t0 = time.monotonic()
+        try:
+            text = read_page(url)
+        except Exception:
+            continue
+        emit(type="tool", agent=person.get("_agent"), name="web.read", input=url, chars=len(text), ms=int((time.monotonic() - t0) * 1000))
+        if text:
+            pages.append(f"[{url}]\n{text}")
+    pages_text = "\n\n".join(pages) or "No page could be read."
+    out = _call([("system", "You extract facts about ONE researcher from web page text. Fill the JSON from the pages only. "
+                            "role = their job title exactly as the page states it (for example 'Associate Professor of Otolaryngology'); "
+                            "department = department or lab name; homepage = the URL of the page that is theirs; students = 'yes' if "
+                            "the pages mention students, a lab or trainees they supervise, else 'unknown'; openings = the quoted "
+                            "open-position text or 'unknown'; status = 'active' when they hold a research post. Lowercase the "
+                            "yes/no/unknown words. Leave anything not stated at its default."),
+                 ("human", f"{prompt}\n\nPAGES:\n{pages_text}")], Enrichment)
+    out.students = out.students.lower() if out.students else "unknown"
+    out.status = out.status.lower() if out.status else "unknown"
+    out.source_urls = [u for u in (out.source_urls or []) if u.startswith("http")] or [p.split("]")[0][1:] for p in pages]
+    return out
 
 
 # Without a key OpenAlex shares a budget of about 100 requests a day across the whole IP, and free keys
@@ -166,6 +316,12 @@ def llm_enrich(prompt: str) -> Enrichment:
 _oa = httpx.Client(base_url=OA, timeout=60,
                    params={"mailto": os.environ["OPENALEX_MAILTO"]} if os.environ.get("OPENALEX_MAILTO") else None)
 _keys = [k for k in os.environ.get("OPENALEX_API_KEYS", os.environ.get("OPENALEX_API_KEY", "")).split(",") if k]
+
+
+def timed(fn, *a, **kw):
+    """(result, milliseconds) — the trace shows how long each tool call took, as the reference UI does."""
+    t = time.monotonic()
+    return fn(*a, **kw), int((time.monotonic() - t) * 1000)
 
 
 def oa(path: str, **params) -> dict:
@@ -213,15 +369,13 @@ _model = None
 
 
 def embed(texts: list[str]) -> list[dict]:
-    """Vectors as {key: weight} so cosine() serves both backends. By default the deployed matcher at
-    EMBED_URL (backend/embedding/embed_service.py, same weights as researchers.embedding); EMBED=local
-    loads the model here instead (first call about 50 s); EMBED=tfidf for offline or tests."""
+    """Vectors as {key: weight} so cosine() serves both backends. The matcher model by default (first
+    call loads it, about 50 s, then ~100 texts/s on the Mac GPU); EMBED=tfidf for offline or tests."""
     global _model
-    mode = os.environ.get("EMBED", "url")
-    if mode not in ("local", "tfidf"):
-        vecs = httpx.post(EMBED_URL, json={"texts": texts}, timeout=300).raise_for_status().json()["vectors"]
-        return [dict(enumerate(v)) for v in vecs]
-    if mode == "local":
+    if os.environ.get("EMBED", "model") != "tfidf":
+        if os.environ.get("EMBED") != "local":
+            vecs = httpx.post(EMBED_URL, json={"texts": texts}, timeout=300).raise_for_status().json()["vectors"]
+            return [dict(enumerate(v)) for v in vecs]
         if _model is None:
             from sentence_transformers import SentenceTransformer
             _model = SentenceTransformer(EMBED_MODEL)
@@ -323,6 +477,28 @@ def user_topics(state: State) -> list[str]:
     return merge_topics(typed, [t for t in ((state.get("me") or {}).get("topics") or []) if t])
 
 
+GOALS = ("collaboration", "supervisor", "job")   # the matcher model was trained on exactly these three
+
+
+def explicit_goal(user: dict) -> str | None:
+    """The goal the user picked in the UI: onboarding.goal_type. It beats the model's classification of free
+    text. NOT the top-level profiles.goal_type: store_goal() writes the classification there."""
+    g = (user.get("onboarding") or {}).get("goal_type")
+    return g if g in GOALS else None
+
+
+def in_researchers(ids: list[str]) -> set[str]:
+    """The ids that already have a `researchers` row. A run without Supabase (a fake profile from a
+    file) checks nothing."""
+    if not ids or not os.environ.get("SUPABASE_URL"):
+        return set()
+    out = set()
+    for i in range(0, len(ids), 100):
+        out |= {r["author_id"] for r in sb_get("researchers", select="author_id",
+                                                 author_id=f"in.({','.join(ids[i:i + 100])})")}
+    return out
+
+
 def plan(state: State) -> State:
     q = llm_queries(
         f"An academic wants introductions to researchers.\n\n{state['user_text']}\n\n"
@@ -330,79 +506,124 @@ def plan(state: State) -> State:
         f"use the vocabulary papers use, 3-6 words each, no boolean operators). Together they should cover "
         f"the user's own subfield, its adjacent methods, and the kind of work the person they want to reach "
         f"does. Also list any institutions they named wanting to reach, and classify their goal type and career stage.")
-    stage = state.get("stage") or q.stage      # the form's career stage beats the model's guess
-    goal_type = explicit_goal(state["user"]) or (q.goal_type if q.goal_type in GOALS else "collaboration")
-    emit(type="queries", queries=q.queries[:QUERIES], institutions=q.institutions, goal_type=goal_type, stage=stage)
-    return {"queries": q.queries[:QUERIES], "institutions": q.institutions, "goal_type": goal_type, "stage": stage}
-
-
-GOALS = ("collaboration", "supervisor", "job")   # the matcher model was trained on exactly these three
-
-
-def explicit_goal(user: dict) -> str | None:
-    """The goal the user picked in the UI: onboarding.goal_type (the frontend writes it there, or sends it in
-    the /api/research JSON's onboarding). It beats the model's classification of free text. NOT the top-level
-    profiles.goal_type: store_goal() writes the classification there, so reading it back would freeze it."""
-    g = (user.get("onboarding") or {}).get("goal_type")
-    return g if g in GOALS else None
+    # The embed view takes a closed vocabulary; a small model answers "networking" or "early career".
+    # The UI's explicit choice wins; otherwise the model's guess, within the three goals the matcher knows
+    # ("feedback" was dropped from it: UserEmbedView would reject it).
+    goal = explicit_goal(state["user"]) or next((g for g in GOALS if g in q.goal_type.lower()), "collaboration")
+    guess = q.stage.lower().replace(" ", "-")
+    guess = next((st for st in ("student", "early-career", "mid-career", "senior", "industry") if st in guess or guess in st), "student")
+    stage = state.get("stage") or guess      # the form's career stage beats the model's guess
+    q.goal_type = goal
+    queries = [x.model_dump() for x in q.queries[:QUERIES]]
+    emit(type="queries", queries=[x["query"] for x in queries], institutions=q.institutions, goal_type=q.goal_type, stage=stage)
+    emit(type="agents", agents=[{"agent": i, "label": x["label"], "query": x["query"]} for i, x in enumerate(queries)])
+    return {"queries": queries, "institutions": q.institutions, "goal_type": q.goal_type, "stage": stage}
 
 
 def search(state: State) -> State:
-    """Authors aggregated over the works each query returns. First or last authors of a hit count
-    double: they are the people to be introduced to, middle authors on a 30-name paper are not."""
-    score, name, hits = Counter(), {}, defaultdict(int)
-    for q in state["queries"]:
-        works = oa("/works", search=q, filter=f"publication_year:>{SINCE - 1},type:article", per_page=100,
-                   select="id,cited_by_count,authorships")["results"]
-        before = len(score)
-        for w in works:
-            for a in w.get("authorships") or []:
-                aid = short((a.get("author") or {}).get("id"))
-                if not aid:
-                    continue
-                score[aid] += ((2 if a.get("author_position") in ("first", "last") else 1)
-                               * (1 + math.log1p(w.get("cited_by_count") or 0) / 5))
-                hits[aid] += 1
-                name[aid] = a["author"].get("display_name")
-        emit(type="tool", name="openalex.works.search", input=q, works=len(works), new_authors=len(score) - before)
+    """Ten agents, one query each, in parallel. Each searches works, scores the authors it saw (first or
+    last authors count double: they are the people to be introduced to), looks up its top PER_AGENT and
+    JUDGES each one against the user's goal on the local model, sending at most HANDFUL that fit, at most
+    two from one institution, each with its one-line reason. A search that yields fewer than two fits is
+    rewritten once. The merge keeps everyone sent; the embedding ranks them."""
     me = state["user"].get("author_id")
-    ids = [aid for aid, _ in score.most_common() if aid != me and hits[aid] >= 2][:COLLECT * 2]
-    if len(ids) < COLLECT:
-        ids = [aid for aid, _ in score.most_common() if aid != me][:COLLECT * 2]
-    authors = []
-    for i in range(0, len(ids), 50):
-        authors += oa("/authors", filter="ids.openalex:" + "|".join(ids[i:i + 50]), per_page=50,
-                      select=AUTHOR_FIELDS)["results"]
-    # Active and established: a paper in the last two years and at least ten overall. This is also
-    # what drops the people old lab pages still list.
     year = dt.date.today().year
     recent = lambda a: sum(c["works_count"] for c in a.get("counts_by_year") or [] if c["year"] >= year - 1)
-    keep = [a for a in authors if recent(a) > 0 and (a.get("works_count") or 0) >= 10]
-    # Only people NOT already in `researchers`: those are ranked from the map's own vectors by /matches,
-    # so finding them again here would list them twice and spend the web budget on someone known.
-    known = in_researchers([short(a["id"]) for a in keep])
-    keep = [a for a in keep if short(a["id"]) not in known]
-    keep.sort(key=lambda a: -score[short(a["id"])])
-    keep = keep[:COLLECT]
-    emit(type="tool", name="openalex.authors", input=f"{len(ids)} ids", active=len(keep), dropped=len(authors) - len(keep),
-         already_known=len(known))
+    claimed, lock = set(), threading.Lock()
+    total = Counter()
+    found: dict[str, dict] = {}
+    reasons: dict[str, list[str]] = defaultdict(list)
+    goal = "\n".join(state["user_text"].splitlines()[1:4])
+
+    def lookup(i, query):
+        local, hits = Counter(), defaultdict(int)
+        works, ms = timed(oa, "/works", search=query, filter=f"publication_year:>{SINCE - 1},type:article",
+                          per_page=100, select="id,cited_by_count,authorships")
+        for w in works["results"]:
+            for a in w.get("authorships") or []:
+                aid = short((a.get("author") or {}).get("id"))
+                if aid and aid != me:
+                    local[aid] += ((2 if a.get("author_position") in ("first", "last") else 1)
+                                   * (1 + math.log1p(w.get("cited_by_count") or 0) / 5))
+                    hits[aid] += 1
+        emit(type="tool", agent=i, name="openalex.works.search", input=query, works=len(works["results"]),
+             new_authors=len(local), ms=ms)
+        ids = [aid for aid, _ in local.most_common() if hits[aid] >= 2][:PER_AGENT] or [aid for aid, _ in local.most_common()][:PER_AGENT]
+        authors, ms = timed(oa, "/authors", filter="ids.openalex:" + "|".join(ids), per_page=50, select=AUTHOR_FIELDS) if ids else ({"results": []}, 0)
+        # Active and established: a paper in the last two years and at least ten overall. This is also
+        # what drops the people old lab pages still list.
+        keep = [a for a in authors["results"] if recent(a) > 0 and (a.get("works_count") or 0) >= 10]
+        # Only people NOT already in `researchers`: /matches ranks those from the map's own vectors, so
+        # finding them here lists them twice and spends a judge call on someone known.
+        known = in_researchers([short(a["id"]) for a in keep])
+        keep = [a for a in keep if short(a["id"]) not in known]
+        emit(type="tool", agent=i, name="openalex.authors", input=f"{len(ids)} ids", active=len(keep),
+             dropped=len(authors["results"]) - len(keep), already_known=len(known), ms=ms)
+        return sorted(keep, key=lambda a: -local[short(a["id"])]), local, len(works["results"])
+
+    def judge(i, a):
+        inst = (a.get("last_known_institutions") or [{}])[0].get("display_name") or "unknown institution"
+        topics = ", ".join(t["display_name"] for t in (a.get("topics") or [])[:5])
+        j, ms = timed(llm_judge, f"The user:\n{goal}\n\nCandidate: {a['display_name']}, {inst}. {a.get('works_count')} papers, "
+                                 f"h-index {(a.get('summary_stats') or {}).get('h_index')}. Topics: {topics}.\n\n"
+                                 f"Judge on RESEARCH fit: would this person's work interest the user, or could they plausibly introduce the user onward? "
+                                 f"A named institution in the user's goal is a preference, NOT a requirement; never reject someone for being elsewhere. "
+                                 f"Give one line why.")
+        emit(type="tool", agent=i, name="judge", input=a["display_name"], fit=j.fit, why=j.why, ms=ms)
+        return j
+
+    def agent(job):
+        i, q = job
+        sent, by_inst, query, keep, n_works = 0, Counter(), q["query"], [], 0
+        for attempt in range(2):
+            keep, local, n_works = lookup(i, query)
+            for a in keep:
+                if sent >= HANDFUL:
+                    break
+                aid = short(a["id"])
+                inst = (a.get("last_known_institutions") or [{}])[0].get("display_name")
+                if by_inst[inst] >= 2:
+                    continue
+                try:
+                    j = judge(i, a)
+                except Exception as ex:
+                    print("judge failed:", a["display_name"], ex, file=sys.stderr)
+                    continue
+                if not j.fit:
+                    continue
+                with lock:
+                    total[aid] += local[aid]
+                    first = aid not in claimed
+                    claimed.add(aid)
+                    found.setdefault(aid, a)
+                    reasons[aid].append(f"{q['label']}: {j.why}")
+                if first:
+                    sent += 1
+                    by_inst[inst] += 1
+                    emit(type="finding", agent=i, why=j.why, person={"name": a["display_name"], "openalex_id": aid, "institution": inst})
+            if sent >= 2 or attempt:
+                break
+            # Too little fit: rewrite the query once, on the child's own model, and search again.
+            try:
+                nq = llm_refine(f"The user:\n{goal}\n\nAn agent searched OpenAlex for \"{query}\" (corner: {q['label']}) and the authors it found "
+                                f"did not fit. Write ONE better keyword search (3-6 words, paper vocabulary, no boolean) for the same corner, and keep the label.")
+                query = nq.query
+                emit(type="tool", agent=i, name="refine", input=query, ms=0)
+            except Exception as ex:
+                print("refine failed:", ex, file=sys.stderr)
+                break
+        emit(type="agent_done", agent=i, sent=sent, summary=f"{sent} sent after judging {min(len(keep), PER_AGENT)} of {n_works} papers' authors")
+        return sent
+
+    # All ten at once: both sides of the screen work from the first second (OpenAlex allows ten a second).
+    RunnableLambda(agent).batch(list(enumerate(state["queries"])), config={"max_concurrency": QUERIES}, return_exceptions=True)
+    keep = sorted(found.values(), key=lambda a: -total[short(a["id"])])[:COLLECT]
     emit(type="candidates", people=[{"name": a["display_name"], "openalex_id": short(a["id"]),
                                      "institution": (a.get("last_known_institutions") or [{}])[0].get("display_name"),
-                                     "works": a.get("works_count"), "topics": [t["display_name"] for t in (a.get("topics") or [])[:3]]}
+                                     "works": a.get("works_count"), "topics": [t["display_name"] for t in (a.get("topics") or [])[:3]],
+                                     "why": reasons[short(a["id"])]}
                                     for a in keep])
-    return {"candidates": [{**a, "discovery_score": round(score[short(a["id"])], 2)} for a in keep]}
-
-
-def in_researchers(ids: list[str]) -> set[str]:
-    """The ids that already have a `researchers` row. A run without Supabase (a fake profile from a
-    file) checks nothing."""
-    if not os.environ.get("SUPABASE_URL"):
-        return set()
-    out = set()
-    for i in range(0, len(ids), 100):
-        out |= {r["author_id"] for r in sb_get("researchers", select="author_id",
-                                                 author_id=f"in.({','.join(ids[i:i + 100])})")}
-    return out
+    return {"candidates": [{**a, "discovery_score": round(total[short(a["id"])], 2), "why": reasons[short(a["id"])]} for a in keep]}
 
 
 def shortlist(state: State) -> State:
@@ -425,10 +646,12 @@ def build_profiles(state: State) -> State:
     """A `researchers`-shaped dict per author straight from OpenAlex, with the crawler's role guess rule."""
     year = dt.date.today().year
 
-    def one(a: dict) -> dict:
+    def one(job) -> dict:
+        k, a = job
         aid = short(a["id"])
-        works = oa("/works", filter=f"author.id:{aid},publication_year:>{SINCE - 1}", sort="publication_date:desc",
-                   per_page=25, select=WORK_FIELDS)["results"]
+        got, ms = timed(oa, "/works", filter=f"author.id:{aid},publication_year:>{SINCE - 1}", sort="publication_date:desc",
+                        per_page=25, select=WORK_FIELDS)
+        works = got["results"]
         mine = [next((x for x in w.get("authorships") or [] if short((x.get("author") or {}).get("id")) == aid), {})
                 for w in works]
         multi = [(w, m) for w, m in zip(works, mine) if len(w.get("authorships") or []) > 1]
@@ -468,12 +691,12 @@ def build_profiles(state: State) -> State:
             "status": "unknown", "homepage": None, "source_urls": [f"https://openalex.org/{aid}"],
             "summary": f"{a['display_name']} ({inst.get('display_name') or 'unknown institution'}). "
                        f"Topics: {'; '.join(topics)}. Recent: {' | '.join(titles[:3])}",
-            "discovery_score": a["discovery_score"],
+            "discovery_score": a["discovery_score"], "why": a.get("why") or [],
         }
-        emit(type="tool", name="openalex.works.author", input=a["display_name"], papers=len(works), role=guess)
+        emit(type="tool", agent=k % QUERIES, name="openalex.works.author", input=a["display_name"], papers=len(works), role=guess, ms=ms)
         return {**prof, "_text": render_stored(prof)}
 
-    results = RunnableLambda(one).batch(state["candidates"], config={"max_concurrency": 2}, return_exceptions=True)
+    results = RunnableLambda(one).batch(list(enumerate(state["candidates"])), config={"max_concurrency": 2}, return_exceptions=True)
     for r in results:
         if isinstance(r, Exception):
             print("profile failed:", r, file=sys.stderr)
@@ -500,9 +723,11 @@ def rank(state: State) -> State:
 
 def enrich(state: State) -> State:
     """The only web reading, and only for the finalists: what a homepage says that OpenAlex cannot."""
-    def one(p: dict) -> dict:
+    def one(job) -> dict:
+        k, p = job
+        t0 = time.monotonic()
         try:
-            e = llm_enrich(
+            e = llm_enrich(person={**p, "_agent": k % QUERIES}, prompt=
                 f"Find the current homepage or lab page of {p['name']}, {p.get('institution') or ''} "
                 f"(works on: {'; '.join(p['topics'][:3])}). Report their stated title, department, whether they "
                 f"supervise students, how many people a lab page lists, any open-position note quoted verbatim with "
@@ -514,12 +739,37 @@ def enrich(state: State) -> State:
             return p
         upd = {k: v for k, v in e.model_dump().items() if v not in (None, [], "unknown", "none")}
         upd["source_urls"] = p["source_urls"] + e.source_urls
-        emit(type="enriched", openalex_id=p["openalex_id"], name=p["name"], role=upd.get("role"), openings=upd.get("openings"),
-             upcoming_talk=upd.get("upcoming_talk"), talk_date=upd.get("talk_date"), status=upd.get("status"), homepage=upd.get("homepage"))
+        emit(type="enriched", agent=k % QUERIES, openalex_id=p["openalex_id"], name=p["name"], role=upd.get("role"), openings=upd.get("openings"),
+             upcoming_talk=upd.get("upcoming_talk"), talk_date=upd.get("talk_date"), status=upd.get("status"), homepage=upd.get("homepage"),
+             ms=int((time.monotonic() - t0) * 1000))
         return {**p, **upd}
 
-    ranked = RunnableLambda(one).batch(state["ranked"], config={"max_concurrency": 4})
+    ranked = RunnableLambda(one).batch(list(enumerate(state["ranked"])), config={"max_concurrency": 4})
     return {"ranked": [p for p in ranked if p.get("status") not in ("retired", "deceased", "left_academia")]}
+
+
+def consolidate(state: State) -> State:
+    """The main agent writes the words the user reads: for each of the ranked, who they are, why they fit
+    (from the finder's reason, the profile and the homepage) and the warmest way in. Five a call so the
+    list fills progressively; a failed batch leaves those rows with the finder's reason alone."""
+    ranked = state["ranked"]
+    out = {}
+    for i in range(0, len(ranked), 5):
+        batch = ranked[i:i + 5]
+        cards = "\n\n".join(
+            f"openalex_id: {p['openalex_id']}\nFinder's reason: {' | '.join(p.get('why') or []) or 'none'}\n"
+            f"Homepage facts: role={p.get('role')}, openings={p.get('openings')}, talk={p.get('upcoming_talk')}, status={p.get('status')}\n{p['_text']}"
+            for p in batch)
+        try:
+            res, ms = timed(llm_pitch, f"The user:\n{state['user_text']}\n\nFor EACH researcher below write who, why and way_in, in plain words, "
+                                       f"no flattery, no invented facts, each field under 35 words. Return one item per openalex_id.\n\n{cards}")
+        except Exception as ex:
+            print("pitch failed:", ex, file=sys.stderr)
+            continue
+        for item in res.items:
+            out[item.openalex_id] = item.model_dump()
+            emit(type="pitched", **item.model_dump(), ms=ms)
+    return {"ranked": [{**p, "pitch": out.get(p["openalex_id"])} for p in ranked]}
 
 
 def store_goal(user_id: str, goal_type: str, stage: str) -> None:
@@ -545,7 +795,7 @@ def write(state: State) -> State:
 def build():
     g = StateGraph(State)
     steps = [("load_user", load_user), ("plan", plan), ("search", search), ("shortlist", shortlist),
-             ("build_profiles", build_profiles), ("rank", rank), ("enrich", enrich), ("write", write)]
+             ("build_profiles", build_profiles), ("rank", rank), ("enrich", enrich), ("consolidate", consolidate), ("write", write)]
     for name, fn in steps:
         g.add_node(name, fn)
     g.add_edge(START, steps[0][0])
@@ -564,13 +814,46 @@ if __name__ == "__main__":
         start = {"user": user, **({"user_id": user["user_id"]} if user.get("user_id") else {})}
     if events:
         # One JSON object per line: node boundaries from LangGraph, finer steps from emit(). The Node route
-        # forwards each line to the page as a server-sent event.
+        # forwards each line to the page as a server-sent event, and DESK_GRID=host:port mirrors them to the
+        # desktop's grid of consoles (desk_grid.py). The grid is a mirror: a dead socket must not stop the run.
+        # ssh://host:port rides the existing SSH access (ssh -W forwards stdin to the port on the desktop's
+        # loopback), so the desktop's firewall never has to open the port; host:port is a plain TCP connect.
+        grid = None
+        target = os.environ.get("DESK_GRID", "")
+        try:
+            if target.startswith("ssh://"):
+                host, port = target[6:].rsplit(":", 1)
+                grid = subprocess.Popen(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-W", f"127.0.0.1:{port}", host],
+                                        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                send = lambda b: (grid.stdin.write(b), grid.stdin.flush())
+            elif target:
+                host, port = target.rsplit(":", 1)
+                sock = socket.create_connection((host, int(port)), timeout=3)
+                grid, send = sock, sock.sendall
+        except OSError as ex:
+            print("desk grid unreachable:", ex, file=sys.stderr)
+            grid = None
+
+        def out(obj):
+            line = json.dumps(obj, default=str)
+            print(line, flush=True)
+            if grid is not None:
+                try:
+                    send((line + "\n").encode())
+                except (OSError, ValueError):
+                    pass
+
         for mode, chunk in build().stream(start, stream_mode=["updates", "custom"]):
             if mode == "updates":
                 for node in chunk:
-                    print(json.dumps({"type": "node", "name": node}), flush=True)
+                    out({"type": "node", "name": node})
             else:
-                print(json.dumps(chunk, default=str), flush=True)
+                out(chunk)
+        if grid is not None:
+            try:
+                grid.stdin.close() if isinstance(grid, subprocess.Popen) else grid.close()
+            except OSError:
+                pass
         sys.exit(0)
     final = build().invoke(start)
     print("queries:", *final["queries"], sep="\n  ")
