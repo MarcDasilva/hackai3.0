@@ -29,7 +29,7 @@ function hopLabel(hop) {
 }
 
 export default function PathView({ target }) {
-  const { session, profile, loading, error } = useSession("profile");
+  const { session, profile, loading, error: profileError } = useSession("profile");
   const source = profile ? profile.author_id || profile.anchor_author_id : null;
   const anchored = !!profile && !profile.author_id;
   const userId = session?.user.id;
@@ -104,7 +104,7 @@ export default function PathView({ target }) {
     tabRefs.current[next]?.focus();
   }
 
-  if (!loading && !profile && error) return <section className="path-page"><p role="alert">Your profile could not be loaded. <a href={`/r/${target}/path`}>Try again</a>.</p></section>;
+  if (!loading && !profile && profileError) return <section className="path-page"><p role="alert">Your profile could not be loaded. <a href={`/r/${target}/path`}>Try again</a>.</p></section>;
   if (loading || !profile) return <section className="path-page" aria-busy="true" />;
 
   const current = shown[sel];
