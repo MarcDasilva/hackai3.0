@@ -139,7 +139,7 @@ export default function Matches() {
                   <span className="mt-still" data-alive={isPicked && alive ? "" : undefined}>
                     <img className="mt-idle" src={`/miis/${figureFor(p.author_id)}-idle.png`} alt="" />
                     <img className="mt-happy" src={`/miis/${figureFor(p.author_id)}-happy.png`} alt="" />
-                    {isPicked && alive && <span className="mt-live"><AvatarStage figure={figureFor(p.author_id)} state="happy" /></span>}
+                    {isPicked && alive && <span className="mt-live"><AvatarStage figure={figureFor(p.author_id)} state="idle" /></span>}
                   </span>
                   <span className="mt-name"><b>{p.rank}</b> {p.name}</span>
                   <span className="mt-inst">{p.profile?.institution}</span>
