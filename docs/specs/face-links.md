@@ -13,9 +13,9 @@ This replaces the build spec's "facial recognition is out of scope" line for thi
 
 | Part | State |
 |---|---|
-| Model on Modal (`faces/modal_faces.py`) | Working; tested on the photos below |
+| Model on Modal (`faces/modal_faces.py`) | Deployed as `prospect-faces` |
 | Supabase schema (`faces/supabase_faces.sql`) | Applied and verified |
-| HTTP endpoints (`faces/web.py`) | Written; deploy after creating the Modal secret |
+| HTTP endpoints (`faces/web.py`) | Local FastAPI app; tested end to end (see Test results) |
 | Researcher gallery | Empty; the scraper does not collect headshots yet |
 | Path search | Does not read `user_links` yet |
 | Dashboard upload screen | Not built; test with local images |
@@ -80,7 +80,7 @@ All code lives in `backend/faces/`.
 |---|---|
 | `core.py` | Matching rules and thresholds; no model or network, unit-tested |
 | `modal_faces.py` | Modal app `prospect-faces`: the `Faces` model class and the commands below |
-| `web.py` | Modal app `prospect-faces-web`: `POST /self` and `POST /photos` |
+| `web.py` | Local FastAPI app: `POST /self`, `POST /photos`, `GET /health`; calls the model on Modal |
 | `supa.py` | Minimal Supabase client (PostgREST, Storage, Auth) over httpx |
 | `supabase_faces.sql` | Tables, functions, row-level security and the `group-photos` bucket |
 | `backend/tests/test_faces.py` | Tests for `core.py` |
@@ -131,11 +131,18 @@ uv run modal run -m faces.modal_faces::pipeline_test --group group.jpg --refs a.
 each face's loose crop and aligned 112x112 crop, and (for `pipeline_test`) `results.json` with the
 full score table and the decision for every face.
 
-### Deploying the endpoints
+### Deploying the model and running the API
 
-1. Create the Modal secret `prospect-faces` with `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`;
-   optionally `FACE_ALLOWED_ORIGINS` and the `FACE_*` thresholds.
-2. `uv run modal deploy -m faces.modal_faces`, then `uv run modal deploy -m faces.web`.
+Only the model runs on Modal; it holds no secrets and knows nothing about Supabase.
+
+1. `uv run modal deploy -m faces.modal_faces` (once, and again after changing `modal_faces.py` or
+   `core.py`).
+2. `uv run uvicorn faces.web:create_app --factory --port 8001 --reload` runs the API locally. It reads
+   `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` from `backend/.env` (or the environment), plus the
+   optional `FACE_ALLOWED_ORIGINS` (default `http://localhost:3000`) and `FACE_*` thresholds.
+3. The API reaches the model through `modal.Cls.from_name("prospect-faces", "Faces")`, so whoever
+   runs it needs a Modal login in the workspace that deployed it: join the workspace (Starter
+   includes 3 seats), then `uv run modal token new`.
 
 Both endpoints take a multipart `file` and `Authorization: Bearer <Supabase access token>`.
 `POST /self` stores the user's reference face (exactly one face required). `POST /photos` returns
@@ -153,21 +160,27 @@ institution, sim}]}`, or 409 if the user has no reference face yet.
 ### Cost
 
 Modal bills $0.0000131 per CPU core per second and $0.00000222 per GiB of memory per second, on
-whichever is higher of the request and actual use; apps scaled to zero cost nothing. Both apps
-have hard caps:
+whichever is higher of the request and actual use; an app scaled to zero costs nothing. The model
+has hard caps: CPU 4 cores (request and limit), memory 4 GiB request and 6 GiB limit, at most 2
+containers, and 120 s of idle time before a container shuts down.
 
-| App | CPU (request, limit) | Memory (request, limit) | Max containers | Idle before shutdown |
-|---|---|---|---|---|
-| `prospect-faces` (model) | 4, 4 cores | 4, 6 GiB | 2 | 120 s |
-| `prospect-faces-web` | 0.125, 1 core | 256, 512 MiB | 1 (8 requests at once) | 120 s |
-
-Worst case, with every container held busy at its limits nonstop: about $0.47 per hour for the
-model and $0.05 per hour for the web app, so about $0.52 per hour or $15.70 per 30 hours. Real use
+Worst case, with both containers held busy at their limits nonstop: about $0.47 per hour, or
+$14.20 per 30 hours. The API runs locally and adds nothing to the Modal bill. Real use
 costs far less: one burst of uploads keeps a model container up for its work plus 120 s of idle
 time, about $0.01, so a hundred separate uploads is about $1. The Starter plan includes $30 of
 credits a month.
 
 ## Test results
+
+End to end (Dec 5, 2026): the local API against the deployed model and the real Supabase project,
+with a temporary user deleted afterwards. No session gave 401; a group photo before `/self` gave
+409; a text file gave 415; a group photo sent to `/self` gave 422 (12 faces); the user's own photo
+was stored (1.1 s). `test_group_image_3.jpg` then returned all 12 faces in 4.5 s with the
+uploader's face marked `self` and the rest `unmatched` (the gallery is empty). One
+`photo_uploads` row, 12 `photo_faces` rows and the stored photo were written, and the user's own
+session could read its 12 face rows through row-level security.
+
+Model runs:
 
 Run with `compare` and `pipeline_test` on photos in `backend/data/faces/` (not committed).
 

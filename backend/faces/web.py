@@ -1,12 +1,12 @@
-"""HTTP endpoints for face links. A separate Modal app so the model app runs without secrets.
+"""HTTP endpoints for face links: a FastAPI app run locally, calling the face model on Modal.
 
-Deploy from backend/, model first:
-  uv run modal deploy -m faces.modal_faces
-  uv run modal deploy -m faces.web
+Only the model is deployed (uv run modal deploy -m faces.modal_faces). Run this from backend/:
+  uv run uvicorn faces.web:create_app --factory --port 8001 --reload
 
-Needs a Modal secret named `prospect-faces` with SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY;
-optional FACE_ALLOWED_ORIGINS (comma-separated, default http://localhost:3000) and the
-FACE_MATCH_THRESHOLD / FACE_MATCH_MARGIN / FACE_SELF_THRESHOLD overrides read by core.py.
+Reads SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY from the environment or backend/.env; optional
+FACE_ALLOWED_ORIGINS (comma-separated, default http://localhost:3000) and the FACE_MATCH_THRESHOLD /
+FACE_MATCH_MARGIN / FACE_SELF_THRESHOLD overrides read by core.py. Calling the model needs a Modal
+login in the workspace that deployed it (`uv run modal token new`).
 
 Both endpoints take a multipart `file` and the browser's Supabase session as
 `Authorization: Bearer <access_token>`:
@@ -16,44 +16,30 @@ Both endpoints take a multipart `file` and the browser's Supabase session as
 
 from __future__ import annotations
 
-import modal
+import os
+import uuid
+from datetime import datetime, timezone
 
+import modal
+from fastapi import FastAPI, File, Header, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+
+from faces import core
 from faces.modal_faces import APP_NAME as MODEL_APP
+from faces.supa import Supa, env_from_dotenv
 
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 
-image = (
-    modal.Image.debian_slim(python_version="3.12")
-    .uv_pip_install("fastapi[standard]", "httpx", "numpy")
-    .add_local_python_source("faces")
-)
-app = modal.App("prospect-faces-web", image=image)
 
-
-# Hard caps (request, limit) and one container: the endpoint only waits on Supabase and the model,
-# so its worst case stays small. Up to 8 requests share the container's thread pool.
-@app.function(secrets=[modal.Secret.from_name("prospect-faces")], timeout=120,
-              cpu=(0.125, 1.0), memory=(256, 512), max_containers=1, scaledown_window=120)
-@modal.concurrent(max_inputs=8)
-@modal.asgi_app()
-def web():
-    import os
-    import uuid
-    from datetime import datetime, timezone
-
-    from fastapi import FastAPI, File, Header, HTTPException, UploadFile
-    from fastapi.middleware.cors import CORSMiddleware
-
-    from faces import core
-    from faces.supa import Supa
-
+def create_app() -> FastAPI:
+    env = {**env_from_dotenv(".env"), **os.environ}
     faces_model = modal.Cls.from_name(MODEL_APP, "Faces")()
-    sb = Supa(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_ROLE_KEY"])
+    sb = Supa(env["SUPABASE_URL"], env["SUPABASE_SERVICE_ROLE_KEY"])
     # Handlers are plain `def`: FastAPI runs them in a thread pool, so the blocking Supabase and
     # Modal calls inside them never stall the event loop.
-    origins = os.environ.get("FACE_ALLOWED_ORIGINS", "http://localhost:3000").split(",")
+    origins = env.get("FACE_ALLOWED_ORIGINS", "http://localhost:3000").split(",")
     api = FastAPI(title="prospect-faces")
-    api.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["POST"],
+    api.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST"],
                        allow_headers=["Authorization", "Content-Type"])
 
     def _user(authorization: str | None) -> str:
@@ -79,6 +65,10 @@ def web():
             return faces_model.embed.remote(data)
         except Exception as e:  # most often PIL could not read the file
             raise HTTPException(400, f"could not read that image: {type(e).__name__}") from e
+
+    @api.get("/health")
+    def health():
+        return {"ok": True, "model": core.MODEL, "threshold": core.MATCH_THRESHOLD}
 
     @api.post("/self")
     def enroll_self(file: UploadFile = File(...), authorization: str | None = Header(None)):
