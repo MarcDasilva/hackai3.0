@@ -20,7 +20,7 @@
 .rp-path:hover span { transform: translateX(3px); }
 .rp-save, .rp-more { border: 1px solid var(--ink); background: transparent; color: var(--ink); }
 .rp-save:hover, .rp-more:hover { background: var(--ink); color: var(--paper); }
-.rp-save[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+.rp-save[aria-pressed="true"], .rp-prospect-done { background: var(--ink); color: var(--paper); text-decoration: none; }
 .rp-save:disabled, .rp-more:disabled { opacity: .55; cursor: progress; }
 
 /* Inferred values are NEVER shown as fact (spec anti-goal); the tag carries the rule in its title. */

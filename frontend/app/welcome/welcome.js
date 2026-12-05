@@ -3,23 +3,27 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useSession, invalidateProfile } from "../use-session";
+import { supabase } from "../supabase";
 import { resetUser, updateProfile, upsertProfile } from "../atlas-data";
 import { PERSONALITIES, randomFigureId, resolveFigure } from "../mii/personalities";
 import GlassSurface from "../glass/GlassSurface";
-import { ConnectorInput, ConnectorRing, connectGitHub, githubIdentity } from "./connectors";
+import { ConnectorInput, ConnectorRing, POPUP_NAME, connectGitHub, githubIdentity } from "./connectors";
 import AvatarStage, { entranceFor } from "../avatar-stage";
+import { useRun } from "../runs";
+import Research from "./research";
 
-// ponytail: the figure's lines are scripted; answers land in profiles.onboarding and nothing reads them yet.
+// ONE question: the uploads already say what the user works on, so the figure only asks where they are
+// heading. The answer is the goal text for the research run (pipeline/graph.py) and lands in profiles.onboarding.
 const SCRIPT = (name, guide) => [
-  { key: "field", line: `Hi ${name}. I'm ${guide}, your guide here. What's your research about, in a sentence?` },
-  { key: "reach", line: "Who is someone you would love an introduction to?" },
-  { key: "goal", line: "Last one. What do you hope Prospect helps you do?" },
+  { key: "goal", line: `Hi ${name}. I'm ${guide}. One question: what direction are you heading, and who do you want to reach?` },
 ];
-// What the figure says once the questions are done, by candidate-profile state.
-const CLOSING = { working: "Give me a moment. I'm reading what you gave me.", ready: "Here's how I'd describe you, and a few ideas.", error: "I couldn't read your papers this time, but your atlas is ready." };
+// What the figure says once the question is answered: by candidate-profile state, then by research state.
+const CLOSING = { working: "Give me a moment. I'm reading what you gave me.", ready: "Thanks. I'm out looking now, watch the steps below.", error: "I couldn't read your papers, but I can still look.", searching: "I'm out looking now, watch the steps below.", done: "Here's who I'd start with.", failed: "The search broke off. Your atlas is still ready." };
 const GLASS = { width: 280, height: "auto", borderRadius: 22, brightness: 70, opacity: 0.9, blur: 9, displace: 0.4, distortionScale: -110 };
 // The arrow IS the glass: GlassSurface masks itself to this silhouette and bends light along its edge.
 const arrowShape = dir => `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 80"><g${dir < 0 ? ' transform="translate(100 0) scale(-1 1)"' : ""} fill="none" stroke="#000" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"><path d="M22 40H66M50 20l20 20-20 20"/></g></svg>`)}`;
+// Continue is a Card too: the same built slab as the cards and connector tiles, in capsule proportions.
+const PILL = { width: "fit-content", height: 48, borderRadius: 24 };
 const ARROW = { width: 68, height: 56, borderRadius: 0, borderWidth: 0.16, brightness: 72, opacity: 0.92, blur: 8, displace: 0.6, distortionScale: -150 };
 
 // A card is a slab in perspective: it drifts on its own phase and tilts toward the cursor. The tilt lives on
@@ -72,6 +76,8 @@ export default function Welcome() {
   const edit = query.get("edit") === "1";
   const preview = query.get("preview") === "1"; // ponytail: lets the page render without a session for design review; Continue stays disabled
   const { session, profile, loading, error } = useSession(preview ? undefined : "session");
+  const resumeChat = query.get("stage") === "chat"; // a run resumed at its chat or candidate checkpoint
+  const { run, checkpoint, start: startRun } = useRun(session, { ensure: !preview, name: profile?.display_name || session?.user?.user_metadata?.full_name || session?.user?.email });
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   // Where they work and what they care about: written to the profile row and handed to the candidate step as context.
@@ -94,14 +100,16 @@ export default function Welcome() {
   const [openConnector, setOpenConnector] = useState(null);
   const [githubToken, setGithubToken] = useState(null); // provider token from the GitHub link, for the profile build
   // After Continue the profile row exists and the figure takes over. ?preview=1&chat=1 opens straight here without a session.
-  const [chatting, setChatting] = useState(preview && query.get("chat") === "1");
+  const [chatting, setChatting] = useState((preview && query.get("chat") === "1") || resumeChat);
   const [answers, setAnswers] = useState({});
   const [candidate, setCandidate] = useState({ status: "idle" }); // idle | working | ready | error
+  const [asked, setAsked] = useState(false); // the question pops a beat after the chat box lands
+  const [research, setResearch] = useState("idle"); // idle | running | done | error
   const [draft, setDraft] = useState("");
   const filled = useRef(false);
 
   // A returning user has nothing to claim. ONLY ?edit=1 keeps them here — the dock thumbnail opens that.
-  const leaving = !loading && profile && !edit && !preview && !chatting;
+  const leaving = !loading && profile && !edit && !preview && !chatting && !resumeChat;
   useEffect(() => { if (leaving) router.replace("/atlas"); }, [leaving, router]);
 
   // Prefill ONCE: a token refresh reloads the session and must not overwrite what the user has typed.
@@ -117,10 +125,31 @@ export default function Welcome() {
     }
     setName(profile.display_name);
     setFigure(profile.figure || "newcomer"); setHistory([profile.figure || "newcomer"]); setPos(0);
+    if (resumeChat) { // pick the chat up where the run left it: answers given so far, candidate if it was built
+      setAnswers(profile.onboarding || {});
+      if (profile.candidate) setCandidate({ status: "ready", data: profile.candidate, sources: profile.candidate.sources || {} });
+    }
     setReady(true);
   }, [preview, loading, session, profile, leaving, error]);
 
+  // Run state: a draft of the form while it is being filled (restored for a user without a profile row yet), and
+  // the welcome checkpoint itself. Debounced so typing costs one write per pause, not one per keystroke.
+  const restoredDraft = useRef(false);
+  useEffect(() => {
+    if (!run || !ready || restoredDraft.current) return;
+    restoredDraft.current = true;
+    const d = run.state?.form;
+    if (d && !profile) { setName(d.name || ""); setEmail(d.email || ""); if (d.work) setWork(d.work); if (d.figure) setFigure(d.figure); if (d.links) setLinks(d.links); }
+    if (run.checkpoint === "welcome") checkpoint("welcome", edit ? "/welcome?edit=1" : "/welcome");
+  }, [run?.id, ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!run || !ready || chatting || preview) return;
+    const t = setTimeout(() => checkpoint(run.checkpoint, run.route, { form: { name, email, work, figure, links } }), 1500);
+    return () => clearTimeout(t);
+  }, [name, email, work, figure, links]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => { if (mood !== "happy") return; const id = setTimeout(() => setMood("idle"), 2400); return () => clearTimeout(id); }, [mood]);
+  useEffect(() => { if (!chatting) return; const id = setTimeout(() => setAsked(true), 1100); return () => clearTimeout(id); }, [chatting]);
 
   const canContinue = name.trim() !== "" && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim()) && !busy && !preview;
 
@@ -134,7 +163,10 @@ export default function Welcome() {
       // (ORCID, name) and writes author_id then. Requires the profiles check constraint to be dropped — see supabase_users.sql.
       await upsertProfile({ user_id: session.user.id, display_name: name.trim(), email: email.trim(), figure, ...Object.fromEntries(Object.entries(work).map(([k, v]) => [k, v.trim() || null])) });
       setBusy(false);
-      setChatting(true); // the profile cache is refreshed when the chat hands over to /atlas, not before
+      // The figure is pleased first, then backs away (far) as the chat box lands; see AvatarStage's dolly.
+      setMood("happy");
+      checkpoint("chat", "/welcome?stage=chat", { form: { name, email, work, figure, links } });
+      setTimeout(() => setChatting(true), 1400); // the profile cache is refreshed when the chat hands over to /atlas, not before
     } catch (e) {
       setStatus(e.message);
       setBusy(false);
@@ -142,6 +174,11 @@ export default function Welcome() {
   }
 
   const script = SCRIPT(name.trim() || "there", resolveFigure(figure).name);
+  const payloadRef = useRef(null);
+  if (!payloadRef.current && session && answers.goal && candidate.status !== "idle" && candidate.status !== "working") {
+    payloadRef.current = { user_id: session.user.id, display_name: name.trim(), question: answers.goal, candidate: candidate.data || null, work };
+  }
+  const researchPayload = payloadRef.current;
   const step = script.findIndex(q => !(q.key in answers));
   const done = step === -1;
 
@@ -154,10 +191,13 @@ export default function Welcome() {
     setDraft("");
     if (!session) return; // preview: answers stay on screen only
     try { await updateProfile(session.user.id, { onboarding: next }); } catch (e) { setStatus(e.message); }
+    checkpoint("chat", "/welcome?stage=chat", { answers: next });
   }
 
-  // The third answer is in: build the candidate profile from uploads, links, the matched author and the
-  // answers, then keep it on the profile row. Runs ONCE; a failure still lets the user through.
+  useEffect(() => { if (researchPayload && research === "idle") setResearch("running"); }, [researchPayload, research]);
+
+  // The answer is in: build the candidate profile from uploads, links, the matched author and the
+  // answer, then keep it on the profile row. Runs ONCE; a failure still lets the user through.
   useEffect(() => {
     if (!chatting || !done || candidate.status !== "idle") return;
     setCandidate({ status: "working" });
@@ -172,6 +212,7 @@ export default function Welcome() {
       .then(async ({ candidate: data, sources }) => {
         setCandidate({ status: "ready", data, sources });
         if (!session) return;
+        checkpoint("candidate", "/welcome?stage=chat", { candidate: data });
         await updateProfile(session.user.id, { candidate: data }).catch(e => setStatus(e.message));
         // The by-chance atlas match: only if OpenAlex named an author we already hold (the FK rejects anyone else).
         if (data.author_id) await updateProfile(session.user.id, { author_id: data.author_id }).catch(() => {});
@@ -184,12 +225,36 @@ export default function Welcome() {
   const STASH = "welcome-draft";
   async function connect(id) {
     if (id !== "github" || !session) return setOpenConnector(id); // other tiles, preview or logged out: type it
-    sessionStorage.setItem(STASH, JSON.stringify({ name, email, work, figure, links }));
+    sessionStorage.setItem(STASH, JSON.stringify({ name, email, work, figure, links })); // only read if the popup was blocked and this tab navigated
+    setStatus("Authorize Prospect in the GitHub window…");
     const error = await connectGitHub(edit ? "/welcome?edit=1&connected=github" : "/welcome?connected=github"); // keep edit mode, or the return bounces to /atlas
     if (error) { sessionStorage.removeItem(STASH); setStatus(`GitHub connect failed: ${error.message}`); setOpenConnector("github"); }
   }
+  function githubConnected(gh) {
+    sessionStorage.removeItem(STASH);
+    setLinks(l => ({ ...l, github: `github.com/${gh.handle}` })); setGithubToken(gh.token); setStatus(null); // the linked tile is the confirmation
+    if (gh.token) sessionStorage.setItem("github-token", gh.token); // so Shift+P can revoke the grant after a reload
+  }
+  // The popup's message. Origin-checked: anything else could claim a handle and token.
+  useEffect(() => {
+    const onMessage = e => {
+      if (e.origin !== window.location.origin) return;
+      if (e.data?.type === "github-connected") githubConnected(e.data);
+      if (e.data?.type === "github-failed") { setStatus(`GitHub connect failed: ${e.data.error}.`); setOpenConnector("github"); }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (query.get("connected") !== "github" || !session) return;
+    const gh = githubIdentity(session);
+    if (window.opener && window.name === POPUP_NAME) {
+      // This tab is the popup: hand the result to the page that opened it and go away.
+      const payload = gh?.handle ? { type: "github-connected", handle: gh.handle, token: gh.token } : { type: "github-failed", error: query.get("error_description") || query.get("error") || "no GitHub identity came back" };
+      window.opener.postMessage(payload, window.location.origin);
+      window.close();
+      return;
+    }
     const stash = sessionStorage.getItem(STASH);
     if (stash) {
       try { const d = JSON.parse(stash); setName(d.name || ""); setEmail(d.email || ""); if (d.work) setWork(d.work); setFigure(d.figure || "newcomer"); setLinks(d.links || {}); } catch {}
@@ -197,14 +262,14 @@ export default function Welcome() {
       filled.current = true; // the stash is newer than any prefill, which would otherwise overwrite it
       setReady(true); // and the prefill is what normally flips this
     }
-    const gh = githubIdentity(session);
-    if (gh?.handle) { setLinks(l => ({ ...l, github: `github.com/${gh.handle}` })); setGithubToken(gh.token); setStatus(`Connected GitHub as ${gh.handle}.`); }
+    if (gh?.handle) githubConnected(gh);
     else { setStatus(`GitHub connect failed: ${query.get("error_description") || query.get("error") || "no GitHub identity came back"}.`); setOpenConnector("github"); }
     router.replace(edit ? "/welcome?edit=1" : "/welcome"); // drop ?connected= so a reload does not replay this
   }, [query, session, router]);
 
-  function openAtlas() {
+  async function openAtlas() {
     invalidateProfile(); // /atlas must read the row written at Continue, not the cached "no profile"
+    await checkpoint("atlas", "/atlas").catch(() => {});
     router.push("/atlas");
   }
 
@@ -215,11 +280,41 @@ export default function Welcome() {
     const onKey = async e => {
       if (!(e.shiftKey && e.key === "P") || /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
       e.preventDefault();
-      try { await resetUser(session.user.id); invalidateProfile(); window.location.assign("/welcome"); } catch (err) { setStatus(err.message); }
+      try {
+        // GitHub remembers the authorization, so a fresh run would auto-approve: revoke the grant (needs the token
+        // from the link; without it GitHub will still skip consent) and unlink the identity so it can be linked again.
+        const token = githubToken || sessionStorage.getItem("github-token");
+        if (token) await fetch("/api/github/revoke", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token }) }).catch(() => {});
+        sessionStorage.removeItem("github-token");
+        const gh = session.user.identities?.find(i => i.provider === "github");
+        if (gh) await supabase.auth.unlinkIdentity(gh).catch(() => {});
+        await resetUser(session.user.id); invalidateProfile();
+        await startRun(name.trim() || session.user.email).catch(() => {}); // the wipe starts the next version; old runs stay in the history
+        window.location.assign("/welcome");
+      } catch (err) { setStatus(err.message); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [session]);
+  }, [session, githubToken]);
+
+  // Shift+O fills the whole form with Marc's demo profile, including the resume and photo from
+  // public/dev-fixtures (gitignored — personal files). Works in preview too, so it needs no session.
+  useEffect(() => {
+    const onKey = async e => {
+      if (!(e.shiftKey && e.key === "O") || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+      e.preventDefault();
+      setName("Marc Da Silva"); setEmail("mdasilva@uwaterloo.ca");
+      setWork({ institution: "University of Waterloo", department: "Biomedical Engineering, 3rd year", career_stage: "Undergraduate", city: "Waterloo", interests: "Healthcare, reinforcement learning, deep learning, AI" });
+      setMood("happy");
+      const fetchFile = async (path, name, type) => new File([await (await fetch(path)).blob()], name, { type });
+      try {
+        const [cv, photo] = await Promise.all([fetchFile("/dev-fixtures/resume.pdf", "Marc_Da_Silva_Resume.pdf", "application/pdf"), fetchFile("/dev-fixtures/photo.png", "marc.png", "image/png")]);
+        setResume([cv]); setPhotos([photo]);
+      } catch (err) { setStatus(`Demo files missing: ${err.message}`); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   if (error && !profile) return <p className="welcome-wait" role="alert">Your profile could not be loaded, so nothing is shown here to avoid overwriting it. <a href={edit ? "/welcome?edit=1" : "/welcome"}>Try again</a>.</p>;
   if (!ready) return <p className="welcome-wait" role="status">Loading…</p>;
@@ -233,7 +328,7 @@ export default function Welcome() {
   };
   const arrowKeys = e => { if (e.key === "ArrowLeft") { e.preventDefault(); step2(-1); } if (e.key === "ArrowRight") { e.preventDefault(); step2(1); } };
   return (
-    <form className={chatting ? "welcome-scene welcome-scene--chat" : "welcome-scene"} onSubmit={chatting ? answer : submit} aria-labelledby="welcome-title">
+    <form className={chatting ? `welcome-scene welcome-scene--chat${researchPayload ? " welcome-scene--research" : ""}` : "welcome-scene"} onSubmit={chatting ? answer : submit} aria-labelledby="welcome-title">
       {!chatting && <div className="welcome-side">
         <Card phase={0} enter={2}>
           <h2>About you</h2>
@@ -254,21 +349,22 @@ export default function Welcome() {
       </div>}
 
       <div className="welcome-center">
-        <h1 id="welcome-title">{chatting ? `Hello, ${name.trim()}` : edit ? "Your figure" : "Welcome"}</h1>
+        <h1 id="welcome-title">{chatting ? (asked ? `Hello, ${name.trim()}` : "") : edit ? "Your figure" : "Welcome"}</h1>
         <div className="welcome-picker" role="group" aria-label="Pick your figure" onKeyDown={arrowKeys}>
           {!chatting && <span className="welcome-enter" style={{ "--enter": 0 }}><GlassSurface {...ARROW} shape={arrowShape(-1)} className="welcome-arrow welcome-arrow--prev"><button type="button" aria-label="Previous figure" onClick={() => step2(-1)} /></GlassSurface></span>}
           <div className="welcome-avatar">
-            <AvatarStage figure={figure} state={mood} turn={turn} far={chatting} say={chatting ? (done ? CLOSING[candidate.status === "idle" ? "working" : candidate.status] : script[step].line) : null} />
+            <AvatarStage figure={figure} state={research === "running" ? "thinking" : mood} turn={turn} far={chatting}
+              say={chatting && asked ? (done ? CLOSING[research === "running" ? "searching" : research === "done" ? "done" : research === "error" ? "failed" : candidate.status === "idle" ? "working" : candidate.status] : script[step].line) : null} />
           </div>
           {!chatting && <span className="welcome-enter" style={{ "--enter": 1 }}><GlassSurface {...ARROW} shape={arrowShape(1)} className="welcome-arrow welcome-arrow--next"><button type="button" aria-label="Next figure" onClick={() => step2(1)} /></GlassSurface></span>}
         </div>
         {chatting ? (
-          <GlassSurface {...GLASS} width={420} className="welcome-chat">
+          <GlassSurface {...GLASS} width={researchPayload ? 520 : 660} className="welcome-chat">
             {done ? (<>
               {candidate.status === "ready" && <CandidateCard data={candidate.data} sources={candidate.sources} />}
               {candidate.status === "error" && <p className="candidate-note" role="alert">Profile not built: {candidate.error}</p>}
               {candidate.status === "ready" || candidate.status === "error"
-                ? <button type="button" className="welcome-continue" onClick={openAtlas}>Open my atlas <span aria-hidden="true">→</span></button>
+                ? (research === "done" || research === "error") && <div className="welcome-pill"><Card phase={9} {...PILL}><button type="button" className="welcome-continue" onClick={openAtlas}>Open my atlas <span aria-hidden="true">→</span></button></Card></div>
                 : <p className="candidate-note" role="status" aria-busy="true">Reading your papers and links…</p>}
             </>) : (<>
               {/* ponytail: attach, model and voice are dressing for now — real buttons that do nothing, so the box reads as a chat. */}
@@ -297,9 +393,15 @@ export default function Welcome() {
         <input type="hidden" name="figure" value={figure} />
         <ConnectorInput links={links} open={openConnector} onChange={setLinks} onClose={() => setOpenConnector(null)} />
         {status && <p className="login-status" role="status">{status}</p>}
-        <button type="submit" className="welcome-continue" style={{ "--enter": 8 }} disabled={!canContinue} aria-busy={busy}>Continue <span aria-hidden="true">→</span></button>
+        <div className="welcome-pill" style={{ "--enter": 8 }}>
+          <Card phase={9} {...PILL}><button type="submit" className="welcome-continue" disabled={!canContinue} aria-busy={busy}>Continue <span aria-hidden="true">→</span></button></Card>
+        </div>
         </>)}
       </div>
+
+      {chatting && done && candidate.status !== "idle" && candidate.status !== "working" && session && (
+        <Research payload={researchPayload} onStatus={s => setResearch(s)} />
+      )}
 
       {!chatting && <div className="welcome-side">
         <Card phase={1} enter={6}>

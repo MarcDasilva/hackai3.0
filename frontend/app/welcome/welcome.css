@@ -16,8 +16,10 @@
    between step out. Margins, not transforms — the pop animation owns transform on these wrappers. */
 .welcome-side:first-child > :not(:first-child, :last-child) { margin-right: 40px; }
 .welcome-side:last-child > :not(:first-child, :last-child) { margin-left: 40px; }
-/* Measured, not derived: the perspective projection lands the right column ~14px further from its arrow than the
-   left column is from its own. Nudge the column, not the cards, so the arch margins stay mirrored. */
+/* Measured, not derived: perspective projects the two columns' inner edges unevenly (each column turns toward the
+   figure, so one near edge grows inward and the other outward). Nudge the columns, not the cards, so the arch
+   margins stay mirrored; the end cards then sit ~100px from their arrow on both sides. */
+.welcome-side:first-child { position: relative; left: 24px; }
 .welcome-side:last-child { position: relative; left: -14px; }
 
 .welcome-center { display: grid; justify-items: center; text-align: center; gap: 10px; width: min(100%, 600px); }
@@ -52,11 +54,17 @@
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .welcome-name input { font: 400 15px var(--body); color: var(--ink); background: transparent; border: 0; border-bottom: 1px solid #a8afa3; padding: 8px 0; outline: 0; }
 .welcome-name input:focus { border-bottom-color: var(--orange); }
-.welcome-continue { display: inline-flex; align-items: center; gap: 10px; margin-top: 6px; padding: 11px 20px; border: 0; border-radius: 999px; background: var(--ink); color: var(--paper); font: inherit; cursor: pointer; transition: background .2s; }
-.welcome-continue:hover { background: var(--orange); }
+/* Continue sits inside a glass capsule (GlassSurface, the dock's preset); the button itself is transparent ink text,
+   turning orange on hover like the dock's Log in. */
+.welcome-pill { margin-top: 10px; }
+.welcome-pill .glass-surface__content { padding: 0; }
+.welcome-pill .welcome-slab { --depth: 16px; --r: 24px; } /* capsule radius so the side faces stop at the rounded ends */
+.welcome-pill .welcome-float { animation-delay: -4s; }
+.welcome-continue { display: inline-flex; align-items: center; gap: 10px; height: 100%; padding: 0 22px; border: 0; border-radius: inherit; background: none; color: var(--ink); font: 500 15px var(--body); cursor: pointer; transition: color .2s; }
+.welcome-continue:hover { color: var(--orange); }
 .welcome-continue span { transition: transform .18s; }
 .welcome-continue:hover span { transform: translateX(3px); }
-.welcome-continue:disabled { opacity: .5; cursor: not-allowed; background: var(--ink); }
+.welcome-continue:disabled { opacity: .45; cursor: not-allowed; color: var(--ink); }
 .welcome-continue[aria-busy="true"] { cursor: progress; }
 
 /* Each card drifts on its own phase; the ONE ambient motion on the page besides the figure. */
@@ -155,7 +163,7 @@
 .composer-send { width: 32px; border-radius: 50%; background: var(--ink); color: var(--paper); }
 .composer-send:hover { background: var(--orange); }
 .composer-send:disabled { background: rgb(36 41 34 / .18); color: var(--paper); cursor: default; }
-.welcome-chat .welcome-continue { justify-self: center; margin: 4px 0; }
+.welcome-chat .welcome-pill { justify-self: center; margin: 4px 0; }
 /* Candidate profile inside the glass: the same label/value rhythm as the researcher card. */
 .candidate { display: grid; gap: 10px; padding: 6px 6px 2px; font-size: 13px; line-height: 1.45; color: var(--ink); }
 .candidate-summary { margin: 0; font-size: 14px; }
@@ -177,7 +185,7 @@
 @keyframes welcome-fade { from { opacity: 0; } }
 .welcome-center h1 { animation: welcome-fade .6s ease-out .25s backwards; }
 .welcome-enter { display: block; animation: welcome-pop .65s cubic-bezier(.22, .9, .3, 1) backwards; animation-delay: calc(.65s + var(--enter, 0) * .16s); }
-.welcome-continue { animation: welcome-pop .7s cubic-bezier(.22, .9, .3, 1) backwards; animation-delay: calc(.65s + var(--enter, 0) * .16s); }
+.welcome-pill { animation: welcome-pop .7s cubic-bezier(.22, .9, .3, 1) backwards; animation-delay: calc(.65s + var(--enter, 0) * .16s); }
 
 @media (prefers-reduced-motion: reduce) {
   .welcome-chat, .figure-bubble > .glass-surface, .figure-bubble p { animation: none; }
@@ -195,3 +203,70 @@
    The mirror would reverse the field's scroll, so ascii-field.js passes drift=-1 to keep it rising. */
 .gradient-ascii-container.ascii-field--bottom { position: fixed; top: auto; bottom: -14svh; height: 58svh; transform: scaleY(-1); /* sits partly below the fold */
   mask-image: linear-gradient(to bottom, rgb(0 0 0 / .9) 0%, #000 40%, transparent 100%); }
+
+/* Research run under the chat: steps in mono on the left, the people found and the ranked picks on the right.
+   Everything that moves is transform/opacity only; rows arrive staggered by --i, the score bar grows once. */
+/* Research phase: the scene widens to the whole screen, the two asides take the outer columns and scroll INSIDE
+   their own height (sticky under the dock), so the page never grows past the viewport. */
+/* align-self start: .login-stage centres the form in 100svh, and a form taller than that would overflow upward
+   under the dock. From the top the asides' own max-height keeps everything inside one screen. */
+.welcome-scene--research { grid-template-columns: minmax(320px, 1fr) minmax(420px, 520px) minmax(320px, 1fr); justify-items: stretch; gap: 0 clamp(16px, 2.5vw, 40px); width: 100%; align-self: start; margin-top: 92px; }
+.welcome-scene--chat.welcome-scene--research .welcome-center h1 { margin-top: 44px; } /* level with the asides' headings, clear of the dock */
+.welcome-scene--research .pick { grid-template-columns: 20px 30px minmax(0, 1fr) 36px; }
+.welcome-scene--research .pick-bar { display: none; } /* the number carries the score; the bar cost the name its room */
+.welcome-scene--research .research h3 { display: block; }
+.welcome-scene--research .research h3 .research-live { display: inline-block; margin-left: 8px; vertical-align: middle; }
+.welcome-scene--research .welcome-center { justify-self: center; }
+.research { position: sticky; top: 92px; max-height: calc(100vh - 112px); overflow-y: auto; scrollbar-width: thin; display: grid; gap: 18px; align-content: start; text-align: left; padding: 4px 6px 24px; animation: chat-in .5s cubic-bezier(.2, .7, .2, 1) both; }
+.research--left { order: -1; }
+.research--right { order: 1; }
+.research-wait { margin: 0; font: 400 13px/1.5 var(--body); color: #8a9087; }
+.research h3 { margin: 0 0 8px; font: 400 11px/1.6 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+.research h3 small { font: inherit; letter-spacing: inherit; text-transform: none; color: #8a9087; }
+.research-live { width: 7px; height: 7px; border-radius: 50%; background: var(--orange); animation: live 1.2s ease-in-out infinite; }
+@keyframes live { 50% { transform: scale(.5); opacity: .4; } }
+.research-steps ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; max-height: 34vh; overflow-y: auto; scrollbar-width: thin; mask-image: linear-gradient(#000 85%, transparent); padding-bottom: 24px; }
+.step { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; align-items: baseline; font: 400 12.5px/1.5 var(--body); color: var(--ink); animation: step-in .35s cubic-bezier(.2, .7, .2, 1) both; }
+.step code { font: 400 11px/1.6 var(--mono); color: var(--orange); white-space: nowrap; }
+.step--node { grid-template-columns: 1fr; color: var(--muted); margin-top: 6px; font-family: var(--mono); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
+.step--embed code { color: #3f6fa8; }
+.step--list span { font-weight: 500; }
+.step--log, .step--error { grid-template-columns: 1fr; color: #8a9087; font-size: 11.5px; }
+.step--error { color: var(--orange); }
+.step--done span { color: var(--ink); font-weight: 500; }
+.step-detail { grid-column: 1 / -1; margin: 2px 0 4px; padding-left: 14px; color: var(--muted); font-size: 12px; display: grid; gap: 1px; }
+@keyframes step-in { from { opacity: 0; transform: translateY(5px); } }
+.research-found ul { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 6px; }
+.found { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px 3px 4px; border-radius: 999px; background: rgb(36 41 34 / .06); font: 400 12.5px/1.4 var(--body); color: var(--ink); animation: step-in .4s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(var(--i) * 18ms); transition: opacity .5s, transform .5s; }
+.found img { width: 22px; height: 22px; border-radius: 50%; background: var(--paper); }
+.found small { color: var(--muted); font-size: 11px; }
+.found--out { opacity: .32; transform: scale(.96); }
+.research-ranked ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.pick { display: grid; grid-template-columns: 20px 30px minmax(0, 1fr) 56px 36px; gap: 0 10px; align-items: center; padding: 6px 8px; border-radius: 12px; background: rgb(253 253 249 / .7); animation: pick-in .5s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(var(--i) * 60ms); }
+.pick b { font: 500 12px var(--mono); color: var(--muted); text-align: right; }
+.pick img { width: 30px; height: 30px; border-radius: 50%; background: rgb(36 41 34 / .06); }
+.pick-who { display: grid; gap: 1px; min-width: 0; }
+.pick-who strong { font-weight: 500; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-who span, .pick-who em { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-who em { color: var(--orange); font-style: normal; }
+.pick-bar { height: 4px; border-radius: 2px; background: rgb(36 41 34 / .1); position: relative; overflow: hidden; }
+.pick-bar::after { content: ""; position: absolute; inset: 0; background: var(--orange); transform-origin: left; transform: scaleX(calc(var(--score) * 1.6)); animation: bar-in .8s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(var(--i) * 60ms + .2s); }
+.pick code { font: 400 11px var(--mono); color: var(--muted); text-align: right; }
+@keyframes pick-in { from { opacity: 0; transform: translateX(-10px); } }
+@keyframes bar-in { from { transform: scaleX(0); } }
+@media (max-width: 1000px) { .welcome-scene--research { grid-template-columns: 1fr; } .research { position: static; max-height: none; } .research--left { order: 1; } .research--right { order: 2; } .research-steps ol { max-height: 220px; } .pick { grid-template-columns: 18px 30px minmax(0, 1fr) 40px; } .pick-bar { display: none; } }
+@media (prefers-reduced-motion: reduce) { .research, .step, .found, .pick, .pick-bar::after, .research-live { animation: none; } .found { transition: none; } }
+
+/* Chat phase placement (Marc, 2026-12-05): the greeting sits high, the figure between, the composer low and LARGE,
+   so the eye runs top to bottom: name, figure and bubble, then the box to type in. */
+.welcome-scene--chat { align-items: start; padding-top: 8px; }
+.welcome-scene--chat .welcome-center { gap: 0; width: min(100%, 700px); }
+.welcome-scene--chat .welcome-center h1 { margin: -46px 0 40px; } /* clear of the bubble, which hangs at the top of the avatar square */
+.welcome-scene--chat .welcome-chat { margin-top: 44px; }
+.welcome-scene--chat .welcome-chat .glass-surface__content { padding: 14px 18px 18px; gap: 6px; }
+.welcome-scene--chat .welcome-chat textarea { font-size: 20px; line-height: 1.4; min-height: 58px; max-height: 200px; padding: 8px 8px 2px; }
+.welcome-scene--chat .composer-bar { gap: 6px; }
+.welcome-scene--chat .composer-icon, .welcome-scene--chat .composer-send { height: 38px; width: 38px; }
+.welcome-scene--chat .composer-model { height: 38px; font-size: 14px; }
+.welcome-scene--chat .composer-bar svg { width: 20px; height: 20px; }
+@media (max-width: 760px) { .welcome-scene--chat .welcome-center h1 { margin: -12px 0 -8px; } .welcome-scene--chat .welcome-chat textarea { font-size: 18px; min-height: 84px; } }

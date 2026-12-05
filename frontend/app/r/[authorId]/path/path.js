@@ -2,8 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useSession } from "../../../use-session";
+import { useRun } from "../../../runs";
 import { Figure, figureFor } from "../../../figure";
-import { isSaved, toggleSaved } from "../../../atlas-data";
+import { addProspect, isProspect } from "../../../prospects/data";
 import { describePath, findPaths, getPerson } from "./data";
 import "./path.css";
 
@@ -82,11 +83,17 @@ export default function PathView({ target }) {
     if (!userId) return;
     let live = true;
     // A failed read leaves the button usable as "Save this path" rather than disabled for good.
-    isSaved(userId, "path", target).then(s => live && setSaved(s)).catch(() => live && setSaved(false));
+    isProspect(userId, target).then(s => live && setSaved(s)).catch(() => live && setSaved(false));
     return () => { live = false; };
   }, [userId, target]);
 
   const targetName = paths[0]?.rows.at(-1)?.name || person?.name || target;
+  const { run, checkpoint } = useRun(session);
+  useEffect(() => {
+    if (!run || targetName === target) return; // wait for a real name
+    const pathsSeen = [{ id: target, name: targetName }, ...(run.state?.paths || []).filter(p => p.id !== target)].slice(0, 20);
+    checkpoint("path", `/r/${encodeURIComponent(target)}/path`, { paths: pathsSeen, last_name: targetName });
+  }, [run?.id, target, targetName]); // eslint-disable-line react-hooks/exhaustive-deps
   const self = !!source && source === target;
   // A failed alternative is dropped from the tabs; the most likely path always keeps its tab.
   const kept = paths.map((p, i) => ({ p, i })).filter(({ p, i }) => i === 0 || !p.failed);
@@ -101,9 +108,11 @@ export default function PathView({ target }) {
     if (saving) return;
     setSaving(true); setSaveError(null);
     try {
-      setSaved(await toggleSaved(userId, "path", target, paths[0]?.rows.at(-1)?.name || person?.name || target));
+      // A path worth keeping is a prospect: the row plus its graph signals, so /prospects has reasons at once.
+      await addProspect(userId, { author_id: target, label: paths[0]?.rows.at(-1)?.name || person?.name || target, institution: paths[0]?.rows.at(-1)?.institution || person?.institution });
+      setSaved(true);
     } catch {
-      setSaveError("Could not update your saved paths. Try again.");
+      setSaveError("Could not add them to your prospects. Try again.");
     } finally {
       setSaving(false);
     }
@@ -122,7 +131,7 @@ export default function PathView({ target }) {
   if (!loading && !profile && profileError) return <section className="path-page"><p role="alert">Your profile could not be loaded. <a href={`/r/${target}/path`}>Try again</a>.</p></section>;
   if (loading || !profile) return <section className="path-page" aria-busy="true" />;
 
-  const current = shown[sel].p;
+  const current = shown[sel]?.p;   // undefined until the first path lands; every branch below that reads it is behind a paths.length check
   return (
     <section className="path-page" aria-labelledby="path-title">
       <a className="path-back" href={`/r/${target}`}><span aria-hidden="true">←</span> {person?.name || "Back to profile"}</a>
@@ -170,9 +179,9 @@ export default function PathView({ target }) {
             {current.view && (
               <div className="path-foot">
                 <p className="path-chance">Overall chance: <strong>{chance(current.view.hops)}</strong></p>
-                <button type="button" className="path-save" aria-pressed={!!saved} disabled={saved === null || saving} onClick={save}>
-                  {saved ? "Saved" : "Save this path"}
-                </button>
+                {saved
+                  ? <a className="path-save path-save-done" href="/prospects">In your prospects</a>
+                  : <button type="button" className="path-save" disabled={saved === null || saving} onClick={save}>Add to prospects</button>}
                 {saveError && <p className="path-save-error" role="alert">{saveError}</p>}
               </div>
             )}

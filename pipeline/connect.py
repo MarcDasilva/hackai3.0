@@ -295,3 +295,6 @@ if __name__ == "__main__":
     print(json.dumps({"candidates": len(final["candidates"]),
                       "connected": sum(1 for c in final["routed"] if c["connector"] is not None),
                       "routed": sum(1 for c in final["routed"] if c["path"])}))
+    # The pipeline ends with prospects: every routed candidate gets a verdict (prospect.py).
+    import prospect
+    prospect.run(sys.argv[1])

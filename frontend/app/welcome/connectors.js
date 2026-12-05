@@ -25,13 +25,19 @@ export const CONNECTORS = [
  * tilt) — passed in rather than imported so the two files do not import each other.
  */
 /**
- * GitHub connects for real: Supabase links a GitHub identity to the signed-in user and comes back to /welcome
- * with the handle and an access token. Needs the GitHub provider enabled on the project and "manual linking"
- * on; without them Supabase answers with an error and the tile falls back to typing the handle.
+ * GitHub connects for real, in a popup: Supabase links a GitHub identity to the signed-in user and sends the
+ * popup back to /welcome?connected=github, where the page posts the handle and token to its opener and closes.
+ * The window MUST be opened synchronously in the click, before the await, or popup blockers eat it; when it is
+ * blocked anyway the link falls back to navigating this tab. Scope `repo` is what GitHub requires to read
+ * private repositories (there is no read-only variant for OAuth apps); public ones need nothing extra.
  */
+export const POPUP_NAME = "prospect-github";
 export async function connectGitHub(returnTo = "/welcome?connected=github") {
-  const { error } = await supabase.auth.linkIdentity({ provider: "github", options: { redirectTo: `${window.location.origin}${returnTo}`, scopes: "read:user" } });
-  return error;
+  const popup = window.open("", POPUP_NAME, "popup,width=620,height=760,left=" + Math.max(0, (screen.width - 620) / 2) + ",top=" + Math.max(0, (screen.height - 760) / 2));
+  const { data, error } = await supabase.auth.linkIdentity({ provider: "github", options: { redirectTo: `${window.location.origin}${returnTo}`, scopes: "read:user repo", skipBrowserRedirect: !!popup } });
+  if (error) { popup?.close(); return error; }
+  if (popup) popup.location = data.url; else window.location.assign(data.url);
+  return null;
 }
 
 /** The linked GitHub identity on a session's user, if any: `{ handle, token }`. The token is ONLY present right after the redirect. */

@@ -306,3 +306,21 @@ body:has(.avatar-stage.figure) { background: var(--paper); color: var(--ink); }
 .figure-pick img { display: block; border-radius: 50%; background: #eef0ea; border: 1px solid var(--line); transition: transform .2s ease-out; }
 .figure-pick label:hover img { transform: translateY(-3px); }
 .figure-pick label:has(input:checked) img { box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--orange); }
+
+/* Run history: a disclosure under the hero button and under the atlas search. */
+.run-history { width: min(100%, 420px); margin: 14px auto 0; font-size: 13px; color: var(--muted); text-align: left; }
+.run-history summary { display: flex; align-items: baseline; gap: 10px; list-style: none; cursor: pointer; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.run-history summary::-webkit-details-marker { display: none; }
+.run-history summary::after { content: "▾"; margin-left: auto; color: var(--orange); transition: transform .2s; }
+.run-history[open] summary::after { transform: rotate(180deg); }
+.run-history summary b { font: 500 14px var(--display); color: var(--ink); letter-spacing: -.02em; }
+.run-history summary i { font: 400 11px/1.4 var(--mono); letter-spacing: .08em; text-transform: uppercase; font-style: normal; }
+.run-history ul { margin: 0; padding: 0; list-style: none; }
+.run-history li button { display: grid; grid-template-columns: 1fr auto auto; gap: 12px; align-items: baseline; width: 100%; padding: 9px 0; border: 0; border-bottom: 1px solid var(--line); background: none; font: inherit; color: var(--muted); text-align: left; cursor: pointer; }
+.run-history li button:hover b, .run-history li[aria-current] b { color: var(--orange); }
+.run-history li button b { font: 500 14px var(--display); color: var(--ink); letter-spacing: -.02em; }
+.run-history li button span { font: 400 11px/1.4 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.run-history li button time { font: 400 11px var(--mono); }
+.run-history .run-new { grid-template-columns: 1fr; color: var(--ink); border-bottom: 0; }
+.run-history .run-new span { color: var(--orange); font: inherit; letter-spacing: 0; text-transform: none; }
+.title-block .run-history { text-align: left; }

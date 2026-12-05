@@ -11,7 +11,7 @@ const fail = ({ data, error }) => { if (error) throw error; return data; };
 export const RESEARCHER_CARD =
   "author_id,name,orcid,institution_id,institution,department,role,role_inferred,first_paper_year,papers," +
   "papers_last_2y,coauthors_per_paper,past_institutions,topics,venues,recent_papers,students,group_size," +
-  "openings,upcoming_talk,depth";
+  "openings,upcoming_talk,depth,coauthors"; // coauthors: distinct co-author count for /graph
 
 /** Expanded researchers whose name contains `term`. Only expanded people are searchable (spec non-goal). */
 export async function searchResearchers(term, limit = 8) {

@@ -4,8 +4,10 @@ import "./profile.css";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useSession } from "../../use-session";
+import { useRun } from "../../runs";
 import { Figure, figureFor } from "../../figure";
 import { getNeighbours, getResearcher, getResearchersByIds, getStub, isSaved, toggleSaved } from "../../atlas-data";
+import { addProspect, isProspect } from "../../prospects/data";
 import { getAllPapersFor, getInboundEdges, getPapersPage } from "./data";
 import { rewind } from "./rewind";
 
@@ -26,6 +28,14 @@ function Inferred({ rule }) {
 
 export default function Profile({ id }) {
   const [state, setState] = useState({ status: "loading" });
+  const { session } = useSession();
+  const { run, checkpoint } = useRun(session);
+  const personName = state.person?.name;
+  useEffect(() => { // checkpoint once the name is known, so the run history can say who was viewed
+    if (!run || !personName) return;
+    const visited = [{ id, name: personName }, ...(run.state?.visited || []).filter(v => v.id !== id)].slice(0, 20);
+    checkpoint("researcher", `/r/${encodeURIComponent(id)}`, { visited, last_name: personName });
+  }, [run?.id, id, personName]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     let live = true;
@@ -59,10 +69,32 @@ function Masthead({ person, children }) {
         <div className="rp-actions">
           <Link className="rp-path" href={`/r/${person.author_id}/path`}>Find my path <span aria-hidden="true">→</span></Link>
           <SaveButton id={person.author_id} label={person.name || person.author_id} />
+          <ProspectButton id={person.author_id} label={person.name || person.author_id} institution={person.institution} />
         </div>
       </div>
     </header>
   );
+}
+
+/** Save is a bookmark; this is a watch. Same visibility rule as Save: ONLY once a session is known to exist. */
+function ProspectButton({ id, label, institution }) {
+  const { session } = useSession();
+  const userId = session?.user?.id;
+  const [added, setAdded] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!userId) return;
+    let live = true;
+    isProspect(userId, id).then(v => live && setAdded(v), () => live && setAdded(false));
+    return () => { live = false; };
+  }, [userId, id]);
+  if (!userId) return null;
+  if (added) return <a className="rp-save rp-prospect-done" href="/prospects">In your prospects</a>;
+  async function add() {
+    setBusy(true);
+    try { await addProspect(userId, { author_id: id, label, institution }); setAdded(true); } finally { setBusy(false); }
+  }
+  return <button type="button" className="rp-save" disabled={busy || added === null} onClick={add}>Add to prospects</button>;
 }
 
 /** The profile is public: no redirect. Save appears ONLY once a session is known to exist. */

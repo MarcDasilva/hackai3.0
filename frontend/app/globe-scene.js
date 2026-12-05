@@ -36,7 +36,12 @@ const asciiLandmarks = cities.map(({ name }) => (
 ));
 const asciiSignals = signals.map((_, i) => <g key={i}>{glyph("*", 7)}</g>);
 
-export default function GlobeScene({ tour, onReady, atlas: atlasSrc = "/globe-atlas.webp", look = globeLook }) {
+/**
+ * `pins` ([{ id, lon, lat, active }]) replaces the demo cities with data points, and `focus` ({ lon, lat }) turns
+ * the globe to put that point front and centre (eased, ~1 s). Both live in refs read per frame, so changing them
+ * never rebuilds the WebGL renderer; the pins' SVG is keyed by id so React keeps the nodes stable.
+ */
+export default function GlobeScene({ tour, onReady, atlas: atlasSrc = "/globe-atlas.webp", look = globeLook, pins = null, focus = null, onPin }) {
   const frame = useCurrentFrame();
   const { fps, durationInFrames } = useVideoConfig();
   const canvas = useRef(null);
@@ -45,6 +50,14 @@ export default function GlobeScene({ tour, onReady, atlas: atlasSrc = "/globe-at
   const draw = useRef(null);
   const camera = useRef({ lon: -21, lat: 18, x: 0, y: 0, aimX: 0, aimY: 0, drag: null });
   const clock = useRef(0);
+  const data = useRef({ pins, focus, settled: true });
+  data.current.pins = pins;
+  useEffect(() => {
+    // A new focus: remember where the camera must end up; the render loop eases toward it and keeps itself
+    // redrawing until it arrives, even while the Remotion clock is paused.
+    data.current.focus = focus; data.current.settled = !focus;
+    tour.current.redraw?.();
+  }, [focus, tour]);
 
   useLayoutEffect(() => {
     clock.current = frame;
@@ -74,7 +87,18 @@ export default function GlobeScene({ tour, onReady, atlas: atlasSrc = "/globe-at
       lastFrame = tick;
       if (seconds >= 5) skipOpening = true;
       const opening = skipOpening ? 0 : 360 * (1 - (1 - Math.min(seconds / 5, 1)) ** 3);
-      const lon = (view.lon + view.x + opening + (360 * tick) / durationInFrames + tour.current.degrees) * rad;
+      const spin = opening + (360 * tick) / durationInFrames + tour.current.degrees;
+      const target = data.current.focus;
+      if (target && !view.drag) {
+        // Ease view.lon/lat so that the final centre is the target: the camera centre is (view.lon + spin, view.lat).
+        const wantLon = target.lon - spin, wantLat = Math.max(-80, Math.min(80, target.lat));
+        let dLon = ((wantLon - view.lon + 540) % 360) - 180; // shortest way round
+        const dLat = wantLat - view.lat;
+        view.lon += dLon * 0.12; view.lat += dLat * 0.12; view.aimX = view.aimY = 0; view.x *= 0.8; view.y *= 0.8;
+        data.current.settled = Math.abs(dLon) < 0.05 && Math.abs(dLat) < 0.05;
+        if (!data.current.settled && !tour.current.playing) requestAnimationFrame(render);
+      }
+      const lon = (view.lon + view.x + spin) * rad;
       const lat = Math.max(-89, Math.min(89, view.lat + view.y + tour.current.tilt)) * rad;
       const cosLon = Math.cos(lon),
         sinLon = Math.sin(lon);
@@ -96,11 +120,15 @@ export default function GlobeScene({ tour, onReady, atlas: atlasSrc = "/globe-at
           node.setAttribute("transform", `translate(${x} ${y})`);
         }
       }
-      cities.forEach((city, i) => place(nodes[i], city.point));
-      signals.forEach((interpolate, i) => {
-        const position = (seconds / 8 + i / signals.length) % 1;
-        place(nodes[cities.length + i], unit(interpolate(position)));
-      });
+      if (data.current.pins) {
+        for (const node of marks.current.querySelectorAll("[data-pin]")) place(node, unit([+node.dataset.lon, +node.dataset.lat]));
+      } else {
+        cities.forEach((city, i) => place(nodes[i], city.point));
+        signals.forEach((interpolate, i) => {
+          const position = (seconds / 8 + i / signals.length) % 1;
+          place(nodes[cities.length + i], unit(interpolate(position)));
+        });
+      }
     }
     function invalidate() {
       if (!queued && !tour.current.playing && !document.hidden)
@@ -212,8 +240,17 @@ export default function GlobeScene({ tour, onReady, atlas: atlasSrc = "/globe-at
     >
       <canvas ref={canvas} width="1408" height="1408" aria-hidden="true" />
       <svg ref={marks} viewBox="0 0 480 480" fill="#e35a2c" aria-hidden="true">
-        {look?.ascii ? asciiLandmarks : landmarks}
-        {look?.ascii ? asciiSignals : movingSignals}
+        {pins ? pins.map(pin => (
+          // Pins are the ONLY interactive thing in the overlay; the svg itself keeps pointer-events: none.
+          <g key={pin.id} data-pin="" data-lon={pin.lon} data-lat={pin.lat} className={pin.active ? "globe-pin globe-pin--active" : "globe-pin"}
+            style={{ pointerEvents: onPin ? "auto" : "none", cursor: onPin ? "pointer" : "default" }} onClick={onPin ? () => onPin(pin.id) : undefined}>
+            {pin.active && <circle r="9" fill="none" stroke="#dc552b" strokeWidth="1.5" opacity=".7" />}
+            {glyph(pin.active ? "@" : "·", pin.active ? 12 : 10)}
+          </g>
+        )) : (<>
+          {look?.ascii ? asciiLandmarks : landmarks}
+          {look?.ascii ? asciiSignals : movingSignals}
+        </>)}
       </svg>
     </div>
   );

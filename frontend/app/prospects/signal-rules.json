@@ -1,0 +1,18 @@
+{
+  "_doc": "ONE place for the verdict's numbers, read by frontend/app/prospects/verdict.js and pipeline/prospect.py. Design: docs/superpowers/specs/2026-12-05-prospecting-design.md. ponytail: hand-set weights; the events backtest is where they become measured.",
+  "weights": {
+    "new_paper": 2, "new_preprint": 3, "new_topic": 2, "joint_with_your_side": 3, "cites_you": 3,
+    "student_left": 2, "moved": 2, "promoted_to_pi": 2, "same_venue": 1, "same_city": 1,
+    "lab_full": -2, "inactive": -3,
+    "opening": 4, "grant": 2, "talk": 2, "talk_near_you": 2, "sabbatical": -1,
+    "season": 1, "season_closed": -2, "attending_match": 3
+  },
+  "goals": {
+    "student_left": ["supervisor", "job"], "moved": ["supervisor", "job"], "promoted_to_pi": ["supervisor", "job"],
+    "lab_full": ["supervisor", "job"], "opening": ["supervisor", "job"], "grant": ["supervisor", "job"]
+  },
+  "no_decay": ["opening", "talk", "status", "season", "attending_match", "sabbatical"],
+  "half_life_months": 6,
+  "thresholds": { "now": 6, "soon": 3, "wait": 0 },
+  "season": { "supervisor": { "open": [9, 10, 11, 12, 1], "closed": [2, 3, 4, 5] }, "job": { "open": [1, 2, 3, 4], "closed": [] } }
+}

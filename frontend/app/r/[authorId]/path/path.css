@@ -69,6 +69,7 @@
   padding: 11px 20px; border: 1px solid var(--orange); border-radius: 999px; background: var(--orange); color: var(--paper);
   cursor: pointer; transition: background .2s, color .2s, transform .15s;
 }
+.path-save-done { display: inline-block; text-decoration: none; }
 .path-save:hover { background: var(--ink); border-color: var(--ink); }
 .path-save:active { transform: translateY(1px); }
 .path-save[aria-pressed="true"] { background: transparent; color: var(--orange); }

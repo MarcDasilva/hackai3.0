@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import * as T from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import GlassSurface from "./glass/GlassSurface";
-import { buildFigure, FINISHES, FLOOR } from "./mii/build";
+import { buildFigure, FINISHES, FLOOR, EYE } from "./mii/build";
 import { resolveFigure } from "./mii/personalities";
 
 const FELT = FINISHES.find(f => f.id === "felt");
@@ -134,7 +134,8 @@ export default function AvatarStage({ figure, state = "idle", turn = 0, far = fa
       const now = performance.now(), t = now / 1000, last0 = last, dt = Math.min((now - last) / 1000, 0.05); last = now;
       const f = rig.current, v = view.current;
       // Camera dolly for the chat phase; looking higher keeps the bubble inside the frame.
-      const camY = v.far ? 1.1 : 0.2, camZ = v.far ? 17 : 13.5, kc = 1 - Math.exp(-dt * 3);
+      // Slow dolly (time constant ~1.1 s): after Continue the figure is pleased, THEN backs away as the chat lands.
+      const camY = v.far ? 1.1 : 0.2, camZ = v.far ? 17 : 13.5, kc = 1 - Math.exp(-dt * 0.9);
       cam.position.y += (camY - cam.position.y) * kc; cam.position.z += (camZ - cam.position.z) * kc; cam.lookAt(0, cam.position.y, 0);
       // Bubble pops with an overshoot when a line arrives and shrinks away when `say` clears.
       const p = Math.min(1, (t - v.popAt) / 0.5), back = 1 + 2.7 * (p - 1) ** 3 + 1.7 * (p - 1) ** 2;
@@ -193,7 +194,7 @@ export default function AvatarStage({ figure, state = "idle", turn = 0, far = fa
           const x = side * 0.33 * cur.eyeGap + dx + (cur.lookX + sac[0] + gazeX * 0.7 * cur.follow) * 0.09;
           const y = 0.05 + cur.eyeY + dy * cur.eyeH[i] + (cur.lookY + sac[1] + gazeY * 0.55 * cur.follow) * 0.09;
           const [px, py, pz] = onHead(x, y); part.position.set(px, py, pz + out);
-          part.scale.set(sx * cur.eyeW[i], sy * cur.eyeH[i] * (1 - blink * 0.9), 0.04);
+          part.scale.set(sx * cur.eyeW[i], sy * cur.eyeH[i] * (1 - blink * 0.9), EYE[2]);
           part.rotation.z = rz - side * cur.eyeTilt;
         });
       }

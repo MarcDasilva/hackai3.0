@@ -4,13 +4,18 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useSession } from "../use-session";
 import { getResearcher, listSaved } from "../atlas-data";
+import { listProspects } from "../prospects/data";
 import ResearcherSearch from "../researcher-search";
+import RunHistory from "../run-history";
+import { useRun } from "../runs";
 import Orbit from "./orbit";
 
 export default function Atlas() {
   const router = useRouter();
   const { session, profile, loading, error } = useSession("profile");
   const userId = session?.user.id;
+  const { run, checkpoint } = useRun(session);
+  useEffect(() => { if (run && run.checkpoint !== "atlas") checkpoint("atlas", "/atlas"); }, [run?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const anchorId = profile && !profile.author_id ? profile.anchor_author_id : null;
   const [anchorName, setAnchorName] = useState(null);
   const [saved, setSaved] = useState(null);
@@ -28,7 +33,10 @@ export default function Atlas() {
   useEffect(() => {
     if (!userId) return;
     let live = true;
-    listSaved(userId).then(rows => { if (live) setSaved(rows); }).catch(e => { if (live) setSavedError(e.message); });
+    // Bookmarks and prospects are two tables; a failure in either shows in the same place.
+    Promise.all([listSaved(userId), listProspects(userId)])
+      .then(([rows, prospects]) => { if (live) setSaved(rows.filter(s => s.kind === "researcher").concat(prospects.map(p => ({ kind: "prospect", author_id: p.author_id, label: p.label })))); })
+      .catch(e => { if (live) setSavedError(e.message); });
     return () => { live = false; };
   }, [userId]);
 
@@ -37,7 +45,7 @@ export default function Atlas() {
   if (loading || !profile) return <p className="atlas-wait" role="status">Loading your atlas…</p>;
 
   const people = saved?.filter(s => s.kind === "researcher") ?? [];
-  const paths = saved?.filter(s => s.kind === "path") ?? [];
+  const prospects = saved?.filter(s => s.kind === "prospect") ?? [];
 
   return (
     <div className="atlas-page">
@@ -47,6 +55,7 @@ export default function Atlas() {
           placeholder="Search a researcher" onPick={r => router.push(`/r/${encodeURIComponent(r.author_id)}`)}
         />
         {anchorId && anchorName && <p className="atlas-via">via {anchorName}</p>}
+        <RunHistory session={session} name={profile.display_name} />
       </section>
 
       <Orbit sourceId={profile.author_id || profile.anchor_author_id} profile={profile} />
@@ -58,8 +67,8 @@ export default function Atlas() {
           : !saved.length ? <p className="atlas-empty">Open a researcher and save them to see them here.</p>
           : (
             <div className="atlas-saved-lists">
-              <SavedList title="People" rows={people} href={s => `/r/${encodeURIComponent(s.author_id)}`} />
-              <SavedList title="Paths" rows={paths} href={s => `/r/${encodeURIComponent(s.author_id)}/path`} />
+              <SavedList title="Saved people" rows={people} href={s => `/r/${encodeURIComponent(s.author_id)}`} />
+              <SavedList title="Prospects" rows={prospects} href={s => `/r/${encodeURIComponent(s.author_id)}/path`} more={<a href="/prospects">All prospects and signals</a>} />
             </div>
           )}
       </section>
@@ -67,12 +76,15 @@ export default function Atlas() {
   );
 }
 
-function SavedList({ title, rows, href }) {
+function SavedList({ title, rows, href, more }) {
   return (
     <div>
       <h3>{title}</h3>
       {rows.length ? (
-        <ul>{rows.map(s => <li key={s.author_id}><a href={href(s)}>{s.label}</a></li>)}</ul>
+        <>
+          <ul>{rows.map(s => <li key={s.author_id}><a href={href(s)}>{s.label}</a></li>)}</ul>
+          {more && <p className="atlas-empty">{more}</p>}
+        </>
       ) : <p className="atlas-empty">None yet.</p>}
     </div>
   );

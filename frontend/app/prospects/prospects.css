@@ -1,0 +1,72 @@
+/* /prospects — one column of verdict groups. Orange marks ONLY "Approach now" and the submit button. */
+.pr-page { width: min(100%, 760px); margin: 0 auto; padding: clamp(28px, 6vh, 72px) 0 96px; }
+.pr-head h1 { margin: 0 0 8px; font: 500 clamp(40px, 5.4vw, 68px)/.98 var(--display); letter-spacing: -.06em; }
+.pr-meta { margin: 0 0 30px; font-size: 14px; color: var(--muted); }
+.pr-error { margin: 0 0 18px; color: var(--orange); font-size: 14px; }
+
+.pr-empty p, .pr-quiet { margin: 0 0 10px; color: var(--muted); line-height: 1.5; font-size: 15px; }
+.pr-lead { font: 450 clamp(22px, 2.4vw, 28px)/1.2 var(--display); letter-spacing: -.04em; color: var(--ink) !important; }
+.pr-link { display: inline-block; font-size: 14px; border-bottom: 1px solid var(--ink); padding-bottom: 3px; }
+
+/* Attending: a short band above the groups, the form folded under a native disclosure. */
+.pr-attending { padding: 18px 0 22px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin-bottom: 34px; }
+.pr-attending h2, .pr-group h2 { margin: 0 0 12px; font: 500 18px/1.2 var(--display); letter-spacing: -.03em; }
+.pr-group h2 small { margin-left: 8px; font: 400 13px var(--body); letter-spacing: 0; color: var(--muted); }
+.pr-events { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 6px; font-size: 15px; }
+.pr-events li { display: flex; flex-wrap: wrap; gap: 10px; align-items: baseline; }
+.pr-add summary, .pr-more summary { cursor: pointer; font-size: 14px; color: var(--muted); list-style: none; }
+.pr-add summary::-webkit-details-marker, .pr-more summary::-webkit-details-marker { display: none; }
+.pr-add summary::before, .pr-more summary::before { content: "+"; display: inline-block; width: 14px; transition: transform .25s; }
+.pr-add[open] summary::before, .pr-more[open] summary::before { transform: rotate(45deg); }
+.pr-add summary:hover, .pr-more summary:hover { color: var(--ink); }
+.pr-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px 16px; margin-top: 14px; align-items: end; }
+.pr-form label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.pr-form input { font: 400 15px var(--body); padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--ink); }
+.pr-form input:focus { outline: 2px solid var(--ink); outline-offset: 1px; }
+.pr-submit { justify-self: start; padding: 9px 18px; border: 0; border-radius: 999px; background: var(--orange); color: var(--paper); font: 500 14px var(--display); cursor: pointer; }
+.pr-submit:disabled { opacity: .55; cursor: progress; }
+
+/* Groups and cards: a hairline per card, no boxes; the group's level colours the heading only. */
+.pr-group { margin-bottom: 38px; }
+.pr-group[data-level="now"] h2 { color: var(--orange); }
+.pr-group[data-level="hold"] h2 { color: var(--muted); }
+.pr-cards { list-style: none; margin: 0; padding: 0; }
+.pr-card { padding: 18px 0 16px; border-top: 1px solid var(--line); }
+.pr-card:last-child { border-bottom: 1px solid var(--line); }
+@media (prefers-reduced-motion: no-preference) {
+  .pr-card { animation: pr-rise .5s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(var(--i) * 60ms); }
+}
+@keyframes pr-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+.pr-card-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin-bottom: 10px; }
+.pr-card-head h3 { margin: 0; font: 500 clamp(20px, 2.2vw, 24px)/1.15 var(--display); letter-spacing: -.035em; }
+.pr-card-head h3 a { color: inherit; }
+.pr-card-head h3 a:hover { color: var(--orange); }
+.pr-inst { font-size: 14px; color: var(--muted); }
+.pr-status { margin-left: auto; }
+.pr-status select { font: 400 13px var(--body); padding: 4px 8px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--ink); cursor: pointer; }
+.pr-status select:hover { border-color: var(--ink); }
+
+.pr-reasons { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.pr-signal { display: grid; grid-template-columns: 76px 1fr; gap: 12px; font-size: 15px; line-height: 1.45; }
+.pr-kind { font: 500 11px/1.9 var(--mono); letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.pr-signal[data-neg] .pr-kind { color: var(--orange); }
+.pr-signal-body a { border-bottom: 1px solid var(--line); }
+.pr-signal-body a:hover { border-color: var(--ink); }
+.pr-signal-body time, .pr-signal-body em { color: var(--muted); font-style: normal; font-size: 13px; }
+.pr-signal-body small { display: block; margin-top: 2px; font-size: 13px; color: var(--muted); }
+
+.pr-card-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px 22px; margin-top: 14px; font-size: 14px; }
+.pr-path { color: var(--muted); }
+.pr-path:hover { color: var(--ink); }
+.pr-path strong { margin-left: 6px; font: 500 16px/1 var(--display); color: var(--ink); font-variant-numeric: tabular-nums; }
+.pr-more { flex: 1 1 auto; }
+.pr-more[open] { flex-basis: 100%; }
+.pr-more .pr-reasons { margin-top: 12px; }
+.pr-text-btn { padding: 0; border: 0; background: none; font: inherit; font-size: 13px; color: var(--muted); cursor: pointer; border-bottom: 1px solid transparent; }
+.pr-text-btn:hover { color: var(--ink); border-color: var(--ink); }
+
+.pr-closed ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 14px; color: var(--muted); }
+.pr-closed li { display: flex; gap: 12px; align-items: baseline; }
+
+.pr-page .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

@@ -33,6 +33,8 @@ export default function Dock() {
           {session ? (
             <>
               <a href="/atlas">Atlas</a>
+              <a href="/graph">Graph</a>
+              <a href="/prospects">Prospects</a>
               <a href="/mii">Figures</a>
               <a className="dock-figure" href="/welcome?edit=1" aria-label="Edit your profile" title={profile?.display_name}>
                 <Figure id={profile?.figure} size={28} />

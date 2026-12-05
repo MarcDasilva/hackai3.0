@@ -23,6 +23,25 @@ alter table profiles add column if not exists email text;
 -- Self-reported at /welcome: where they work, their stage, where they are, and interests in their own words.
 alter table profiles add column if not exists institution text, add column if not exists department text,
   add column if not exists career_stage text, add column if not exists city text, add column if not exists interests text;
+
+-- Runs: one row per pass through the product per user, versioned by name (marc-da-silva-v2). The frontend's
+-- app/runs.js owns the checkpoint vocabulary; `state` is whatever the checkpoints merged in. Safe to re-apply.
+create table if not exists runs (
+  id         uuid primary key default gen_random_uuid(),
+  user_id    uuid not null references auth.users on delete cascade,
+  version    int  not null,
+  label      text not null,
+  checkpoint text not null default 'welcome',
+  route      text not null default '/welcome',
+  state      jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  resumed_at timestamptz not null default now(),   -- the run with the latest resumed_at is the current one
+  unique (user_id, version)
+);
+alter table runs enable row level security;
+drop policy if exists "own runs" on runs;
+create policy "own runs" on runs for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 -- Answers from the /welcome figure's three questions ({field, reach, goal}); written as the user types, read nowhere yet.
 alter table profiles add column if not exists onboarding jsonb;
 -- The candidate profile built at /welcome from uploads, links and OpenAlex (see frontend/app/api/candidate/route.js).
@@ -485,3 +504,206 @@ select refresh_path_edges();
 --   from find_path('A5047885923', 'A5059912982');   -- Nima Maftoon -> Stewart D. McLachlin
 -- Expect 3 hops (4 rows, steps 0-3): Maftoon -> Hossein Mohammadi (0.8928) -> Louis M. Ferreira
 -- (0.1865) -> McLachlin (0.1045), all coauthor, 0.07-0.3 s warm. No row may have via_type 'same_lab'.
+
+-- ============================================================================================
+-- Prospecting (pipeline/prospect.py, frontend/app/prospects). Design:
+-- docs/superpowers/specs/2026-12-05-prospecting-design.md. Runs after connect.py: every routed
+-- candidate becomes a prospect; signals say when to approach. Safe to re-apply.
+-- ============================================================================================
+
+-- graph.py's plan step classifies the goal and stage; the verdict needs them, so write() stores them.
+alter table profiles add column if not exists goal_type text;   -- supervisor | job | collaboration | feedback
+alter table profiles add column if not exists stage     text;   -- student | early-career | mid-career | senior | industry
+
+create table if not exists prospects (
+  user_id     uuid not null references auth.users on delete cascade,
+  author_id   text not null,              -- OpenAlex id; may be unexpanded
+  label       text not null,              -- name, so unexpanded people need no lookup
+  institution text,
+  origin      text not null check (origin in ('pipeline', 'user')),
+  path_p      numeric,                    -- candidates.path_p; null for user-added
+  status      text not null default 'watching'
+              check (status in ('watching', 'approached', 'replied', 'meeting', 'closed')),
+  note        text,
+  added_at    timestamptz not null default now(),
+  checked_at  timestamptz,                -- last refresh of web and OpenAlex signals
+  primary key (user_id, author_id)
+);
+
+create table if not exists signals (
+  user_id      uuid not null references auth.users on delete cascade,
+  author_id    text not null,
+  kind         text not null,
+  key          text not null,             -- dedupe within kind: paper id, author id, url, or 'current'
+  happened_on  date,
+  title        text not null,
+  detail       text,
+  source_url   text,
+  inferred     boolean not null default false,
+  weight       numeric not null,          -- signed; the verdict sums these with decay
+  created_at   timestamptz not null default now(),
+  primary key (user_id, author_id, kind, key)
+);
+
+create table if not exists attending (
+  id         bigint generated always as identity primary key,
+  user_id    uuid not null references auth.users on delete cascade,
+  title      text not null,
+  starts_on  date not null,
+  ends_on    date,
+  city       text,
+  venue_hint text                         -- short name matched against venues, e.g. "NeurIPS"
+);
+
+alter table prospects enable row level security;
+alter table signals   enable row level security;
+alter table attending enable row level security;
+drop policy if exists "own prospects" on prospects;
+drop policy if exists "own attending" on attending;
+drop policy if exists "read own signals" on signals;
+drop policy if exists "write own graph signals" on signals;
+create policy "own prospects" on prospects for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+create policy "own attending" on attending for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+create policy "read own signals" on signals for select using (auth.uid() = user_id);
+-- The browser may write ONLY what prospect_graph_signals computes from public tables — an opening or a
+-- talk is the pipeline's to assert, so a forged row of a web kind is refused here, not in the UI.
+create policy "write own graph signals" on signals for all
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id and kind in ('new_paper', 'new_topic', 'joint_with_your_side', 'student_left',
+                                                'promoted_to_pi', 'same_venue', 'same_city', 'lab_full', 'inactive'));
+
+/** A display name for an author id from what is already loaded, else the id itself — no OpenAlex call. */
+create or replace function who(id text) returns text language sql stable security invoker set search_path = public as $$
+  select coalesce((select name from researchers where author_id = id),
+                  (select b_name from path_edges where b = id and b_name is not null limit 1), id)
+$$;
+
+/**
+ * Graph signals for one prospect from tables already loaded, in the `signals` row shape minus weight
+ * (weights live in frontend/app/prospects/signal-rules.json, attached by the caller). ONE 36-month
+ * window of the target's papers is scanned once; every rule below reads that window, so cost is
+ * bounded by recent output, not career length. author_ids is in authorship order, so [1] is the first
+ * author and the last element the last author. Rules marked inferred are guesses from authorship,
+ * never facts from a page. Callable by the browser (8 s cap) and the pipeline alike.
+ */
+create or replace function prospect_graph_signals(target text, me uuid)
+returns table (kind text, key text, happened_on date, title text, detail text, source_url text, inferred boolean)
+language sql stable security invoker
+set search_path = public
+as $$
+with my as (
+  select coalesce(p.author_id, p.anchor_author_id) as src, p.city,
+         array(select lower(x) from jsonb_array_elements_text(coalesce(p.candidate->'topics', '[]'::jsonb)) x) as topics,
+         array(select lower(x) from jsonb_array_elements_text(coalesce(p.candidate->'venues', '[]'::jsonb)) x) as venues
+  from profiles p where p.user_id = me
+),
+mine as materialized (
+  select paper_id, title, publication_date, venue, primary_topic, author_ids, doi,
+         author_ids[1] = target as is_first, author_ids[array_length(author_ids, 1)] = target as is_last
+  from papers
+  where author_ids @> array[target] and publication_date >= current_date - interval '36 months'
+  order by publication_date desc
+  limit 3000
+),
+total as (select count(*) as n from papers where author_ids @> array[target]),
+side as (
+  select b as id from path_edges, my where a = my.src
+  union select a from path_edges, my where b = my.src
+),
+inst as (
+  select coalesce((select institution from researchers where author_id = target),
+                  (select b_institution from path_edges where b = target and b_institution is not null limit 1)) as name
+),
+firsts as (  -- first authors other than the target, with their span of joint papers
+  select author_ids[1] as id, count(*) as n, min(publication_date) as first_on, max(publication_date) as last_on
+  from mine where not is_first and array_length(author_ids, 1) between 2 and 12
+  group by author_ids[1]
+)
+-- new_paper: anything in the last 60 days; a missing venue reads as a preprint.
+select 'new_paper', paper_id, publication_date,
+       case when venue is null then 'New preprint: ' else 'New paper: ' end || coalesce(title, paper_id),
+       venue, coalesce(doi, 'https://openalex.org/' || paper_id), false
+from mine where publication_date >= current_date - interval '60 days'
+union all
+-- new_topic: a topic of their last three papers that none of their earlier papers in the window carried,
+-- and that the user's own profile lists.
+select 'new_topic', primary_topic, max(publication_date), 'Started publishing on ' || primary_topic,
+       'A topic in their last three papers that none of their earlier papers in three years carried; it is in your profile too.',
+       'https://openalex.org/' || max(paper_id), false
+from (select * from mine order by publication_date desc limit 3) last3, my
+where primary_topic is not null and lower(primary_topic) = any(my.topics)
+  and not exists (select 1 from mine m2 where m2.primary_topic = last3.primary_topic
+                  and m2.publication_date < current_date - interval '12 months')
+group by primary_topic
+union all
+-- joint_with_your_side: a paper in the last 12 months with someone one hop from the user.
+select 'joint_with_your_side', paper_id, publication_date,
+       'Co-authored with ' || who(s.id) || ' from your side of the map',
+       title, coalesce(doi, 'https://openalex.org/' || paper_id), false
+from mine, lateral (select id from side where side.id = any(mine.author_ids) and side.id <> target limit 1) s
+where publication_date >= current_date - interval '12 months'
+union all
+-- student_left: a frequent first author whose last joint paper is 12 to 30 months old.
+select 'student_left', f.id, f.last_on,
+       who(f.id) || '''s last paper with them was ' || to_char(f.last_on, 'Mon YYYY'),
+       'Inferred from authorship: first author on ' || f.n || ' of their papers, none in the last year. A graduated student often means room in the lab.',
+       'https://openalex.org/' || f.id, true
+from firsts f
+where f.n >= 2 and f.last_on between current_date - interval '30 months' and current_date - interval '12 months'
+  -- a first author with a long record of their own is a peer, not a student who graduated
+  and not exists (select 1 from researchers r where r.author_id = f.id and r.papers >= 40)
+union all
+-- promoted_to_pi: first papers as last author inside 24 months, after a real record, none before.
+select 'promoted_to_pi', 'current', min(publication_date),
+       'First papers as last author in ' || to_char(min(publication_date), 'Mon YYYY'),
+       'Inferred from authorship: a new last-author run after ' || (select n from total) || ' papers suggests a new group.',
+       'https://openalex.org/' || target, true
+from mine, total
+where is_last and publication_date >= current_date - interval '24 months' and total.n >= 5
+  and not exists (select 1 from papers where author_ids @> array[target]
+                  and author_ids[array_length(author_ids, 1)] = target
+                  and publication_date < current_date - interval '24 months')
+group by total.n having count(*) > 0
+union all
+-- same_venue: a venue they used in the last 12 months that is in the user's profile.
+select 'same_venue', venue, max(publication_date), 'Publishes in ' || venue || ', as you do',
+       null, coalesce(max(doi), 'https://openalex.org/' || max(paper_id)), false
+from mine, my where venue is not null and lower(venue) = any(my.venues)
+  and publication_date >= current_date - interval '12 months'
+group by venue
+union all
+-- same_city: the user's city appears in the prospect's institution name.
+select 'same_city', 'current', null, 'In ' || my.city || ', like you', inst.name, 'https://openalex.org/' || target, false
+from my, inst where my.city is not null and inst.name ilike '%' || my.city || '%'
+union all
+-- lab_full: three or more first authors whose first joint paper is inside the last 12 months.
+select 'lab_full', 'current', max(first_on), count(*) || ' new first authors in the last year',
+       'Inferred from authorship: a lab that just took on several people has less room.',
+       'https://openalex.org/' || target, true
+from firsts where first_on >= current_date - interval '12 months'
+having count(*) >= 3
+union all
+-- inactive: a record, but nothing in three years.
+select 'inactive', 'current', null, 'No paper in three years', null, 'https://openalex.org/' || target, false
+from total where total.n > 0 and not exists (select 1 from mine)
+$$;
+
+grant execute on function who(text) to anon, authenticated;
+grant execute on function prospect_graph_signals(text, uuid) to anon, authenticated;
+
+-- /graph: institution coordinates (from OpenAlex's institution geo, loaded once by .context/load-institutions.py)
+-- and each researcher's distinct co-author count, the leaderboard's number. Refill coauthors after an edge load:
+--   update researchers r set coauthors = c.n from (select a, count(distinct b) n from researcher_edges where type='coauthor' group by a) c where c.a = r.author_id;
+create table if not exists institutions (
+  id      text primary key,
+  name    text not null,
+  city    text,
+  country text,
+  lat     double precision not null,
+  lng     double precision not null
+);
+alter table institutions enable row level security;
+drop policy if exists "public read" on institutions;
+create policy "public read" on institutions for select using (true);
+alter table researchers add column if not exists coauthors int;
+create index if not exists researchers_coauthors_idx on researchers (coauthors desc nulls last);
