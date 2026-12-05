@@ -22,3 +22,28 @@ export async function getInboundEdges(id, limit = 10) {
     supervised: e.supervisor_id != null, supervisor_id: e.supervisor_id,
   }));
 }
+
+/**
+ * Rows from..to of `id`'s papers, newest first. paper_id breaks ties because year alone is NOT a
+ * total order: atlas-data's getPapersFor pages on year only, and on a prolific author its pages
+ * overlap and skip rows (seen on A5113604382). Uses the GIN index via `contains`, NEVER `= any`.
+ */
+export async function getPapersPage(id, from, to) {
+  return fail(await supabase.from("papers").select("paper_id,title,year,publication_date,venue,primary_topic")
+    .contains("author_ids", [id])
+    .order("year", { ascending: false, nullsFirst: false }).order("paper_id")
+    .range(from, to));
+}
+
+const PAGE = 1000; // PostgREST's row cap; a smaller cap would end the loop early on a full page.
+
+/** Every paper by `id`, for the rewind recompute, 1,000 at a time. */
+export async function getAllPapersFor(id, onProgress) {
+  const all = [];
+  for (let from = 0; ; from += PAGE) {
+    const rows = await getPapersPage(id, from, from + PAGE - 1);
+    all.push(...rows);
+    onProgress?.(all.length);
+    if (rows.length < PAGE) return all;
+  }
+}

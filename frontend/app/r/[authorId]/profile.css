@@ -33,6 +33,27 @@
 .rp-career { margin: 0; font: 400 clamp(19px, 2vw, 25px)/1.3 var(--display); letter-spacing: -.02em; }
 .rp-past { display: flex; flex-wrap: wrap; gap: 6px 24px; margin: 14px 0 0; padding: 0; list-style: none; color: var(--muted); font-size: 14px; }
 .rp-past span { font: 12px var(--mono); }
+.rp-nowrap { white-space: nowrap; }
+
+/* Rewind (M5). The slider is ink, not orange — orange stays on Find my path ALONE. */
+.rp-careerband { display: grid; grid-template-columns: 1fr minmax(220px, 280px); gap: 20px clamp(28px, 5vw, 72px); align-items: start; }
+.rp-rewind { display: grid; gap: 8px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 4px; background: var(--paper); }
+.rp-rewind label { font: 500 17px var(--display); letter-spacing: -.02em; }
+.rp-rewind input { width: 100%; margin: 4px 0; accent-color: var(--ink); cursor: pointer; }
+.rp-rewind-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.rp-rewind output { font: 13px var(--mono); }
+.rp-rewind button { padding: 0; border: 0; border-bottom: 1px solid #a8afa3; background: none; color: var(--muted); font-size: 13px; cursor: pointer; }
+.rp-rewind button:hover { color: var(--ink); border-color: var(--ink); }
+.rp-rewind-note { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.rp-rewind-note:empty { display: none; }
+.rp .rp-asof {
+  display: inline-block; margin-left: 10px; padding: 2px 6px; border: 1px solid var(--line); border-radius: 3px; vertical-align: middle;
+  font: 400 10px/1.2 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); white-space: nowrap;
+}
+.rp-past li:has(> .rp-asof) .rp-asof { margin-left: 0; }
+/* Recomputed values stay on screen, dimmed, while the papers load — no layout jump. */
+.rp-recomputed { transition: opacity .2s ease-out; }
+.rp-recomputed[aria-busy="true"] { opacity: .4; }
 
 .rp-tags { display: grid; grid-template-columns: 3fr 2fr; gap: 28px; }
 .rp-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
@@ -83,7 +104,7 @@
 }
 
 @media (max-width: 860px) {
-  .rp-split, .rp-tags { grid-template-columns: 1fr; }
+  .rp-split, .rp-tags, .rp-careerband { grid-template-columns: 1fr; }
   .rp-signals { grid-template-columns: repeat(2, 1fr); }
   .rp-signals > div:nth-child(3) { border-left: 0; }
   .rp-signals > div:nth-child(n + 3) { border-top: 1px solid var(--line); }
