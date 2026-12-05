@@ -32,7 +32,7 @@
 /* The still fades the moment the live figure mounts, so the swap reads as the same figure waking up. */
 .mt-figure[aria-pressed="true"] .mt-still[data-alive] img { opacity: 0; } /* outranks the pressed-state happy still above */
 /* The stage frames the whole figure on a taller canvas than the head-and-shoulders still; keep it inside the slot. */
-.mt-live { position: absolute; inset: -42% -45% -28%; pointer-events: none; } /* the stage's square shows the whole body small; overdraw so the head matches the still's size */
+.mt-live { position: absolute; inset: -14% -45% -56%; pointer-events: none; } /* the stage's square shows the whole body small; overdraw so the head matches the still's size */
 .mt-live canvas { width: 100% !important; height: 100% !important; }
 .mt-name { font: 500 16px/1.2 var(--display); letter-spacing: -.02em; }
 .mt-name b { margin-right: 4px; font-weight: 500; color: var(--muted); }

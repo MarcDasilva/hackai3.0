@@ -429,9 +429,16 @@ export default function Welcome() {
         <Card phase={6} enter={8}>
           <h2>People you know</h2>
           <label className="welcome-field">Professors and researchers you know
-            <textarea name="contacts" rows={3} placeholder="Nima Maftoon (supervisor), Jimmy Lin (took his course), …" value={contacts} onChange={e => setContacts(e.target.value)} />
+            <span className="welcome-attach-row">
+              <textarea name="contacts" rows={3} placeholder="Nima Maftoon (supervisor), Jimmy Lin (took his course), …" value={contacts} onChange={e => setContacts(e.target.value)} />
+              {/* The + attaches a list or a photo of one (a screenshot, a lab page); the model reads names off images too. */}
+              <span className="welcome-attach" title={contactFiles.length ? contactFiles.map(f => f.name).join(", ") : "Attach a list or an image"}>
+                <input type="file" accept="image/*,.txt,.md,.csv,.pdf,.doc,.docx" multiple aria-label="Attach a list or an image of people you know" onChange={e => setContactFiles([...contactFiles, ...e.target.files])} />
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg>
+                {contactFiles.length > 0 && <i>{contactFiles.length}</i>}
+              </span>
+            </span>
           </label>
-          <Drop title="Or a list" hint="A text, Word or PDF file with names. These become your first links in the atlas." accept=".txt,.md,.csv,.pdf,.doc,.docx" files={contactFiles} onFiles={setContactFiles} />
         </Card>
         <Card phase={5} enter={7}>
           <Drop title="A photo" hint="Optional. We suggest the figure that matches it; the photo is never shown." accept="image/*" files={photos} onFiles={setPhotos} />

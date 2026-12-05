@@ -110,7 +110,7 @@ export async function POST(req) {
     const empty = { name, field: "", subfield: "", topics: [], venues: [], institutions: { current: "", past: [] }, works: [] };
     // Typed names plus any plain-text contact files, one name per line or comma; PDFs and Word files need the model.
     let listed = contacts;
-    for (const f of contactFiles) if (!/\.(pdf|docx?)$/i.test(f.name)) listed += "\n" + Buffer.from(await f.arrayBuffer()).toString("utf8").slice(0, 100_000);
+    for (const f of contactFiles) if (!/\.(pdf|docx?)$/i.test(f.name) && !/^image\//.test(f.type)) listed += "\n" + Buffer.from(await f.arrayBuffer()).toString("utf8").slice(0, 100_000);
     const known_people = listed.split(/[\n,;]+/).map(x => x.trim()).filter(Boolean).map(x => { const m = x.match(/^(.*?)\s*\((.*)\)\s*$/); return { name: m ? m[1] : x, relation: m ? m[2] : "", institution: "" }; });
     return Response.json({ candidate: { summary: "", skills: github?.languages || [], methods: [], education: [], suggestions: [], known_people, ...empty, ...openalex }, sources: { openalex: !!openalex, github: !!github, model: false } });
   }
@@ -128,6 +128,7 @@ export async function POST(req) {
   for (const f of contactFiles) {
     const buf = Buffer.from(await f.arrayBuffer());
     if (f.type === "application/pdf" || /\.pdf$/i.test(f.name)) content.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: buf.toString("base64") }, title: `People the user knows: ${f.name}` });
+    else if (/^image\/(png|jpeg|webp|gif)$/.test(f.type)) content.push({ type: "image", source: { type: "base64", media_type: f.type, data: buf.toString("base64") } }, { type: "text", text: `The image above lists people the user knows (${f.name}); read the names from it.` });
     else content.push({ type: "text", text: `People the user knows (file ${f.name}):\n${buf.toString("utf8").slice(0, 100_000)}` });
   }
   content.push({ type: "text", text: [
