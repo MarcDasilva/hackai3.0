@@ -200,10 +200,16 @@ function Hop({ hop }) {
         <p className="chain-evidence">
           <a href={`/p/${hop.newest.paper_id}`}>&ldquo;{hop.newest.title}&rdquo;</a>
           {hop.newest.year && ` (${hop.newest.year})`}
-          {hop.more > 0 && ` · ${hop.more} more`}
+          {hop.more > 0 && <span className="chain-more"> · {hop.more} more</span>}
         </p>
       )}
-      {hop.type === "coauthor" && !hop.newest && <p className="chain-evidence">No joint paper found in the atlas.</p>}
+      {hop.type === "coauthor" && !hop.newest && (
+        <p className="chain-evidence">
+          {hop.unloadedId
+            ? <>Joint paper <a href={`https://openalex.org/${hop.unloadedId}`}>{hop.unloadedId}</a> on OpenAlex, not yet loaded into the atlas</>
+            : "The crawler counted these papers, but none are loaded into the atlas yet."}
+        </p>
+      )}
       {/* The label already names the department, which IS the evidence; only say so when it is missing. */}
       {hop.type === "same_department" && !hop.department && <p className="chain-evidence">Department not recorded on the edge.</p>}
     </div>

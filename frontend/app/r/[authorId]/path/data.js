@@ -23,9 +23,13 @@ export function hopProbability(row) {
 export async function findPaths(source, target, onPath, max = 3) {
   const paths = [];
   const timings = [];
+  let excluded = 0;
   for (let i = 0; i < max; i++) {
     // Only the intermediate nodes are excluded — source and target ALWAYS stay in the graph.
     const exclude = [...new Set(paths.flatMap(p => p.slice(1, -1).map(r => r.author_id)))];
+    // A direct path adds no middles, so the next call would repeat it — skip the round trip.
+    if (i > 0 && exclude.length === excluded) break;
+    excluded = exclude.length;
     const started = performance.now();
     const rows = (await findPath(source, target, exclude)).toSorted((x, y) => x.step - y.step);
     const ms = Math.round(performance.now() - started);
@@ -54,23 +58,24 @@ async function getDepartments(pairs) {
 
 /**
  * Everything one path needs on screen: evidence papers (ONE `in` query for the whole path, joint-paper
- * fallback only for coauthor hops with no evidence ids), department names, and which nodes are expanded.
+ * fallback only for coauthor hops none of whose evidence ids resolve), department names, and which
+ * nodes are expanded.
  */
 export async function describePath(rows) {
   const hops = rows.slice(1).map((row, i) => ({ from: rows[i], row }));
   const evidenceIds = [...new Set(hops.flatMap(h => h.row.via_type === "coauthor" ? (h.row.evidence_paper_ids || []).slice(0, 5) : []))];
   const deptPairs = hops.filter(h => h.row.via_type === "same_department").map(h => [h.from.author_id, h.row.author_id]);
-  const fallbacks = hops.filter(h => h.row.via_type === "coauthor" && !h.row.evidence_paper_ids?.length);
-
-  const [papers, departments, expanded, joint] = await Promise.all([
+  const [papers, departments, expanded] = await Promise.all([
     getPapersByIds(evidenceIds),
     getDepartments(deptPairs),
     getResearchersByIds(rows.map(r => r.author_id)),
-    Promise.all(fallbacks.map(h => getJointPaper(h.from.author_id, h.row.author_id).catch(() => null))),
   ]);
-
   const byId = new Map(papers.map(p => [p.paper_id, p]));
   const people = new Map(expanded.map(r => [r.author_id, r]));
+
+  // Fallback covers BOTH no evidence ids and ids the slim `papers` load does not hold (e.g. W4403442510).
+  const fallbacks = hops.filter(h => h.row.via_type === "coauthor" && !(h.row.evidence_paper_ids || []).some(id => byId.has(id)));
+  const joint = await Promise.all(fallbacks.map(h => getJointPaper(h.from.author_id, h.row.author_id).catch(() => null)));
   const jointFor = new Map(fallbacks.map((h, i) => [h.row.author_id, joint[i]]));
 
   return {
@@ -91,6 +96,8 @@ export async function describePath(rows) {
         supervisorId: row.supervisor_id,
         department: departments.get(`${from.author_id}|${row.author_id}`) || null,
         newest: evidence[0] || null,
+        // An OpenAlex work id the edge cites but `papers` lacks — still evidence, shown when nothing resolves.
+        unloadedId: evidence.length ? null : row.evidence_paper_ids?.[0] || null,
         // Papers beyond the one shown: joint_papers when known, else what the evidence list holds.
         more: evidence.length ? Math.max(row.joint_papers || 0, evidence.length) - 1 : 0,
       };

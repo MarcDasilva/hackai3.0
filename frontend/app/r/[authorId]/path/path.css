@@ -54,6 +54,7 @@
 .chain-evidence { margin: 6px 0 0; max-width: 52ch; font-size: 14px; line-height: 1.45; color: var(--muted); }
 .chain-evidence a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; transition: text-decoration-color .2s; }
 .chain-evidence a:hover { text-decoration-color: var(--ink); }
+.chain-more { white-space: nowrap; }
 
 /* The ONE motion moment: the chain reads top to bottom as it appears, and replays on tab change. */
 @media (prefers-reduced-motion: no-preference) {
