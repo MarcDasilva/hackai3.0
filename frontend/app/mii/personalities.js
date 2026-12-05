@@ -8,7 +8,7 @@ export const PERSONALITIES = [
   { id: "professor", name: "The Professor", color: "#5b7a9a", features: ["round-glasses", "side-tufts"] },
   { id: "scholar", name: "The Scholar", color: "#8a5a7c", features: ["bob"] },
   { id: "explorer", name: "The Explorer", color: "#6f8f6b", features: ["short-curls", "sunglasses"] },
-  { id: "thinker", name: "The Thinker", color: "#b8744f", features: ["hair", "beard"] },
+  { id: "thinker", name: "The Thinker", color: "#b8744f", features: ["swept-back", "monocle"] },
   { id: "maker", name: "The Maker", color: "#c9a227", features: ["swept-back", "headphones"] },
   { id: "guide", name: "The Guide", color: "#4f8a8b", features: ["scarf"] },
   { id: "analyst", name: "The Analyst", color: "#3d5a80", features: ["taper", "square-glasses"] },
@@ -20,7 +20,7 @@ export const PERSONALITIES = [
 // Twenty extra characters for comparing finishes. Deterministic combinations, no two alike.
 const COLORS = ["#5b7a9a", "#8a5a7c", "#6f8f6b", "#b8744f", "#c9a227", "#4f8a8b", "#3d5a80", "#c26d7a", "#7f9a4f", "#a8553a", "#6b6f9a", "#9a7f5b", "#5b9a8a", "#9a5b5b", "#7a8a5b", "#5b6f8a", "#b89a4f", "#8a6f9a", "#6f9a9a", "#9a6f4f"];
 const HEADS = [["hair"], ["bob"], ["ponytail"], ["curls"], ["swept-back"], ["taper"], ["side-tufts"], ["hair", "bow-tie"], ["scarf"], ["grey-hair"], ["long"], ["taper", "tie"], ["braids"], ["wavy-bob"], [], ["grey-hair", "space-buns"], ["side-swept"], ["short-curls"], ["bangs-long"], ["short-curls", "necklace"]];
-const EXTRAS = [[], ["round-glasses"], ["square-glasses"], ["beard"], ["moustache"], ["headphones"], ["round-glasses", "beard"], ["square-glasses", "moustache"], ["headphones", "round-glasses"], []];
+const EXTRAS = [[], ["round-glasses"], ["square-glasses"], ["tie"], ["moustache"], ["headphones"], ["round-glasses", "tie"], ["square-glasses", "moustache"], ["headphones", "round-glasses"], []];
 export const SAMPLES = HEADS.map((head, i) => ({ id: `sample-${String(i + 1).padStart(2, "0")}`, name: `Sample ${i + 1}`, color: COLORS[i], features: [...head, ...EXTRAS[(i * 7) % EXTRAS.length]] }));
 
 /**
@@ -53,7 +53,7 @@ export const randomFigure = (id) => {
   let x = hash(id) || 1; const rnd = () => (x = (x * 48271) % 2147483647) / 2147483647;
   const hair = HAIRS[Math.floor(rnd() * HAIRS.length)], acc = ACCS[Math.floor(rnd() * ACCS.length)];
   const features = [...(hair === "bald" ? [] : [hair]), ...(acc === "none" ? [] : [acc])];
-  const r = rnd(); if (r < 0.1) features.push("beard"); else if (r < 0.17) features.push("moustache");
+  if (rnd() < 0.08) features.push("moustache");
   if (hair === "hair" && rnd() < 0.15) features[0] = "grey-hair";
   return { id, name: `Figure ${id.slice(1, 5)}`, color: hsl(rnd() * 360, 0.3 + rnd() * 0.2, 0.5 + rnd() * 0.12), features };
 };

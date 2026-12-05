@@ -30,8 +30,8 @@
   "name": "The Thinker",
   "color": "#b8744f",
   "features": [
-   "hair",
-   "beard"
+   "swept-back",
+   "monocle"
   ]
  },
  {
@@ -165,7 +165,7 @@
   "features": [
    "scarf",
    "round-glasses",
-   "beard"
+   "tie"
   ]
  },
  {
@@ -174,7 +174,7 @@
   "color": "#a8553a",
   "features": [
    "grey-hair",
-   "beard"
+   "tie"
   ]
  },
  {
@@ -257,7 +257,7 @@
   "features": [
    "bangs-long",
    "round-glasses",
-   "beard"
+   "tie"
   ]
  },
  {
@@ -267,7 +267,7 @@
   "features": [
    "short-curls",
    "necklace",
-   "beard"
+   "tie"
   ]
  }
 ]

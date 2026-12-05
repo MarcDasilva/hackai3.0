@@ -1,7 +1,7 @@
 import * as T from "three";
 import { INK, PERSONALITIES, SAMPLES, CATALOG, catalogFigures } from "./personalities.js";
 
-// Restroom-sign figure: sphere head, slab torso, two dot eyes, ink features. Head radius is 1.
+// Restroom-sign figure: sphere head, slab torso, two dot eyes, ink features. No beard: rejected in review. Head radius is 1.
 // A FINISH decides materials, palette treatment, light rig and ground; geometry stays the same so
 // the set keeps one silhouette language whatever finish ships.
 const PI = Math.PI;
@@ -32,6 +32,8 @@ const shell = (m, r, phi0, phiLen, th0, thLen, s, pos, rot) => mesh(geo(T.Sphere
 // Torso profile, bottom → top (LatheGeometry winds outward for that order only).
 const TORSO = [[0.001, -4.2], [0.9, -4.2], [1.02, -4.05], [1.14, -3.2], [1.3, -2.2], [1.36, -1.75], [1.22, -1.4], [0.8, -1.26], [0.001, -1.22]];
 const torsoGeo = () => geo(class TorsoGeometry extends T.LatheGeometry { constructor() { super(new T.SplineCurve(TORSO.map(([x, y]) => new T.Vector2(x, y))).getPoints(72), 64); } });
+// Torso front z at height y (profile x × the 0.6 depth scale); torso accessories sit just off it.
+const torsoZ = (y) => { for (let i = 1; i < TORSO.length; i++) { const [x0, y0] = TORSO[i - 1], [x1, y1] = TORSO[i]; if (y <= y1) return 0.6 * (x0 + (x1 - x0) * (y - y0) / (y1 - y0)); } return 0.6 * TORSO.at(-1)[0]; };
 const onHead = (x, y, out = 0) => [x, y, Math.sqrt(Math.max(0, 1 - x * x - y * y)) + out];
 /**
  * Hair as ONE smooth surface: a height field over an ellipsoid. Coverage is 1 inside the
@@ -119,7 +121,6 @@ export function buildFigure(person, finish = FINISHES[0]) {
   if (F.has("ponytail")) { add(sphere(ink, [0.26, 0.26, 0.26], [0, 0.55, -0.95])); add(capsule(ink, 0.16, 1.0, [0, -0.25, -1.05], [0.12, 0, 0])); }
   if (F.has("braids")) for (const side of [-1, 1]) for (let i = 0; i < 3; i++) add(sphere(ink, [0.16, 0.19, 0.16], [side * 0.9, -0.3 - i * 0.34, -0.1]));
   if (F.has("curls")) add(sphere(ink, [1.32, 1.3, 1.3], [0, 0.12, -0.5]));
-  if (F.has("beard")) add(sphere(ink, [0.82, 0.46, 0.56], [0, -0.68, 0.52]));
   if (F.has("moustache")) add(capsule(grey, 0.075, 0.5, [0, -0.3, 0.97], [0, 0, PI / 2])); // flat bar: an arc reads as a mouth on a noseless face
   if (F.has("round-glasses") || F.has("square-glasses")) {
     const square = F.has("square-glasses");
@@ -131,9 +132,12 @@ export function buildFigure(person, finish = FINISHES[0]) {
   if (F.has("sunglasses")) { for (const side of [-1, 1]) add(sphere(ink, [0.31, 0.22, 0.05], onHead(side * 0.34, 0.05, 0.08), [0, side * 0.3, 0])); add(mesh(geo(T.BoxGeometry, 1, 1, 1), ink, [0.14, 0.04, 0.03], onHead(0, 0.08, 0.1))); }
   if (F.has("earrings")) for (const side of [-1, 1]) add(torus(ink, 0.15, 0.035, PI * 2, [side * (helmetOn ? 0.98 : 1.0), -0.42, helmetOn ? 0.5 : 0.05], [0, PI / 2, 0])); // in front of the hair when hair covers the ears
   // Torso accessories sit on the slab front: z of the lathe profile at that height, times the 0.6 depth scale.
-  if (F.has("bow-tie")) { for (const side of [-1, 1]) add(sphere(ink, [0.2, 0.13, 0.07], [side * 0.19, -1.5, 0.74], [0, 0, side * 0.25])); add(sphere(ink, [0.07, 0.07, 0.07], [0, -1.5, 0.78])); }
-  if (F.has("necklace")) { add(torus(ink, 0.5, 0.028, PI, [0, -1.32, 0.74], [-0.18, 0, PI])); add(sphere(ink, [0.1, 0.12, 0.06], [0, -1.86, 0.82])); }
-  if (F.has("tie")) { add(sphere(ink, [0.11, 0.09, 0.06], [0, -1.46, 0.76])); add(sphere(ink, [0.15, 0.6, 0.05], [0, -2.15, 0.84], [0.05, 0, 0])); }
+  if (F.has("bow-tie")) { const z = torsoZ(-1.5); for (const side of [-1, 1]) add(sphere(ink, [0.2, 0.13, 0.07], [side * 0.19, -1.5, z + 0.05], [0, 0, side * 0.25])); add(sphere(ink, [0.07, 0.07, 0.07], [0, -1.5, z + 0.08])); }
+  if (F.has("necklace")) { // beads, each on the torso surface at its own height: a flat arc sinks into the curve
+    for (let i = 0; i <= 14; i++) { const t = i / 14, x = Math.cos(PI * t) * 0.5, y = -1.3 - Math.sin(PI * t) * 0.42; add(sphere(ink, [0.035, 0.035, 0.035], [x, y, torsoZ(y) * Math.sqrt(Math.max(0.2, 1 - (x / 1.3) ** 2)) + 0.045])); }
+    add(sphere(ink, [0.09, 0.11, 0.05], [0, -1.84, torsoZ(-1.84) + 0.06]));
+  }
+  if (F.has("tie")) { const tilt = -Math.atan((torsoZ(-2.7) - torsoZ(-1.6)) / 1.1); add(sphere(ink, [0.11, 0.09, 0.06], [0, -1.46, torsoZ(-1.46) + 0.05])); add(sphere(ink, [0.15, 0.6, 0.05], [0, -2.15, torsoZ(-2.15) + 0.06], [tilt, 0, 0])); }
   if (F.has("monocle")) { add(torus(ink, 0.3, 0.035, PI * 2, onHead(0.33, 0.05, 0.1), [0, 0.3, 0])); add(capsule(ink, 0.016, 0.5, [0.58, -0.42, 0.88], [0.1, 0, -0.3])); }
   if (F.has("scarf")) { add(shell(ink, 1.1, 0, PI * 2, 0, PI * 0.3, [1, 1, 1])); add(shell(ink, 1.1, PI * 0.76, PI * 1.48, PI * 0.3, PI * 0.7, [1, 1, 1])); add(sphere(ink, [1.05, 0.55, 0.75], [0, -1.35, 0])); }
 

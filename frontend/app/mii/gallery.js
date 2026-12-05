@@ -9,10 +9,10 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import Brand from "../brand";
 import { buildFigure, PERSONALITIES, SAMPLES, FINISHES, FLOOR, CATALOG, catalogFigures } from "./build";
 
-const EVERYONE = [...PERSONALITIES, ...SAMPLES];
+const EVERYONE = [...PERSONALITIES, ...SAMPLES, ...Object.keys(CATALOG).flatMap(catalogFigures)]; // catalog ids work in ?who= so one part can be inspected alone
 const HAIRS = ["bald", ...CATALOG["hair-f"], ...CATALOG["hair-m"]], ACCS = ["none", ...CATALOG.accessories];
 const HAIR_SET = new Set(HAIRS), ACC_SET = new Set(ACCS);
-// A figure is its base personality with ONE hair and ONE accessory swapped in; everything else (colour, beard) stays.
+// A figure is its base personality with ONE hair and ONE accessory swapped in; everything else (colour, moustache) stays.
 const withParts = (p, hair, acc) => ({ ...p, features: [...p.features.filter(f => !HAIR_SET.has(f) && !ACC_SET.has(f) && f !== "hair"), ...(hair === "bald" ? [] : [hair]), ...(acc === "none" ? [] : [acc])] });
 const partOf = (p, list, fallback) => list.find(n => p.features.includes(n)) || fallback;
 
