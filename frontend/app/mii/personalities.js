@@ -40,3 +40,22 @@ export const catalogFigures = (kind) => CATALOG[kind].map((part, i) => ({ id: `$
 export const PHOTO_PROMPT = `Choose the ONE figure that best matches the person's most visible trait and reply with its id only.
 ${PERSONALITIES.map(p => `${p.id}: ${p.features.join(" + ")}`).join("\n")}
 Judge hair, glasses, facial hair and head coverings only. Never infer identity or ethnicity.`;
+
+/**
+ * Random figures. The id IS the figure: `r<seed>` resolves to the same colour, hair, accessory and
+ * facial hair every time, so it can live in profiles.figure like a personality id does.
+ */
+const HAIRS = ["bald", ...CATALOG["hair-f"], ...CATALOG["hair-m"]], ACCS = ["none", ...CATALOG.accessories];
+const hash = (str) => { let h = 2166136261; for (const ch of str) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
+const hsl = (h, s, l) => { const a = s * Math.min(l, 1 - l), f = (n) => { const k = (n + h / 30) % 12; return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); }; return "#" + [f(0), f(8), f(4)].map(v => Math.round(v * 255).toString(16).padStart(2, "0")).join(""); };
+export const randomFigureId = () => `r${Math.random().toString(36).slice(2, 8)}`;
+export const randomFigure = (id) => {
+  let x = hash(id) || 1; const rnd = () => (x = (x * 48271) % 2147483647) / 2147483647;
+  const hair = HAIRS[Math.floor(rnd() * HAIRS.length)], acc = ACCS[Math.floor(rnd() * ACCS.length)];
+  const features = [...(hair === "bald" ? [] : [hair]), ...(acc === "none" ? [] : [acc])];
+  const r = rnd(); if (r < 0.1) features.push("beard"); else if (r < 0.17) features.push("moustache");
+  if (hair === "hair" && rnd() < 0.15) features[0] = "grey-hair";
+  return { id, name: `Figure ${id.slice(1, 5)}`, color: hsl(rnd() * 360, 0.3 + rnd() * 0.2, 0.5 + rnd() * 0.12), features };
+};
+/** Any figure id → figure. Personalities first; `r…` ids are generated; anything else is the newcomer. */
+export const resolveFigure = (id) => PERSONALITIES.find(p => p.id === id) || (typeof id === "string" && id[0] === "r" && id.length > 3 ? randomFigure(id) : PERSONALITIES.find(p => p.id === "newcomer"));
