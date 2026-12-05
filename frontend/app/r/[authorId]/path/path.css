@@ -74,6 +74,7 @@
 .path-save[aria-pressed="true"] { background: transparent; color: var(--orange); }
 .path-save[aria-pressed="true"]:hover { background: transparent; border-color: var(--ink); color: var(--ink); }
 .path-save:disabled { opacity: .5; cursor: progress; }
+.path-save-error { flex-basis: 100%; margin: 0; text-align: right; font-size: 13px; color: var(--muted); }
 
 @media (max-width: 760px) {
   .chain { --rail: 22px; }

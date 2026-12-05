@@ -36,7 +36,10 @@ export default function PathView({ target }) {
   const [state, setState] = useState("idle"); // idle | searching | done | error
   const [error, setError] = useState(null);
   const [tab, setTab] = useState(0);
+  const [altNote, setAltNote] = useState(null);
   const [saved, setSaved] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState(null);
   const tabRefs = useRef([]);
 
   useEffect(() => {
@@ -48,45 +51,59 @@ export default function PathView({ target }) {
   useEffect(() => {
     if (!source || source === target) return;
     let live = true;
-    setPaths([]); setTab(0); setError(null); setState("searching");
+    const put = (i, entry) => live && setPaths(prev => { const next = prev.slice(); next[i] = entry; return next; });
+    setPaths([]); setTab(0); setError(null); setAltNote(null); setState("searching");
     findPaths(source, target, (rows, i) => {
+      put(i, { rows, view: null });
+      // An evidence failure stays inside its own tab — it NEVER takes down the paths already shown.
+      describePath(rows).then(view => put(i, { rows, view })).catch(() => put(i, { rows, view: null, failed: true }));
+    }, () => live).then(({ altFailed }) => {
       if (!live) return;
-      setPaths(prev => { const next = prev.slice(); next[i] = { rows, view: null }; return next; });
-      describePath(rows).then(view => live && setPaths(prev => {
-        const next = prev.slice(); next[i] = { rows, view }; return next;
-      })).catch(e => live && (setError(e.message), setState("error")));
-    }).then(() => live && setState(s => s === "error" ? s : "done")).catch(e => live && (setError(e.message), setState("error")));
+      if (altFailed) setAltNote("More alternatives took too long to find.");
+      setState("done");
+    }).catch(e => live && (setError(e.message), setState("error"))); // only the FIRST search can reject
     return () => { live = false; };
   }, [source, target]);
 
   useEffect(() => {
     if (!userId) return;
     let live = true;
-    isSaved(userId, "path", target).then(s => live && setSaved(s)).catch(() => {});
+    // A failed read leaves the button usable as "Save this path" rather than disabled for good.
+    isSaved(userId, "path", target).then(s => live && setSaved(s)).catch(() => live && setSaved(false));
     return () => { live = false; };
   }, [userId, target]);
 
   const targetName = paths[0]?.rows.at(-1)?.name || person?.name || target;
-  const self = !!source && (source === target || profile?.author_id === target);
+  const self = !!source && source === target;
+  // A failed alternative is dropped from the tabs; the most likely path always keeps its tab.
+  const shown = paths.filter((p, i) => i === 0 || !p.failed);
+  const sel = Math.min(tab, shown.length - 1);
 
   async function save() {
-    const label = paths[0]?.rows.at(-1)?.name || person?.name || target;
-    setSaved(await toggleSaved(userId, "path", target, label));
+    if (saving) return;
+    setSaving(true); setSaveError(null);
+    try {
+      setSaved(await toggleSaved(userId, "path", target, paths[0]?.rows.at(-1)?.name || person?.name || target));
+    } catch {
+      setSaveError("Could not update your saved paths. Try again.");
+    } finally {
+      setSaving(false);
+    }
   }
 
   function onTabKey(event) {
-    const last = paths.length - 1;
-    const to = { ArrowRight: tab + 1, ArrowDown: tab + 1, ArrowLeft: tab - 1, ArrowUp: tab - 1, Home: 0, End: last }[event.key];
+    const last = shown.length - 1;
+    const to = { ArrowRight: sel + 1, ArrowDown: sel + 1, ArrowLeft: sel - 1, ArrowUp: sel - 1, Home: 0, End: last }[event.key];
     if (to === undefined) return;
     event.preventDefault();
-    const next = (to + paths.length) % paths.length;
+    const next = (to + shown.length) % shown.length;
     setTab(next);
     tabRefs.current[next]?.focus();
   }
 
   if (loading || !profile) return <section className="path-page" aria-busy="true" />;
 
-  const current = paths[tab];
+  const current = shown[sel];
   return (
     <section className="path-page" aria-labelledby="path-title">
       <a className="path-back" href={`/r/${target}`}><span aria-hidden="true">←</span> {person?.name || "Back to profile"}</a>
@@ -110,27 +127,31 @@ export default function PathView({ target }) {
         <>
           <div className="path-tabs-row">
             <div className="path-tabs" role="tablist" aria-label="Paths" onKeyDown={onTabKey}>
-              {paths.map((p, i) => (
+              {shown.map((p, i) => (
                 <button key={i} ref={el => { tabRefs.current[i] = el; }} role="tab" id={`path-tab-${i}`} aria-controls="path-panel"
-                  aria-selected={tab === i} tabIndex={tab === i ? 0 : -1} onClick={() => setTab(i)}>
+                  aria-selected={sel === i} tabIndex={sel === i ? 0 : -1} onClick={() => setTab(i)}>
                   {TAB_NAMES[i]}
                   <small>{p.rows.length - 1} step{p.rows.length === 2 ? "" : "s"}{p.view ? ` · ${chance(p.view.hops)}` : ""}</small>
                 </button>
               ))}
             </div>
             {state === "searching" && <p className="path-more" role="status">Looking for alternatives…</p>}
+            {state === "done" && altNote && <p className="path-more">{altNote}</p>}
           </div>
 
-          <div id="path-panel" role="tabpanel" aria-labelledby={`path-tab-${tab}`} tabIndex={0} className="path-panel">
+          <div id="path-panel" role="tabpanel" aria-labelledby={`path-tab-${sel}`} tabIndex={0} className="path-panel">
             {current.view
-              ? <Chain key={tab} view={current.view} profile={profile} anchored={anchored} />
-              : <Searching text="Reading the evidence…" />}
+              ? <Chain key={sel} view={current.view} profile={profile} anchored={anchored} />
+              : current.failed
+                ? <p className="path-more">Could not load the evidence for this path. Reload to try again.</p>
+                : <Searching text="Reading the evidence…" />}
             {current.view && (
               <div className="path-foot">
                 <p className="path-chance">Overall chance: <strong>{chance(current.view.hops)}</strong></p>
-                <button type="button" className="path-save" aria-pressed={!!saved} disabled={saved === null} onClick={save}>
+                <button type="button" className="path-save" aria-pressed={!!saved} disabled={saved === null || saving} onClick={save}>
                   {saved ? "Saved" : "Save this path"}
                 </button>
+                {saveError && <p className="path-save-error" role="alert">{saveError}</p>}
               </div>
             )}
           </div>

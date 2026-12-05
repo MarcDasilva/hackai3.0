@@ -3,44 +3,39 @@ import { findPath, getJointPaper, getPapersByIds, getResearchersByIds, getStub }
 
 /**
  * Queries the path page needs beyond atlas-data.js. Everything here runs in the browser under the
- * logged-in user's session; find_path is only granted to `authenticated` (8 s statement timeout).
+ * user's session; authenticated calls get the 8 s statement timeout, anon only 3 s.
  */
 
 const fail = ({ data, error }) => { if (error) throw error; return data; };
 
 /**
- * Hop probability when a find_path row carries none. MUST match the SQL helper in
- * supabase_users.sql (spec "Path search" table) — the overall chance would disagree with the
- * ranking the search used otherwise.
+ * Most likely path plus up to two alternatives, each found with the previous paths' middles excluded.
+ * ONLY the first call may throw. A failed alternative (usually the 8 s timeout, since a growing
+ * exclude list pushes the search wider) ends the hunt and resolves `{ altFailed: true }` — the
+ * paths already shown stay. `alive()` stops the loop once the page is gone.
  */
-export function hopProbability(row) {
-  if (row.probability != null) return Number(row.probability);
-  if (row.via_type === "same_department") return 0.15;
-  return 0.05 + 0.85 * (1 - Math.exp(-0.14 * (row.joint_papers || 0)));
-}
-
-/** Most likely path plus up to two alternatives, each found with the previous paths' middles excluded. */
-export async function findPaths(source, target, onPath, max = 3) {
+export async function findPaths(source, target, onPath, alive = () => true) {
   const paths = [];
-  const timings = [];
   let excluded = 0;
-  for (let i = 0; i < max; i++) {
+  for (let i = 0; i < 3 && alive(); i++) {
     // Only the intermediate nodes are excluded — source and target ALWAYS stay in the graph.
     const exclude = [...new Set(paths.flatMap(p => p.slice(1, -1).map(r => r.author_id)))];
     // A direct path adds no middles, so the next call would repeat it — skip the round trip.
     if (i > 0 && exclude.length === excluded) break;
     excluded = exclude.length;
-    const started = performance.now();
-    const rows = (await findPath(source, target, exclude)).toSorted((x, y) => x.step - y.step);
-    const ms = Math.round(performance.now() - started);
-    timings.push(ms);
-    console.info(`[path] find_path call ${i + 1}: ${ms} ms, ${rows.length} rows, exclude=${exclude.length}`);
+    let rows;
+    try {
+      rows = (await findPath(source, target, exclude)).toSorted((x, y) => x.step - y.step);
+    } catch (e) {
+      if (i === 0) throw e;
+      return { altFailed: true };
+    }
     const key = rows.map(r => r.author_id).join(">");
     if (!rows.length || paths.some(p => p.map(r => r.author_id).join(">") === key)) break;
     paths.push(rows);
-    onPath?.(rows, paths.length - 1);
+    if (alive()) onPath(rows, paths.length - 1);
   }
-  return { paths, timings };
+  return { altFailed: false };
 }
 
 /**
@@ -90,7 +85,8 @@ export async function describePath(rows) {
       const evidence = listed.length ? listed : fallback ? [fallback] : [];
       return {
         type: row.via_type,
-        probability: hopProbability(row),
+        // find_path ALWAYS returns the hop probability it ranked by, derived ones included.
+        probability: Number(row.probability),
         jointPapers: row.joint_papers,
         lastYear: row.last_joint_year,
         supervisorId: row.supervisor_id,
