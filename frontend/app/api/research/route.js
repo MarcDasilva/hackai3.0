@@ -16,7 +16,8 @@ export const maxDuration = 600;
  */
 export async function POST(req) {
   const body = await req.json();
-  if (!body?.user_id || !body?.display_name) return Response.json({ error: "user_id and display_name are required" }, { status: 400 });
+  if (!body?.display_name) return Response.json({ error: "display_name is required" }, { status: 400 });
+  // No user_id (the /welcome preview) is allowed: graph.py then writes nothing and only streams.
   const dir = await mkdtemp(path.join(os.tmpdir(), "research-"));
   const file = path.join(dir, "user.json");
   await writeFile(file, JSON.stringify(body));

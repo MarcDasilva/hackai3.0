@@ -26,9 +26,11 @@ export default function GoogleLogin() {
   const { session, profile } = useSession();
   const { run } = useRun(session);
   const [failed, setFailed] = useState(false);
+  // Right-click on the Google pill toggles the run history; it is hidden otherwise so the hero stays one button.
+  const [history, setHistory] = useState(false);
 
   // Logged out: the Google hop. Logged in: the SAME pill continues the current run at its last checkpoint
-  // (a user with no run yet goes to /welcome, which starts v1). The history list sits beneath.
+  // (a user with no run yet goes to /welcome, which starts v1). The history list appears beneath on right-click.
   async function act() {
     if (session) return router.push(routeFor(run));
     if (await signInWithGoogle()) setFailed(true);
@@ -36,7 +38,7 @@ export default function GoogleLogin() {
 
   return (<>
     <GlassSurface width="fit-content" height={56} borderRadius={28} brightness={70} opacity={0.9} blur={9} displace={0.4} distortionScale={-110} className="google-login">
-      <button type="button" onClick={act}>
+      <button type="button" onClick={act} onContextMenu={e => { e.preventDefault(); setHistory(h => !h); }} title={session ? "Right-click for run history" : undefined}>
         <svg viewBox="0 0 48 48" width="24" height="24" aria-hidden="true">
           <path fill="#EA4335" d="M24 9.5c3.5 0 6.7 1.2 9.2 3.6l6.9-6.9C35.9 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l8 6.2C12.5 13.6 17.8 9.5 24 9.5z"/>
           <path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.6 5.9c4.5-4.1 7-10.2 7-17.6z"/>
@@ -46,6 +48,6 @@ export default function GoogleLogin() {
         <span>{session ? (run ? `Continue ${run.label}` : "Continue") : failed ? "Retry log in" : "Log in"}</span>
       </button>
     </GlassSurface>
-    <RunHistory session={session} name={profile?.display_name} />
+    {history && <RunHistory session={session} name={profile?.display_name} expanded />}
   </>);
 }

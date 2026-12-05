@@ -88,11 +88,14 @@ def create_app() -> FastAPI:
     def enroll_self(file: UploadFile = File(...), authorization: str | None = Header(None)):
         """The user's own reference face, used to drop them from their group photos."""
         uid = _user(authorization)
-        data, _ = _read(file)
+        data, mime = _read(file)
         faces = [f for f in _embed(data)["faces"] if core.usable(f)]
         if len(faces) != 1:
             raise HTTPException(422, f"need a photo with exactly one face, found {len(faces)}")
-        sb.insert("user_faces", {"user_id": uid, "embedding": core.to_pgvector(faces[0]["embedding"]),
+        # The photo itself is kept beside the embedding so a later match can be checked against it.
+        path = f"users/{uid}/self.{mime.split('/')[1]}"
+        sb.upload("face-images", path, data, mime)
+        sb.insert("user_faces", {"user_id": uid, "embedding": core.to_pgvector(faces[0]["embedding"]), "storage_path": path,
                                  "model": core.MODEL, "updated_at": datetime.now(timezone.utc).isoformat()}, upsert_on="user_id")
         return {"ok": True}
 

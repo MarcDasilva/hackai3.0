@@ -68,7 +68,7 @@ export default function ResearcherSearch({ label, labelAs: Label = "span", hint,
     else if (e.key === "Escape" && expanded) { e.preventDefault(); setOpen(false); }
   }
 
-  const message = !open || !settled ? ""
+  const message = !open ? "" : !settled ? (term.trim() ? "Searching…" : "")
     : found.error || (rows.length ? `${rows.length} result${rows.length > 1 ? "s" : ""}` : `Nobody named “${term.trim()}” in the atlas.`);
 
   return (

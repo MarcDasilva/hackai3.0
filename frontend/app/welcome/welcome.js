@@ -18,7 +18,7 @@ const SCRIPT = (name, guide) => [
   { key: "goal", line: `Hi ${name}. I'm ${guide}. One question: what direction are you heading, and who do you want to reach?` },
 ];
 // What the figure says once the question is answered: by candidate-profile state, then by research state.
-const CLOSING = { working: "Give me a moment. I'm reading what you gave me.", ready: "Thanks. I'm out looking now, watch the steps below.", error: "I couldn't read your papers, but I can still look.", searching: "I'm out looking now, watch the steps below.", done: "Here's who I'd start with.", failed: "The search broke off. Your atlas is still ready." };
+const CLOSING = { working: "Give me a moment. I'm reading what you gave me.", ready: "Thanks. Ten of us are out looking. Watch them work.", error: "I couldn't read your papers, but I can still look.", searching: "Ten of us are out looking. Watch them work.", consolidating: "They're back. I'm putting it all together.", done: "Here's who I'd start with, and why.", failed: "The search broke off. Your atlas is still ready." };
 const GLASS = { width: 280, height: "auto", borderRadius: 22, brightness: 70, opacity: 0.9, blur: 9, displace: 0.4, distortionScale: -110 };
 // The arrow IS the glass: GlassSurface masks itself to this silhouette and bends light along its edge.
 const arrowShape = dir => `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 80"><g${dir < 0 ? ' transform="translate(100 0) scale(-1 1)"' : ""} fill="none" stroke="#000" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"><path d="M22 40H66M50 20l20 20-20 20"/></g></svg>`)}`;
@@ -175,8 +175,9 @@ export default function Welcome() {
 
   const script = SCRIPT(name.trim() || "there", resolveFigure(figure).name);
   const payloadRef = useRef(null);
-  if (!payloadRef.current && session && answers.goal && candidate.status !== "idle" && candidate.status !== "working") {
-    payloadRef.current = { user_id: session.user.id, display_name: name.trim(), question: answers.goal, candidate: candidate.data || null, work };
+  // ?preview=1&chat=1 runs the research too, with no user id: the pipeline then prints and writes nothing.
+  if (!payloadRef.current && (session || preview) && answers.goal && candidate.status !== "idle" && candidate.status !== "working") {
+    payloadRef.current = { user_id: session?.user.id || null, display_name: name.trim() || "there", question: answers.goal, candidate: candidate.data || null, work };
   }
   const researchPayload = payloadRef.current;
   const step = script.findIndex(q => !(q.key in answers));
@@ -353,8 +354,8 @@ export default function Welcome() {
         <div className="welcome-picker" role="group" aria-label="Pick your figure" onKeyDown={arrowKeys}>
           {!chatting && <span className="welcome-enter" style={{ "--enter": 0 }}><GlassSurface {...ARROW} shape={arrowShape(-1)} className="welcome-arrow welcome-arrow--prev"><button type="button" aria-label="Previous figure" onClick={() => step2(-1)} /></GlassSurface></span>}
           <div className="welcome-avatar">
-            <AvatarStage figure={figure} state={research === "running" ? "thinking" : mood} turn={turn} far={chatting}
-              say={chatting && asked ? (done ? CLOSING[research === "running" ? "searching" : research === "done" ? "done" : research === "error" ? "failed" : candidate.status === "idle" ? "working" : candidate.status] : script[step].line) : null} />
+            <AvatarStage figure={figure} state={research === "running" || research === "consolidating" ? "thinking" : mood} turn={turn} far={chatting}
+              say={chatting && asked ? (done ? CLOSING[research === "running" ? "searching" : research === "consolidating" ? "consolidating" : research === "done" ? "done" : research === "error" ? "failed" : candidate.status === "idle" ? "working" : candidate.status] : script[step].line) : null} />
           </div>
           {!chatting && <span className="welcome-enter" style={{ "--enter": 1 }}><GlassSurface {...ARROW} shape={arrowShape(1)} className="welcome-arrow welcome-arrow--next"><button type="button" aria-label="Next figure" onClick={() => step2(1)} /></GlassSurface></span>}
         </div>
@@ -399,7 +400,7 @@ export default function Welcome() {
         </>)}
       </div>
 
-      {chatting && done && candidate.status !== "idle" && candidate.status !== "working" && session && (
+      {chatting && done && candidate.status !== "idle" && candidate.status !== "working" && (session || preview) && (
         <Research payload={researchPayload} onStatus={s => setResearch(s)} />
       )}
 

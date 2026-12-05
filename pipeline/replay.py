@@ -8,4 +8,4 @@ for line in open(path):
     if line.strip():
         print(line.rstrip(), flush=True)
         ev = json.loads(line)
-        time.sleep(float(os.environ.get("REPLAY_PAUSE", {"tool": 0.35, "enriched": 0.6, "embed": 1.2}.get(ev.get("type"), 0.15))))
+        time.sleep(float(os.environ.get("REPLAY_PAUSE", {"tool": 0.25, "finding": 0.18, "enriched": 0.5, "embed": 1.2}.get(ev.get("type"), 0.15))))

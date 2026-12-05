@@ -24,6 +24,9 @@ create table if not exists researcher_faces (
   created_at   timestamptz not null default now(),
   unique (author_id, image_sha256, model)
 );
+-- Our copy of the headshot in the private face-images bucket (researchers/<author_id>/<sha>.<ext>); the
+-- source URL rots. Null when the upload failed. Written by pipeline/headshots.py.
+alter table researcher_faces add column if not exists storage_path text;
 create index if not exists researcher_faces_embedding_idx
   on researcher_faces using hnsw (embedding vector_cosine_ops);
 
@@ -40,6 +43,8 @@ create table if not exists user_faces (
   model      text not null,
   updated_at timestamptz not null default now()
 );
+-- Their reference photo itself, face-images/users/<uid>/self.<ext>, kept so the match can be checked later.
+alter table user_faces add column if not exists storage_path text;
 
 create table if not exists photo_uploads (
   id           uuid primary key default gen_random_uuid(),
@@ -151,5 +156,5 @@ revoke execute on function save_photo_matches(uuid, uuid, jsonb) from public, an
 
 -- Private bucket for the uploaded group photos; the service writes, nobody reads publicly.
 insert into storage.buckets (id, name, public)
-values ('group-photos', 'group-photos', false)
+values ('group-photos', 'group-photos', false), ('face-images', 'face-images', false)
 on conflict (id) do nothing;
