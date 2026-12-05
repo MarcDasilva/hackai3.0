@@ -29,7 +29,7 @@ export default function LoginForm() {
 
   const login = mode === "login";
   return (
-    <form className="login-card" onSubmit={submit}>
+    <form className="login-card" method="post" onSubmit={submit}>
       <h1 id="login-title">{login ? "Log in" : "Create account"}</h1>
       <p className="introduction">{login ? "Pick up your atlas where you left it." : "Start your own atlas."}</p>
       <label>Email <input type="email" name="email" autoComplete="email" required /></label>

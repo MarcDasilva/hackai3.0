@@ -12,9 +12,11 @@ const SUPERVISED_RULE = "Inferred by the crawler: two or more joint papers with 
 
 const TAB_NAMES = ["Most likely", "Alternative 1", "Alternative 2"];
 
+const probability = hops => hops.reduce((p, h) => p * h.probability, 1);
+
 /** Whole-number percent of the product of hop probabilities; anything under 1% says so. */
 function chance(hops) {
-  const pct = hops.reduce((p, h) => p * h.probability, 1) * 100;
+  const pct = probability(hops) * 100;
   return pct < 1 ? "under 1%" : `${Math.round(pct)}%`;
 }
 
@@ -37,8 +39,9 @@ export default function PathView({ target }) {
   const [person, setPerson] = useState(null);
   const [paths, setPaths] = useState([]); // [{ rows, view }]
   const [state, setState] = useState("idle"); // idle | searching | done | error
-  const [error, setError] = useState(null);
-  const [tab, setTab] = useState(0);
+  const [error, setError] = useState(null); // "timeout" | "failed" — the raw database message goes to console.error ONLY
+  const [attempt, setAttempt] = useState(0); // bumping it reruns the first search
+  const [tab, setTab] = useState(0); // original search index of the selected path, so reordering never moves the selection
   const [altNote, setAltNote] = useState(null);
   const [saved, setSaved] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -64,9 +67,14 @@ export default function PathView({ target }) {
       if (!live) return;
       if (altFailed) setAltNote("More alternatives took too long to find.");
       setState("done");
-    }).catch(e => live && (setError(e.message), setState("error"))); // only the FIRST search can reject
+    }).catch(e => {
+      if (!live) return;
+      console.error(e); // only the FIRST search can reject
+      setError(/timeout/i.test(String(e?.message)) ? "timeout" : "failed");
+      setState("error");
+    });
     return () => { live = false; };
-  }, [source, target]);
+  }, [source, target, attempt]);
 
   useEffect(() => {
     if (!userId) return;
@@ -79,8 +87,13 @@ export default function PathView({ target }) {
   const targetName = paths[0]?.rows.at(-1)?.name || person?.name || target;
   const self = !!source && source === target;
   // A failed alternative is dropped from the tabs; the most likely path always keeps its tab.
-  const shown = paths.filter((p, i) => i === 0 || !p.failed);
-  const sel = Math.min(tab, shown.length - 1);
+  const kept = paths.map((p, i) => ({ p, i })).filter(({ p, i }) => i === 0 || !p.failed);
+  // Search order is fewest hops first, which is not most likely first. Reorder only once the search is done and every
+  // evidence view has loaded — earlier, a tab the user is reading would jump. Sort is stable, so ties keep search order.
+  const shown = state === "done" && kept.every(({ p }) => p.view)
+    ? kept.slice().sort((a, b) => probability(b.p.view.hops) - probability(a.p.view.hops))
+    : kept;
+  const sel = Math.max(0, shown.findIndex(({ i }) => i === tab));
 
   async function save() {
     if (saving) return;
@@ -100,14 +113,14 @@ export default function PathView({ target }) {
     if (to === undefined) return;
     event.preventDefault();
     const next = (to + shown.length) % shown.length;
-    setTab(next);
+    setTab(shown[next].i);
     tabRefs.current[next]?.focus();
   }
 
   if (!loading && !profile && profileError) return <section className="path-page"><p role="alert">Your profile could not be loaded. <a href={`/r/${target}/path`}>Try again</a>.</p></section>;
   if (loading || !profile) return <section className="path-page" aria-busy="true" />;
 
-  const current = shown[sel];
+  const current = shown[sel].p;
   return (
     <section className="path-page" aria-labelledby="path-title">
       <a className="path-back" href={`/r/${target}`}><span aria-hidden="true">←</span> {person?.name || "Back to profile"}</a>
@@ -119,7 +132,10 @@ export default function PathView({ target }) {
           {anchored && <p>Your paths start from {targetName}, so there is no route to draw.</p>}
         </div>
       ) : state === "error" ? (
-        <p className="path-note path-error" role="alert">The path search failed: {error}</p>
+        <div className="path-note path-error" role="alert">
+          <p>{error === "timeout" ? "The search took too long. The atlas is busy; try again in a moment." : "The path search failed. Try again."}</p>
+          <button type="button" className="path-save" onClick={() => setAttempt(a => a + 1)}>Try again</button>
+        </div>
       ) : !paths.length && state !== "done" ? (
         <Searching />
       ) : !paths.length ? (
@@ -131,9 +147,9 @@ export default function PathView({ target }) {
         <>
           <div className="path-tabs-row">
             <div className="path-tabs" role="tablist" aria-label="Paths" onKeyDown={onTabKey}>
-              {shown.map((p, i) => (
-                <button key={i} ref={el => { tabRefs.current[i] = el; }} role="tab" id={`path-tab-${i}`} aria-controls="path-panel"
-                  aria-selected={sel === i} tabIndex={sel === i ? 0 : -1} onClick={() => setTab(i)}>
+              {shown.map(({ p, i: id }, i) => (
+                <button key={id} ref={el => { tabRefs.current[i] = el; }} role="tab" id={`path-tab-${i}`} aria-controls="path-panel"
+                  aria-selected={sel === i} tabIndex={sel === i ? 0 : -1} onClick={() => setTab(id)}>
                   {TAB_NAMES[i]}
                   <small>{p.rows.length - 1} step{p.rows.length === 2 ? "" : "s"}{p.view ? ` · ${chance(p.view.hops)}` : ""}</small>
                 </button>
@@ -145,7 +161,7 @@ export default function PathView({ target }) {
 
           <div id="path-panel" role="tabpanel" aria-labelledby={`path-tab-${sel}`} tabIndex={0} className="path-panel">
             {current.view
-              ? <Chain key={sel} view={current.view} profile={profile} anchored={anchored} />
+              ? <Chain key={shown[sel].i} view={current.view} profile={profile} anchored={anchored} />
               : current.failed
                 ? <p className="path-more">Could not load the evidence for this path. Reload to try again.</p>
                 : <Searching text="Reading the evidence…" />}
