@@ -96,7 +96,7 @@ export const HAIR = {
   "curtains": [{ yFront: 0.22, ySide: -0.2, yBack: -0.6, dip: 0.32, thick: 0.08 }],
 };
 /** Eye half-extents [x, y, z] in head units; the stage scales from these when blinking. */
-export const EYE = [0.12, 0.17, 0.06];
+export const EYE = [0.15, 0.21, 0.06];
 export const FLOOR = -4.2; // world y of the torso base before g.position.y is applied
 
 export function buildFigure(person, finish = FINISHES[0]) {
@@ -126,12 +126,12 @@ export function buildFigure(person, finish = FINISHES[0]) {
   if (F.has("moustache")) add(capsule(grey, 0.075, 0.5, [0, -0.3, 0.97], [0, 0, PI / 2])); // flat bar: an arc reads as a mouth on a noseless face
   if (F.has("round-glasses") || F.has("square-glasses")) {
     const square = F.has("square-glasses");
-    for (const side of [-1, 1]) add(square ? torus(ink, 0.3, 0.03, PI * 2, onHead(side * 0.33, 0.05, 0.1), [0, side * 0.3, PI / 4], 4) : torus(ink, 0.27, 0.03, PI * 2, onHead(side * 0.33, 0.05, 0.1), [0, side * 0.3, 0]));
-    add(mesh(geo(T.BoxGeometry, 1, 1, 1), ink, [0.14, 0.03, 0.03], onHead(0, 0.08, 0.1)));
+    for (const side of [-1, 1]) add(square ? torus(ink, 0.36, 0.034, PI * 2, onHead(side * 0.33, 0.05, 0.1), [0, side * 0.3, PI / 4], 4) : torus(ink, 0.32, 0.034, PI * 2, onHead(side * 0.33, 0.05, 0.1), [0, side * 0.3, 0]));
+    add(mesh(geo(T.BoxGeometry, 1, 1, 1), ink, [0.1, 0.034, 0.03], onHead(0, 0.08, 0.1)));
   }
   if (F.has("headphones")) { const k = helmetOn ? 1.08 : 1; add(torus(ink, 1.12 * k, 0.06, PI, [0, 0.05, 0], [0, 0, 0])); for (const side of [-1, 1]) add(mesh(geo(T.CylinderGeometry, 0.24, 0.24, 0.14, 32), ink, [1, 1, 1], [side * 1.08 * k, 0.0, 0], [0, 0, PI / 2])); }
   // Accessories.
-  if (F.has("sunglasses")) { for (const side of [-1, 1]) add(sphere(ink, [0.31, 0.22, 0.05], onHead(side * 0.34, 0.05, 0.08), [0, side * 0.3, 0])); add(mesh(geo(T.BoxGeometry, 1, 1, 1), ink, [0.14, 0.04, 0.03], onHead(0, 0.08, 0.1))); }
+  if (F.has("sunglasses")) { for (const side of [-1, 1]) add(sphere(ink, [0.34, 0.26, 0.05], onHead(side * 0.34, 0.05, 0.08), [0, side * 0.3, 0])); add(mesh(geo(T.BoxGeometry, 1, 1, 1), ink, [0.1, 0.04, 0.03], onHead(0, 0.08, 0.1))); }
   if (F.has("earrings")) for (const side of [-1, 1]) add(torus(ink, 0.15, 0.035, PI * 2, [side * (helmetOn ? 0.98 : 1.0), -0.42, helmetOn ? 0.5 : 0.05], [0, PI / 2, 0])); // in front of the hair when hair covers the ears
   // Torso accessories sit on the slab front and are tagged so an animated stage keeps them on the
   // body when it re-parents the head (see avatar-stage.js) — otherwise they swing with the head.
@@ -143,7 +143,7 @@ export function buildFigure(person, finish = FINISHES[0]) {
     addT(sphere(ink, [0.09, 0.11, 0.05], [0, -1.84, torsoZ(-1.84) + 0.06]));
   }
   if (F.has("tie")) { const tilt = -Math.atan((torsoZ(-2.7) - torsoZ(-1.6)) / 1.1); addT(sphere(ink, [0.11, 0.09, 0.06], [0, -1.46, torsoZ(-1.46) + 0.05])); addT(sphere(ink, [0.15, 0.6, 0.05], [0, -2.15, torsoZ(-2.15) + 0.06], [tilt, 0, 0])); }
-  if (F.has("monocle")) { add(torus(ink, 0.3, 0.035, PI * 2, onHead(0.33, 0.05, 0.1), [0, 0.3, 0])); add(capsule(ink, 0.016, 0.5, [0.58, -0.42, 0.88], [0.1, 0, -0.3])); }
+  if (F.has("monocle")) { add(torus(ink, 0.34, 0.038, PI * 2, onHead(0.33, 0.05, 0.1), [0, 0.3, 0])); add(capsule(ink, 0.016, 0.5, [0.58, -0.42, 0.88], [0.1, 0, -0.3])); }
   if (F.has("scarf")) { add(shell(ink, 1.1, 0, PI * 2, 0, PI * 0.3, [1, 1, 1])); add(shell(ink, 1.1, PI * 0.76, PI * 1.48, PI * 0.3, PI * 0.7, [1, 1, 1])); onTorso(add(sphere(ink, [1.05, 0.55, 0.75], [0, -1.35, 0]))); }
 
   if (finish.pedestal) add(mesh(geo(T.CylinderGeometry, 1.9, 1.9, 0.28, 64), material("#" + c.clone().lerp(new T.Color("#000000"), 0.35).getHexString(), finish.body), [1, 1, 1], [0, FLOOR - 0.14, 0]));
