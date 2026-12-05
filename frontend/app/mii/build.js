@@ -96,7 +96,7 @@ export const HAIR = {
   "curtains": [{ yFront: 0.22, ySide: -0.2, yBack: -0.6, dip: 0.32, thick: 0.08 }],
 };
 /** Eye half-extents [x, y, z] in head units; the stage scales from these when blinking. */
-export const EYE = [0.15, 0.21, 0.06];
+export const EYE = [0.15, 0.235, 0.04];
 export const FLOOR = -4.2; // world y of the torso base before g.position.y is applied
 
 export function buildFigure(person, finish = FINISHES[0]) {
@@ -108,7 +108,12 @@ export function buildFigure(person, finish = FINISHES[0]) {
   const g = new T.Group(), add = (o) => { g.add(o); return o; };
   add(sphere(head, [1, 1, 1]));
   add(mesh(torsoGeo(), body, [1, 1, 0.6]));
-  for (const side of [-1, 1]) { const eye = add(sphere(ink, EYE, onHead(side * 0.33, 0.05))); eye.userData.eye = true; }
+  // Eyes: one plain tall oval each (width : height ≈ 2 : 3). `eyePart` records the rest offset so the
+  // animated stage can move and blink it; see avatar-stage.js.
+  for (const side of [-1, 1]) {
+    const eye = add(mesh(geo(T.SphereGeometry, 1, 36, 24), ink, EYE, onHead(side * 0.33, 0.05)));
+    eye.userData.eye = true; eye.userData.eyePart = { side, dx: 0, dy: 0, out: 0, sx: EYE[0], sy: EYE[1], rz: 0 };
+  }
 
   const F = new Set(person.features), hair = F.has("grey-hair") ? grey : ink;
   // Hair: every named style is a smooth shell (see HAIR). Add-ons below ride on a crop crown.
