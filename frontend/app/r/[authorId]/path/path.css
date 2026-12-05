@@ -1,5 +1,5 @@
-/* /r/[authorId]/path — one vertical chain per path. Orange marks ONLY the current tab and Save this path. */
-.path-page { width: min(100%, 680px); margin: 0 auto; padding: clamp(28px, 6vh, 72px) 0 96px; }
+/* /r/[authorId]/path — one horizontal timeline per path. Orange marks ONLY the current tab and Save this path. */
+.path-page { width: min(100%, 940px); margin: 0 auto; padding: clamp(28px, 6vh, 72px) 0 96px; }
 .path-back { display: inline-flex; gap: 8px; font-size: 14px; color: var(--muted); }
 .path-back:hover { color: var(--ink); }
 .path-page h1 { margin: 14px 0 28px; font: 500 clamp(40px, 5.4vw, 68px)/.98 var(--display); letter-spacing: -.06em; text-wrap: balance; }
@@ -35,32 +35,59 @@
 .path-panel { padding-top: 30px; }
 .path-panel:focus-visible { outline: 0; }
 
-.chain { list-style: none; margin: 0; padding: 0; --rail: 26px; }
-.chain-node { display: flex; align-items: center; gap: 16px; }
-.chain-figure { flex: none; display: grid; place-items: center; width: calc(var(--rail) * 2); height: calc(var(--rail) * 2); }
-.chain-figure img { display: block; max-width: 100%; height: auto; border-radius: 50%; background: #eef0ea; border: 1px solid var(--line); }
-.chain-stub img { border: 1px dashed var(--muted); }
-.chain-name { margin: 0; font: 500 clamp(19px, 2vw, 23px)/1.15 var(--display); letter-spacing: -.035em; }
+/*
+ * The timeline. People are fixed-width columns, hops stretch between them, so the rail always spans the panel.
+ * Figures scale on hover/focus and the others shrink — transform only, so nothing reflows. Evidence sits under
+ * its segment and shows on hover or when a link inside it takes focus, so it stays reachable by keyboard.
+ */
+.chain { list-style: none; margin: 0; padding: 0; display: flex; align-items: flex-start; --fig: 64px; --col: 128px; }
+.chain li { margin: 0; }
+.chain-node { flex: none; width: var(--col); display: grid; justify-items: center; text-align: center; outline: 0; }
+.chain-figure { position: relative; z-index: 1; display: grid; place-items: center; width: var(--fig); height: var(--fig); margin-bottom: 14px; transition: transform .28s cubic-bezier(.2, .7, .25, 1), opacity .28s; }
+.chain-figure img { display: block; width: 100%; height: auto; border-radius: 50%; background: #eef0ea; border: 1px solid var(--line); box-shadow: 0 6px 16px rgba(20, 18, 14, .08); }
+.chain-end .chain-figure img { border-color: var(--ink); }
+.chain-stub img { border-style: dashed; border-color: var(--muted); }
+/* The hover rule: the person under the cursor grows, everyone else steps back. :has() scopes it to one chain. */
+.chain:has(.chain-node:hover, .chain-node:focus-within) .chain-figure { transform: scale(.86); opacity: .7; }
+.chain .chain-node:hover .chain-figure, .chain .chain-node:focus-within .chain-figure { transform: scale(1.45); opacity: 1; z-index: 2; }
+.chain .chain-node:hover .chain-figure img, .chain .chain-node:focus-within .chain-figure img { box-shadow: 0 12px 30px rgba(20, 18, 14, .14); }
+.chain-name { margin: 0; font: 500 16px/1.2 var(--display); letter-spacing: -.03em; text-wrap: balance; }
 .chain-name a:hover, .chain-meta a:hover { text-decoration: underline; text-underline-offset: 3px; }
-.chain-you { margin-left: 6px; padding: 2px 7px; border: 1px solid var(--line); border-radius: 999px; font: 400 11px var(--body); letter-spacing: 0; color: var(--muted); vertical-align: 3px; }
-.chain-meta { margin: 4px 0 0; font-size: 14px; color: var(--muted); }
+.chain-you { display: inline-block; margin-left: 4px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 999px; font: 400 10px var(--body); letter-spacing: 0; color: var(--muted); vertical-align: 2px; }
+.chain-meta { margin: 4px 0 0; font-size: 12px; line-height: 1.35; color: var(--muted); }
 .chain-meta:empty { display: none; }
 .chain-meta a { color: var(--ink); }
-.chain-hop { margin-left: var(--rail); padding: 14px 0 16px calc(var(--rail) + 16px); border-left: 1.5px solid var(--ink); }
+
+.chain-hop { position: relative; flex: 1 1 0; min-width: 72px; display: grid; justify-items: center; padding-top: calc(var(--fig) / 2 - 1px); }
+.chain-label { position: absolute; bottom: calc(100% - var(--fig) / 2 + 8px); margin: 0; font-size: 12px; white-space: nowrap; color: var(--ink); }
+.chain-prob { margin-left: 5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.chain-line { display: block; width: 100%; border-top: 1.5px solid var(--ink); }
 /* A department hop is a weaker tie than a shared paper; the dashed thread says so before the label does. */
-.chain-hop[data-type="same_department"] { border-left-style: dashed; }
-.chain-label { margin: 0; font-size: 15px; }
-.chain-prob { color: var(--muted); font-variant-numeric: tabular-nums; }
-.chain-evidence { margin: 6px 0 0; max-width: 52ch; font-size: 14px; line-height: 1.45; color: var(--muted); }
+.chain-hop[data-type="same_department"] .chain-line, .chain-hop[data-type="similar"] .chain-line { border-top-style: dashed; }
+.chain-evidence {
+  position: absolute; top: calc(var(--fig) / 2 + 12px); left: 50%; width: max(100%, 230px); transform: translateX(-50%);
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper);
+  box-shadow: 0 8px 22px rgba(20, 18, 14, .08); font-size: 13px; line-height: 1.4; color: var(--muted); z-index: 3;
+  opacity: 0; pointer-events: none; transition: opacity .2s;
+}
+.chain-hop:hover .chain-evidence, .chain-hop:focus-within .chain-evidence { opacity: 1; pointer-events: auto; }
+.chain-evidence p { margin: 0; }
+.chain-evidence p + p { margin-top: 6px; }
+.chain-evidence-lead { color: var(--ink); }
 .chain-evidence a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; transition: text-decoration-color .2s; }
 .chain-evidence a:hover { text-decoration-color: var(--ink); }
 .chain-more { white-space: nowrap; }
+/* Room under the rail for one open evidence card, so it never covers the footer. */
+.path-panel .chain { padding-bottom: 72px; }
 
-/* The ONE motion moment: the chain reads top to bottom as it appears, and replays on tab change. */
+/* The ONE motion moment: the timeline draws left to right as it appears, and replays on tab change. */
 @media (prefers-reduced-motion: no-preference) {
-  .chain li { animation: chain-in .32s cubic-bezier(.2, .7, .25, 1) both; animation-delay: calc(var(--i) * 70ms); }
+  .chain li { animation: chain-in .32s cubic-bezier(.2, .7, .25, 1) both; animation-delay: calc(var(--i) * 60ms); }
 }
-@keyframes chain-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .chain-figure, .chain-evidence { transition: none; }
+}
+@keyframes chain-in { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
 
 .path-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-top: 34px; padding-top: 20px; border-top: 1px solid var(--line); }
 .path-chance { margin: 0; font-size: 15px; color: var(--muted); }
@@ -77,9 +104,21 @@
 .path-save:disabled { opacity: .5; cursor: progress; }
 .path-save-error { flex-basis: 100%; margin: 0; text-align: right; font-size: 13px; color: var(--muted); }
 
-@media (max-width: 760px) {
-  .chain { --rail: 22px; }
-  .chain-hop { padding-left: calc(var(--rail) + 10px); }
+/* Narrow screens stack the same markup: figures down the left, the rail as a vertical thread, evidence always open. */
+@media (max-width: 640px) {
+  .chain { flex-direction: column; align-items: stretch; --fig: 48px; }
+  .chain-node { width: auto; grid-template-columns: var(--fig) 1fr; column-gap: 14px; justify-items: start; text-align: left; }
+  .chain-figure { grid-row: 1 / span 2; margin: 0; }
+  .chain-meta { grid-column: 2; }
+  .chain:has(.chain-node:hover, .chain-node:focus-within) .chain-figure { transform: none; opacity: 1; }
+  .chain .chain-node:hover .chain-figure, .chain .chain-node:focus-within .chain-figure { transform: scale(1.15); }
+  .chain-hop { display: block; min-width: 0; margin-left: calc(var(--fig) / 2 - 1px); padding: 10px 0 12px 22px; border-left: 1.5px solid var(--ink); text-align: left; }
+  .chain-hop[data-type="same_department"], .chain-hop[data-type="similar"] { border-left-style: dashed; }
+  .chain-line { display: none; }
+  .chain-label { position: static; justify-self: start; font-size: 13px; }
+  .chain-evidence { position: static; width: auto; transform: none; padding: 6px 0 0; border: 0; border-radius: 0; background: none; box-shadow: none; opacity: 1; pointer-events: auto; }
+  .chain-evidence-lead { display: none; }
+  .path-panel .chain { padding-bottom: 0; }
   .path-tabs button { font-size: 14px; }
 }
 

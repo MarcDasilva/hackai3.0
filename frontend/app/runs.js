@@ -10,13 +10,14 @@ import { supabase } from "./supabase";
  *   welcome     /welcome            the form; state.form holds the draft so a reload keeps what was typed
  *   chat        /welcome?stage=chat the figure's three questions; state.answers
  *   candidate   /welcome?stage=chat the candidate profile is built; state.candidate
+ *   matches     /matches            the five best matches, where prospecting is set up
  *   atlas       /atlas              the atlas opened
  *   researcher  /r/<id>             a researcher was viewed; state.visited (last 20)
  *   path        /r/<id>/path        a path was viewed; state.paths (last 20)
  *   prospects   /prospects          the prospects list
  * "Current" is the run with the latest resumed_at; resuming an old one just bumps that.
  */
-export const CHECKPOINTS = ["welcome", "chat", "candidate", "atlas", "researcher", "path", "prospects"];
+export const CHECKPOINTS = ["welcome", "chat", "candidate", "matches", "atlas", "researcher", "path", "prospects"];
 
 export const slug = name => (name || "user").toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "user";
 const fail = ({ data, error }) => { if (error) throw error; return data; };
@@ -88,4 +89,4 @@ export function useRun(session, { ensure = false, name } = {}) {
 }
 
 /** Route a run resumes at. Older rows may predate `route`; fall back by checkpoint. */
-export const routeFor = run => run?.route || ({ chat: "/welcome?stage=chat", candidate: "/welcome?stage=chat", atlas: "/atlas", prospects: "/prospects" }[run?.checkpoint] ?? "/welcome");
+export const routeFor = run => run?.route || ({ chat: "/welcome?stage=chat", candidate: "/welcome?stage=chat", matches: "/matches", atlas: "/atlas", prospects: "/prospects" }[run?.checkpoint] ?? "/welcome");

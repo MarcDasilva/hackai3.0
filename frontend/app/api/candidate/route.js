@@ -30,6 +30,7 @@ const Candidate = z.object({
     past: z.array(z.object({ name: z.string(), years: z.string().describe("e.g. 2015-2018") })),
   }),
   works: z.array(z.object({ title: z.string(), year: z.string(), venue: z.string() })).describe("Up to ten most recent works."),
+  known_people: z.array(z.object({ name: z.string(), relation: z.string().describe("How the user knows them, in their words; empty if not said."), institution: z.string() })).describe("Professors and researchers the user says they know, from the contacts text or file. Names exactly as written; never add people the user did not name."),
   suggestions: z.array(z.object({ title: z.string(), why: z.string() })).describe("Three to five concrete next steps tied to the user's stated goals: people or groups to approach, venues to target, how to frame an introduction."),
 });
 
@@ -93,6 +94,8 @@ export async function POST(req) {
   try { work = JSON.parse(String(form.get("work") || "{}")); } catch {}
   // Resume first so it survives the cap; the model is told which document is which by title.
   const files = [...form.getAll("resume"), ...form.getAll("papers")].filter(f => typeof f === "object" && f.size > 0).slice(0, 6);
+  const contacts = String(form.get("contacts") || "");
+  const contactFiles = form.getAll("contacts_files").filter(f => typeof f === "object" && f.size > 0).slice(0, 2);
 
   const [openalex, github] = await Promise.all([
     fromOpenAlex({ authorId: form.get("author_id"), orcid: links.orcid }).catch(e => (console.error("openalex", e), null)),
@@ -103,7 +106,11 @@ export async function POST(req) {
   if (!process.env.ANTHROPIC_API_KEY) {
     if (!openalex && !github) return Response.json({ error: "ANTHROPIC_API_KEY is not set and neither OpenAlex nor GitHub matched." }, { status: 503 });
     const empty = { name, field: "", subfield: "", topics: [], venues: [], institutions: { current: "", past: [] }, works: [] };
-    return Response.json({ candidate: { summary: "", skills: github?.languages || [], methods: [], education: [], suggestions: [], ...empty, ...openalex }, sources: { openalex: !!openalex, github: !!github, model: false } });
+    // Typed names plus any plain-text contact files, one name per line or comma; PDFs and Word files need the model.
+    let listed = contacts;
+    for (const f of contactFiles) if (!/\.(pdf|docx?)$/i.test(f.name)) listed += "\n" + Buffer.from(await f.arrayBuffer()).toString("utf8").slice(0, 100_000);
+    const known_people = listed.split(/[\n,;]+/).map(x => x.trim()).filter(Boolean).map(x => { const m = x.match(/^(.*?)\s*\((.*)\)\s*$/); return { name: m ? m[1] : x, relation: m ? m[2] : "", institution: "" }; });
+    return Response.json({ candidate: { summary: "", skills: github?.languages || [], methods: [], education: [], suggestions: [], known_people, ...empty, ...openalex }, sources: { openalex: !!openalex, github: !!github, model: false } });
   }
 
   const content = [];
@@ -116,8 +123,14 @@ export async function POST(req) {
       content.push({ type: "text", text: `File ${f.name}:\n${buf.toString("utf8").slice(0, 200_000)}` });
     }
   }
+  for (const f of contactFiles) {
+    const buf = Buffer.from(await f.arrayBuffer());
+    if (f.type === "application/pdf" || /\.pdf$/i.test(f.name)) content.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: buf.toString("base64") }, title: `People the user knows: ${f.name}` });
+    else content.push({ type: "text", text: `People the user knows (file ${f.name}):\n${buf.toString("utf8").slice(0, 100_000)}` });
+  }
   content.push({ type: "text", text: [
     `Name: ${name || "unknown"}`,
+    contacts ? `People the user says they know (professors and researchers):\n${contacts}` : "No contacts listed.",
     `Links: ${Object.entries(links).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join("; ") || "none"}`,
     `Self-reported (trust for institution, department, career stage and city; interests are in their own words): ${JSON.stringify(work)}`,
     `Onboarding answers: ${JSON.stringify(answers)}`,

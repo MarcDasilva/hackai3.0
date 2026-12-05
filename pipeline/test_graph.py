@@ -3,6 +3,7 @@ author id or an inactive author reaching the list, the rank not cutting to TARGE
 not applying, an enrich failure killing the run, and a `candidates` row drifting from the table."""
 import os
 os.environ["EMBED"] = "tfidf"          # the matcher model is 400 MB; the wiring, not the model, is under test
+os.environ["FIT_MIN"] = "0"            # TF-IDF scores are tiny; every candidate fits here
 import graph
 from graph import Enrichment, Queries
 
@@ -53,7 +54,6 @@ def enrich(prompt, person=None):
 
 
 graph.llm_enrich = enrich
-graph.llm_judge = lambda prompt: graph.Judgment(fit="Gone" not in prompt, why="engines are the user's field")
 graph.llm_refine = lambda prompt: graph.Query(label="Engines", query="difference engines")
 graph.llm_pitch = lambda prompt: graph.Pitches(items=[graph.Pitch(openalex_id=i, who="w", why="y", way_in="shared venue") for i in __import__("re").findall(r"openalex_id: (\S+)", prompt)])
 graph.sb_get = lambda table, **eq: [{"user_id": eq.get("user_id"), "display_name": "Marc", "author_id": "ME",

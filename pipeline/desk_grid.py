@@ -2,16 +2,20 @@
 in the middle column, each printing the work as it happens. Windows, stdlib only.
 
     python desk_grid.py --serve 41235      # on the desktop, in the INTERACTIVE session (see below)
-    python desk_grid.py --tail <file>      # what each console runs: follows one agent's log in colour
+    python desk_grid.py --tail <file> --box x y w h   # what each console runs: follows one log, places itself
+    python desk_grid.py --where            # debug: every visible window and its rectangle
 
-The pipeline (graph.py --events, with DESK_GRID=host:41235) sends it the same JSON event lines the web
-page gets. Processes started over SSH on Windows live in a hidden session and cannot open windows on
-the screen, so the server is started by a scheduled task marked interactive (schtasks /IT):
+The pipeline (graph.py --events, with DESK_GRID=ssh://192.168.150.183:41235 in frontend/.env.local) sends
+it the same JSON event lines the web page gets, through `ssh -W`: the desktop's firewall blocks inbound
+Python, SSH is already allowed. Processes started over SSH on Windows live in a hidden session and cannot
+open windows on the screen, so the server runs from a scheduled task marked interactive. On the desktop,
+`C:\\Users\\John Doe\\hackai3.0\\grid.local.cmd` starts it minimised; the tasks exist already:
 
-    schtasks /Create /TN ProspectGrid /TR "python \\"C:\\Users\\John Doe\\hackai3.0\\desk_grid.py\\" --serve 41235" /SC ONCE /ST 00:00 /IT /F
-    schtasks /Run /TN ProspectGrid
+    schtasks /Run /TN ProspectGrid     # start (or restart after a reboot); ProspectShot screenshots, ProspectWhere lists windows
 
-A new run (an `agents` event) closes the previous run's consoles and opens fresh ones.
+Each `agents` event closes the previous run's consoles and opens fresh ones. Consoles size and place
+THEMSELVES after setting their font (conhost undoes outside moves), inside the work area above the
+taskbar (a taller request is clamped and dropped at the cascade position).
 """
 import ctypes
 import json
@@ -57,11 +61,27 @@ def big_font(height=24):
     k.SetCurrentConsoleFontEx(k.GetStdHandle(-11), False, ctypes.byref(f))
 
 
-def tail(path: str):
+def fit(x, y, w, h, font=24):
+    """Size and place THIS console: a console resizes itself when its font changes, so anything the
+    server did from outside was undone a moment later. Cells first (mode con), then pixels."""
+    k, u = ctypes.windll.kernel32, ctypes.windll.user32
+    cols, lines = max(40, w // (font // 2) - 2), max(8, (h - 60) // font - 2)
+    os.system(f"mode con: cols={cols} lines={lines}")
+    hwnd = k.GetConsoleWindow()
+    # conhost re-places a tall console on its own a moment after the buffer changes; keep moving it
+    # back for a few seconds so the last word is ours.
+    for _ in range(10):
+        u.MoveWindow(hwnd, x, y, w, h, True)
+        time.sleep(0.4)
+
+
+def tail(path: str, box=None):
     try:
         vt_on()
         big_font()
-    except Exception as ex:   # colour and size are optional; the lines are not
+        if box:
+            fit(*box)
+    except Exception as ex:   # colour, size and place are optional; the lines are not
         print("plain console:", ex)
     pos = 0
     while True:
@@ -86,15 +106,22 @@ class Grid:
         os.makedirs(LOGDIR, exist_ok=True)
         self.procs: list[subprocess.Popen] = []
         self.files: dict = {}
-        self.boxes: dict = {}
         u = ctypes.windll.user32
         u.SetProcessDPIAware()
-        self.sw, self.sh = u.GetSystemMetrics(0), u.GetSystemMetrics(1)
+
+        class R(ctypes.Structure):
+            _fields_ = [(k, ctypes.c_long) for k in ("l", "t", "r", "b")]
+        # The WORK area, not the screen: a console asked to be taller than the space above the taskbar is
+        # clamped by conhost and dropped back at the cascade position, ignoring every MoveWindow.
+        r = R()
+        u.SystemParametersInfoW(48, 0, ctypes.byref(r), 0)   # SPI_GETWORKAREA
+        self.sx, self.sy = r.l, r.t
+        self.sw, self.sh = (r.r - r.l) or u.GetSystemMetrics(0), (r.b - r.t) or u.GetSystemMetrics(1)
 
     def close(self):
-        # Consoles a previous server instance opened carry the same titles; sweep them too.
-        for t in ["Main agent*"] + [f"{i}. *" for i in range(1, 11)]:
-            subprocess.run(["taskkill", "/F", "/FI", f"WINDOWTITLE eq {t}"], capture_output=True)
+        # Every tail, including ones a previous server instance opened: taskkill's WINDOWTITLE filter missed
+        # them, the command line is unambiguous. The server's own line has no --tail, so it survives.
+        subprocess.run(["wmic", "process", "where", "commandline like '%desk_grid.py%--tail%'", "call", "terminate"], capture_output=True)
         for p in self.procs:
             try:
                 subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
@@ -102,47 +129,19 @@ class Grid:
                 pass
         self.procs.clear()
         self.files.clear()
-        self.boxes.clear()
 
     def open(self, key, title, col, row, rows=5):
         path = os.path.join(LOGDIR, f"{key}.log")
         open(path, "w", encoding="utf-8").close()
         self.files[key] = path
         w, h = self.sw // 3, self.sh // rows
-        x, y = col * w, row * h
+        x, y = self.sx + col * w, self.sy + row * h
         # One string, not a list: Popen's list quoting hands cmd backslash-escaped quotes it cannot run.
         # /c, so a console goes away with its tail: a /k host left behind matched the next run's title.
-        cmd = f'cmd /c title {title} & "{sys.executable}" "{os.path.abspath(__file__)}" --tail "{path}"'
+        cmd = f'cmd /c title {title} & "{sys.executable}" "{os.path.abspath(__file__)}" --tail "{path}" --box {x} {y} {w} {h}'
         p = subprocess.Popen(cmd, creationflags=subprocess.CREATE_NEW_CONSOLE, cwd=LOGDIR)
         self.procs.append(p)
-        self.place(p.pid, x, y, w, h)
-        self.boxes[p.pid] = (x, y, w, h)
         self.write(key, f"{BOLD}{title}{RESET}\n")
-
-    def replace_all(self):
-        """A second pass: the first console after a close() can take seconds to appear and miss its slot."""
-        for pid, (x, y, w, h) in self.boxes.items():
-            self.place(pid, x, y, w, h, tries=5)
-
-    def place(self, pid, x, y, w, h, tries=100):
-        """Find the console by the pid of the cmd we started: titles are shared with any stale window."""
-        u = ctypes.windll.user32
-        proto = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
-        found = []
-
-        def cb(hwnd, _):
-            owner = ctypes.c_ulong()
-            u.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
-            if owner.value == pid and u.IsWindowVisible(hwnd):
-                found.append(hwnd)
-            return True
-
-        for _ in range(tries):
-            u.EnumWindows(proto(cb), 0)
-            if found:
-                u.MoveWindow(found[0], x, y, w, h, True)
-                return
-            time.sleep(0.1)
 
     def write(self, key, line):
         path = self.files.get(key)
@@ -223,7 +222,6 @@ def serve(port: int):
                         i = a["agent"]
                         grid.open(f"agent{i}", f"{i + 1}. {a['label']}  -  {NAMES[i % len(NAMES)]}", 0 if i < half else 2, i if i < half else i - half)
                         grid.write(f"agent{i}", f"{GREY}{a['query']}{RESET}\n")
-                    grid.replace_all()
                     continue
                 line = line_for(ev)
                 if not line:
@@ -232,8 +230,32 @@ def serve(port: int):
                 grid.write(key, line)
 
 
+def where():
+    """Debug: every visible top-level window's title and rectangle (run inside the interactive session)."""
+    u = ctypes.windll.user32
+    proto = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+    class R(ctypes.Structure):
+        _fields_ = [(k, ctypes.c_long) for k in ("l", "t", "r", "b")]
+
+    def cb(hwnd, _):
+        n = u.GetWindowTextLengthW(hwnd)
+        if n and u.IsWindowVisible(hwnd):
+            buf = ctypes.create_unicode_buffer(n + 1)
+            u.GetWindowTextW(hwnd, buf, n + 1)
+            r = R()
+            u.GetWindowRect(hwnd, ctypes.byref(r))
+            print(f"{r.l:>6}{r.t:>6}{r.r - r.l:>6}{r.b - r.t:>6}  {buf.value[:70]}")
+        return True
+    u.EnumWindows(proto(cb), 0)
+
+
 if __name__ == "__main__":
+    if "--where" in sys.argv:
+        where()
+        sys.exit(0)
     if "--tail" in sys.argv:
-        tail(sys.argv[sys.argv.index("--tail") + 1])
+        box = [int(v) for v in sys.argv[sys.argv.index("--box") + 1:sys.argv.index("--box") + 5]] if "--box" in sys.argv else None
+        tail(sys.argv[sys.argv.index("--tail") + 1], box)
     else:
         serve(int(sys.argv[sys.argv.index("--serve") + 1]) if "--serve" in sys.argv else PORT_DEFAULT)

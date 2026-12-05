@@ -96,6 +96,10 @@ export default function Welcome() {
   // ponytail: uploads and links live in memory only — there is no storage bucket or profile column for them yet.
   const [photos, setPhotos] = useState([]);
   const [papers, setPapers] = useState([]);
+  // People the user already knows: the strongest seed for linkages. Free text and/or a file; both go to the
+  // candidate route, which names them in candidate.known_people.
+  const [contacts, setContacts] = useState("");
+  const [contactFiles, setContactFiles] = useState([]);
   const [links, setLinks] = useState({}); // connector id -> url or handle, see connectors.js
   const [openConnector, setOpenConnector] = useState(null);
   const [githubToken, setGithubToken] = useState(null); // provider token from the GitHub link, for the profile build
@@ -208,6 +212,8 @@ export default function Welcome() {
     if (githubToken) body.set("github_token", githubToken);
     for (const f of papers) body.append("papers", f);
     for (const f of resume) body.append("resume", f);
+    if (contacts.trim()) body.set("contacts", contacts.trim());
+    for (const f of contactFiles) body.append("contacts_files", f);
     fetch("/api/candidate", { method: "POST", body })
       .then(async res => { const json = await res.json(); if (!res.ok) throw new Error(json.error || res.statusText); return json; })
       .then(async ({ candidate: data, sources }) => {
@@ -219,7 +225,7 @@ export default function Welcome() {
         if (data.author_id) await updateProfile(session.user.id, { author_id: data.author_id }).catch(() => {});
       })
       .catch(e => setCandidate({ status: "error", error: e.message }));
-  }, [chatting, done, candidate.status, name, answers, work, links, papers, resume, session, githubToken]);
+  }, [chatting, done, candidate.status, name, answers, work, links, papers, resume, session, githubToken, contacts, contactFiles]);
 
   // Connecting GitHub leaves the page for GitHub and comes back. Text state survives in sessionStorage; chosen
   // files cannot be stored, so papers, resume and photos have to be picked again after connecting.
@@ -268,10 +274,11 @@ export default function Welcome() {
     router.replace(edit ? "/welcome?edit=1" : "/welcome"); // drop ?connected= so a reload does not replay this
   }, [query, session, router]);
 
-  async function openAtlas() {
-    invalidateProfile(); // /atlas must read the row written at Continue, not the cached "no profile"
-    await checkpoint("atlas", "/atlas").catch(() => {});
-    router.push("/atlas");
+  // The run ends on the five best matches, not the whole atlas: /matches is where prospecting is set up.
+  async function openMatches() {
+    invalidateProfile(); // /matches must read the row written at Continue, not the cached "no profile"
+    await checkpoint("matches", "/matches").catch(() => {});
+    router.push("/matches");
   }
 
   // Shift+P anywhere outside a text field wipes this user's rows and restarts the setup, so the
@@ -365,7 +372,7 @@ export default function Welcome() {
               {candidate.status === "ready" && <CandidateCard data={candidate.data} sources={candidate.sources} />}
               {candidate.status === "error" && <p className="candidate-note" role="alert">Profile not built: {candidate.error}</p>}
               {candidate.status === "ready" || candidate.status === "error"
-                ? (research === "done" || research === "error") && <div className="welcome-pill"><Card phase={9} {...PILL}><button type="button" className="welcome-continue" onClick={openAtlas}>Open my atlas <span aria-hidden="true">→</span></button></Card></div>
+                ? (research === "done" || research === "error") && <div className="welcome-pill"><Card phase={9} {...PILL}><button type="button" className="welcome-continue" onClick={openMatches}>Meet my matches <span aria-hidden="true">→</span></button></Card></div>
                 : <p className="candidate-note" role="status" aria-busy="true">Reading your papers and links…</p>}
             </>) : (<>
               {/* ponytail: attach, model and voice are dressing for now — real buttons that do nothing, so the box reads as a chat. */}
@@ -419,6 +426,13 @@ export default function Welcome() {
             <label className="welcome-field">City<input name="city" autoComplete="address-level2" placeholder="Toronto" value={work.city} onChange={setW("city")} /></label>
           </div>
         </Card>
+        <Card phase={6} enter={8}>
+          <h2>People you know</h2>
+          <label className="welcome-field">Professors and researchers you know
+            <textarea name="contacts" rows={3} placeholder="Nima Maftoon (supervisor), Jimmy Lin (took his course), …" value={contacts} onChange={e => setContacts(e.target.value)} />
+          </label>
+          <Drop title="Or a list" hint="A text, Word or PDF file with names. These become your first links in the atlas." accept=".txt,.md,.csv,.pdf,.doc,.docx" files={contactFiles} onFiles={setContactFiles} />
+        </Card>
         <Card phase={5} enter={7}>
           <Drop title="A photo" hint="Optional. We suggest the figure that matches it; the photo is never shown." accept="image/*" files={photos} onFiles={setPhotos} />
         </Card>
@@ -443,6 +457,7 @@ function CandidateCard({ data, sources }) {
         {row("Methods", data.methods?.join(", "))}
         {row("Venues", data.venues?.join(", "))}
         {row("Works", data.works?.length > 0 && `${data.works.length} recent, latest "${data.works[0].title}" (${data.works[0].year})`)}
+        {row("Knows", data.known_people?.length > 0 && data.known_people.map(k => k.relation ? `${k.name} (${k.relation})` : k.name).join(", "))}
       </dl>
       {data.suggestions?.length > 0 && (
         <ol className="candidate-ideas">{data.suggestions.map((s, i) => <li key={i}><strong>{s.title}</strong> {s.why}</li>)}</ol>

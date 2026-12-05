@@ -1,0 +1,221 @@
+"use client";
+
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import AvatarStage from "../avatar-stage";
+import { Figure, figureFor } from "../figure";
+import { supabase } from "../supabase";
+import { useSession } from "../use-session";
+import { useRun } from "../runs";
+import { addProspect, listProspects, listSignals, setStatus } from "../prospects/data";
+import { goalType, seasonSignals, verdict } from "../prospects/verdict";
+import "./matches.css";
+
+const TOP = 5;
+const STATUSES = ["watching", "approached", "replied", "meeting", "closed"];
+const fail = ({ data, error }) => { if (error) throw new Error(error.message); return data ?? []; };
+const first = name => (name || "").split(" ")[0];
+const pct = p => (p == null ? null : p * 100 < 1 ? "under 1%" : `${Math.round(p * 100)}%`);
+
+/** The hop line of the path page, in one sentence per step. */
+function hopLabel(row) {
+  if (row.via_type === "same_department") return "same department";
+  if (row.via_type === "similar") return "works on the same problem, no joint paper yet";
+  const n = row.joint_papers || 0;
+  return `co-authored ${n} paper${n === 1 ? "" : "s"}${row.last_joint_year ? `, last in ${row.last_joint_year}` : ""}`;
+}
+
+/**
+ * The five best matches from the research run, as figures. Picking one slides them to the left and brings
+ * them alive (the still becomes the 3D figure), while their profile, the chain of introductions and the
+ * prospecting suggestion arrive on the right. Data is what the pipeline left: `candidates` (profile and
+ * path from connect.py), `signals` and `prospects` (prospect.py).
+ */
+export default function Matches() {
+  const router = useRouter();
+  const { session, profile, loading, error: profileError } = useSession("profile");
+  const userId = session?.user?.id;
+  const { run, checkpoint } = useRun(session);
+  useEffect(() => { if (run && run.checkpoint !== "matches") checkpoint("matches", "/matches"); }, [run?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const [people, setPeople] = useState(null);
+  const [signals, setSignals] = useState([]);
+  const [prospects, setProspects] = useState([]);
+  const [error, setError] = useState(null);
+  const [picked, setPicked] = useState(null);   // author_id
+  const [alive, setAlive] = useState(false);    // the picked still has landed; the 3D figure takes over
+
+  useEffect(() => {
+    if (!userId) return;
+    let live = true;
+    Promise.all([
+      supabase.from("candidates").select("rank,name,author_id,profile,path,path_p").eq("user_id", userId).order("rank").limit(TOP).then(fail),
+      listSignals(userId), listProspects(userId),
+    ]).then(([c, s, p]) => { if (live) { setPeople(c.filter(x => x.author_id)); setSignals(s); setProspects(p); } })
+      .catch(e => live && setError(e.message));
+    return () => { live = false; };
+  }, [userId]);
+
+  // FLIP: remember where every figure was, then after the layout change slide each from there to here.
+  const slots = useRef(new Map()), before = useRef(new Map());
+  const snapshot = () => { before.current = new Map([...slots.current].map(([id, el]) => [id, el.getBoundingClientRect()])); };
+  useLayoutEffect(() => {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) { setAlive(!!picked); return; }
+    let longest = 0;
+    for (const [id, el] of slots.current) {
+      const was = before.current.get(id);
+      if (!was) continue;
+      const now = el.getBoundingClientRect();
+      const dx = was.left - now.left, dy = was.top - now.top, s = was.width / now.width;
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1 && Math.abs(s - 1) < 0.01) continue;
+      const d = id === picked ? 700 : 500;
+      longest = Math.max(longest, d);
+      el.animate([{ transform: `translate(${dx}px, ${dy}px) scale(${s})`, transformOrigin: "top left" }, { transform: "none", transformOrigin: "top left" }],
+        { duration: d, easing: "cubic-bezier(.2,.7,.2,1)" });
+    }
+    before.current = new Map();
+    if (picked) { const t = setTimeout(() => setAlive(true), longest || 0); return () => clearTimeout(t); }
+    setAlive(false);
+  }, [picked]);
+
+  function pick(id) { snapshot(); setAlive(false); setPicked(p => (p === id ? null : id)); }
+
+  const goal = goalType(profile?.goal_type || (/undergrad|master|phd|student/i.test(profile?.career_stage || "") ? "supervisor" : null));
+  const chosen = people?.find(p => p.author_id === picked) || null;
+  const prospect = prospects.find(p => p.author_id === picked) || null;
+  const view = useMemo(() => {
+    if (!chosen) return null;
+    const own = signals.filter(s => s.author_id === chosen.author_id).concat(seasonSignals(goal));
+    return { ...verdict(own, goal), count: own.length };
+  }, [chosen, signals, goal]);
+
+  async function watch() {
+    if (!chosen) return;
+    try {
+      await addProspect(userId, { author_id: chosen.author_id, label: chosen.name, institution: chosen.profile?.institution });
+      const [p, s] = await Promise.all([listProspects(userId), listSignals(userId)]);
+      setProspects(p); setSignals(s);
+    } catch (e) { setError(`Could not start watching: ${e.message}`); }
+  }
+  async function changeStatus(status) {
+    const prev = prospects;
+    setProspects(ps => ps.map(p => (p.author_id === picked ? { ...p, status } : p)));
+    try { await setStatus(userId, picked, status); } catch (e) { setProspects(prev); setError(`Could not update the status: ${e.message}`); }
+  }
+
+  if (!loading && !profile && profileError) return <section className="mt-page"><p role="alert">Your profile could not be loaded. <a href="/matches">Try again</a>.</p></section>;
+  if (loading || !profile || (!people && !error)) return <section className="mt-page" aria-busy="true" />;
+
+  if (error && !people) return <section className="mt-page"><p role="alert">{error}</p></section>;
+  if (!people.length) {
+    return (
+      <section className="mt-page mt-empty">
+        <h1>Your matches</h1>
+        <p>They appear when your research run finishes. <a href="/welcome?stage=chat">Back to the run</a></p>
+      </section>
+    );
+  }
+
+  const others = picked ? people.filter(p => p.author_id !== picked) : people;
+  return (
+    <section className={`mt-page${picked ? " mt-picked" : ""}`} aria-labelledby="mt-title">
+      <header className="mt-head">
+        <h1 id="mt-title">{picked ? chosen.name : "Your matches"}</h1>
+        <p className="mt-sub">{picked
+          ? <>{chosen.profile?.institution}{chosen.path ? <> · {chosen.path.length - 1} degree{chosen.path.length === 2 ? "" : "s"} of separation</> : null}</>
+          : <>The {people.length} researchers who fit you best. Pick one to see how you reach them and when.</>}</p>
+      </header>
+
+      {error && <p className="mt-error" role="alert">{error}</p>}
+
+      <div className="mt-stage">
+        <ol className="mt-row" aria-label="Your matches">
+          {people.map((p, i) => {
+            const isPicked = p.author_id === picked;
+            return (
+              <li key={p.author_id} ref={el => (el ? slots.current.set(p.author_id, el) : slots.current.delete(p.author_id))}
+                className={`mt-slot${isPicked ? " mt-slot--picked" : ""}`} style={{ "--i": i, order: isPicked ? -1 : i }}>
+                <button type="button" className="mt-figure" aria-pressed={isPicked} onClick={() => pick(p.author_id)}>
+                  <span className="mt-still" data-alive={isPicked && alive ? "" : undefined}>
+                    <img className="mt-idle" src={`/miis/${figureFor(p.author_id)}-idle.png`} alt="" />
+                    <img className="mt-happy" src={`/miis/${figureFor(p.author_id)}-happy.png`} alt="" />
+                    {isPicked && alive && <span className="mt-live"><AvatarStage figure={figureFor(p.author_id)} state="happy" /></span>}
+                  </span>
+                  <span className="mt-name"><b>{p.rank}</b> {p.name}</span>
+                  <span className="mt-inst">{p.profile?.institution}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+
+        {chosen && (
+          <article className="mt-detail" key={chosen.author_id}>
+            <section className="mt-band mt-profile">
+              <h2>Who they are</h2>
+              <p className="mt-summary">{chosen.profile?.summary || `${chosen.name}, ${chosen.profile?.institution || "institution unknown"}.`}</p>
+              {chosen.profile?.topics?.length > 0 && <p className="mt-topics">{chosen.profile.topics.slice(0, 4).join(" · ")}</p>}
+              <p className="mt-links"><a href={`/r/${encodeURIComponent(chosen.author_id)}`}>Full profile</a>{chosen.profile?.homepage && <> · <a href={chosen.profile.homepage} target="_blank" rel="noreferrer">Homepage ↗</a></>}</p>
+            </section>
+
+            <section className="mt-band">
+              <h2>How you reach them</h2>
+              {chosen.path ? (
+                <>
+                  <ol className="mt-chain">
+                    {chosen.path.map((row, i) => (
+                      <li key={row.author_id} style={{ "--i": i }}>
+                        {i > 0 && <span className="mt-hop">{hopLabel(row)} · {pct(Number(row.probability))}</span>}
+                        <span className="mt-node">
+                          <Figure id={i === 0 ? profile.figure : figureFor(row.author_id)} size={i === 0 || i === chosen.path.length - 1 ? 40 : 32} />
+                          <span>
+                            <strong>{i === 0 ? profile.display_name : row.name || row.author_id}</strong>{i === 0 && <em> you</em>}
+                            <small>{i === 0 ? profile.institution : row.institution}</small>
+                          </span>
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                  <p className="mt-chance">Overall chance <strong>{pct(Number(chosen.path_p))}</strong> · <a href={`/r/${encodeURIComponent(chosen.author_id)}/path`}>Alternatives and evidence</a></p>
+                </>
+              ) : (
+                <p className="mt-quiet">No route within four steps yet. <a href={`/r/${encodeURIComponent(chosen.author_id)}/path`}>Search further</a></p>
+              )}
+            </section>
+
+            <section className="mt-band mt-prospecting" data-level={view?.level}>
+              <h2>When to approach</h2>
+              <p className="mt-verdict">{{ now: "Approach now", soon: "Approach soon", wait: "Not yet", hold: "Hold off" }[view.level]}</p>
+              {view.reasons.length ? (
+                <ul className="mt-reasons">
+                  {view.reasons.map(s => (
+                    <li key={s.kind + s.key} data-neg={s.value < 0 ? "" : undefined}>
+                      {s.source_url ? <a href={s.source_url} target="_blank" rel="noreferrer">{s.title}</a> : s.title}
+                      {s.inferred && <em> · inferred</em>}
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="mt-quiet">Nothing has moved for them yet. Watching them is how you hear first.</p>}
+              <div className="mt-actions">
+                {prospect ? (
+                  <>
+                    <label className="mt-status">Watching since {new Date(prospect.added_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })} ·
+                      <select value={prospect.status} onChange={e => changeStatus(e.target.value)}>{STATUSES.map(s => <option key={s} value={s}>{s}</option>)}</select>
+                    </label>
+                    <a className="mt-link" href="/prospects">All prospects</a>
+                  </>
+                ) : (
+                  <button type="button" className="mt-watch" onClick={watch}>Watch {first(chosen.name)} for the right moment</button>
+                )}
+              </div>
+            </section>
+          </article>
+        )}
+      </div>
+
+      <footer className="mt-foot">
+        <a href="/prospects">Prospects</a> · <a href="/atlas">Atlas</a>
+      </footer>
+    </section>
+  );
+}

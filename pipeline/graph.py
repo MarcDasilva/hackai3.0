@@ -72,6 +72,9 @@ COLLECT = TARGET * 4
 QUERIES = 10
 PER_AGENT = 8             # authors each agent looks up and judges; it sends at most HANDFUL of them
 HANDFUL = 6
+# Fit is judged by the matcher model's cosine, not by the 4B: eighty 4B judgments queue on one GPU for
+# ninety seconds, the embedding scores a hundred texts in under a second. Real fits score ~0.45, noise ~0.2.
+FIT_MIN = float(os.environ.get("FIT_MIN", "0.33"))
 SINCE = dt.date.today().year - 5          # works older than this do not count toward discovery
 BUDGET_USD = float(os.environ.get("BUDGET_USD", "3"))
 OA = "https://api.openalex.org"
@@ -371,9 +374,12 @@ def embed(texts: list[str]) -> list[dict]:
     call loads it, about 50 s, then ~100 texts/s on the Mac GPU); EMBED=tfidf for offline or tests."""
     global _model
     if os.environ.get("EMBED", "model") != "tfidf":
-        if EMBED_URL:
-            vecs = httpx.post(EMBED_URL, json={"texts": texts}, timeout=300).raise_for_status().json()["vectors"]
-            return [dict(enumerate(v)) for v in vecs]
+        if EMBED_URL and _model is None:
+            try:
+                vecs = httpx.post(EMBED_URL, json={"texts": texts}, timeout=300).raise_for_status().json()["vectors"]
+                return [dict(enumerate(v)) for v in vecs]
+            except (httpx.HTTPError, OSError) as ex:   # the warm server is down: pay the load once, here
+                print("embed server unreachable, loading the model locally:", ex, file=sys.stderr)
         if _model is None:
             from sentence_transformers import SentenceTransformer
             _model = SentenceTransformer(EMBED_MODEL)
@@ -523,38 +529,45 @@ def search(state: State) -> State:
              dropped=len(authors["results"]) - len(keep), ms=ms)
         return sorted(keep, key=lambda a: -local[short(a["id"])]), local, len(works["results"])
 
-    def judge(i, a):
-        inst = (a.get("last_known_institutions") or [{}])[0].get("display_name") or "unknown institution"
-        topics = ", ".join(t["display_name"] for t in (a.get("topics") or [])[:5])
-        j, ms = timed(llm_judge, f"The user:\n{goal}\n\nCandidate: {a['display_name']}, {inst}. {a.get('works_count')} papers, "
-                                 f"h-index {(a.get('summary_stats') or {}).get('h_index')}. Topics: {topics}.\n\n"
-                                 f"Judge on RESEARCH fit: would this person's work interest the user, or could they plausibly introduce the user onward? "
-                                 f"A named institution in the user's goal is a preference, NOT a requirement; never reject someone for being elsewhere. "
-                                 f"Give one line why.")
-        emit(type="tool", agent=i, name="judge", input=a["display_name"], fit=j.fit, why=j.why, ms=ms)
-        return j
+    query_vec = embed([user_query_text(state)])[0]
+    user_topics = {t.lower() for t in (state.get("me") or {}).get("topics") or []}
+
+    def judge(i, authors):
+        """Every candidate at once: cosine between the user's query text and the author's record as the
+        matcher model saw researchers in training. The reason names the overlap, so the line still reads."""
+        texts = [render_stored({"institution": (a.get("last_known_institutions") or [{}])[0].get("display_name"),
+                                "topics": [t["display_name"] for t in (a.get("topics") or [])[:6]],
+                                "works_count": a.get("works_count"), "cited_by_count": a.get("cited_by_count"),
+                                "h_index": (a.get("summary_stats") or {}).get("h_index")}) for a in authors]
+        t0 = time.monotonic()
+        vecs = embed(texts) if texts else []
+        ms = int((time.monotonic() - t0) * 1000)
+        out = []
+        for a, v in zip(authors, vecs):
+            score = cosine(query_vec, v)
+            topics = [t["display_name"] for t in (a.get("topics") or [])[:5]]
+            shared = [t for t in topics if t.lower() in user_topics] or topics[:2]
+            fit = score >= FIT_MIN
+            why = f"fit {score:.2f} · {', '.join(shared[:2])}" if shared else f"fit {score:.2f}"
+            emit(type="tool", agent=i, name="judge", input=a["display_name"], fit=fit, why=why, ms=ms)
+            out.append((a, Judgment(fit=fit, why=why), score))
+        return out
 
     def agent(job):
         i, q = job
         sent, by_inst, query, keep, n_works = 0, Counter(), q["query"], [], 0
         for attempt in range(2):
             keep, local, n_works = lookup(i, query)
-            for a in keep:
+            judged = sorted(judge(i, keep), key=lambda t: -t[2])   # best fit first, so the handful is the top of the batch
+            for a, j, score in judged:
                 if sent >= HANDFUL:
                     break
                 aid = short(a["id"])
                 inst = (a.get("last_known_institutions") or [{}])[0].get("display_name")
-                if by_inst[inst] >= 2:
-                    continue
-                try:
-                    j = judge(i, a)
-                except Exception as ex:
-                    print("judge failed:", a["display_name"], ex, file=sys.stderr)
-                    continue
-                if not j.fit:
+                if by_inst[inst] >= 2 or not j.fit:
                     continue
                 with lock:
-                    total[aid] += local[aid]
+                    total[aid] += local[aid] * (1 + score)
                     first = aid not in claimed
                     claimed.add(aid)
                     found.setdefault(aid, a)
@@ -578,7 +591,16 @@ def search(state: State) -> State:
         return sent
 
     # All ten at once: both sides of the screen work from the first second (OpenAlex allows ten a second).
-    RunnableLambda(agent).batch(list(enumerate(state["queries"])), config={"max_concurrency": QUERIES}, return_exceptions=True)
+    results = RunnableLambda(agent).batch(list(enumerate(state["queries"])), config={"max_concurrency": QUERIES}, return_exceptions=True)
+    # A failed agent must say so on screen (its panel goes sad), and a run where every search failed must
+    # read as a failure, not as "0 researchers found" followed by "saved".
+    for i, r in enumerate(results):
+        if isinstance(r, Exception):
+            print("agent failed:", i, r, file=sys.stderr)
+            emit(type="agent_done", agent=i, sent=0, summary=f"failed: {str(r)[:90]}")
+    if not found:
+        why = next((str(r) for r in results if isinstance(r, Exception)), "no researcher fit")
+        emit(type="error", text=("OpenAlex refused every search (daily budget spent; it resets at midnight UTC)." if "429" in why else f"Every agent came back empty: {why[:120]}"))
     keep = sorted(found.values(), key=lambda a: -total[short(a["id"])])[:COLLECT]
     emit(type="candidates", people=[{"name": a["display_name"], "openalex_id": short(a["id"]),
                                      "institution": (a.get("last_known_institutions") or [{}])[0].get("display_name"),
@@ -658,7 +680,7 @@ def build_profiles(state: State) -> State:
         emit(type="tool", agent=k % QUERIES, name="openalex.works.author", input=a["display_name"], papers=len(works), role=guess, ms=ms)
         return {**prof, "_text": render_stored(prof)}
 
-    results = RunnableLambda(one).batch(list(enumerate(state["candidates"])), config={"max_concurrency": 2}, return_exceptions=True)
+    results = RunnableLambda(one).batch(list(enumerate(state["candidates"])), config={"max_concurrency": 5}, return_exceptions=True)
     for r in results:
         if isinstance(r, Exception):
             print("profile failed:", r, file=sys.stderr)

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useSession } from "../../../use-session";
 import { useRun } from "../../../runs";
 import { Figure, figureFor } from "../../../figure";
@@ -203,43 +203,56 @@ function Searching({ text = "Searching four steps out…" }) {
   );
 }
 
+/** The segment's own label, short enough to sit over a 120px line; the full sentence is in the evidence block. */
+function hopShort(hop) {
+  if (hop.type === "coauthor") { const n = hop.jointPapers || 0; return `${n} paper${n === 1 ? "" : "s"}${hop.lastYear ? ` · ${hop.lastYear}` : ""}`; }
+  if (hop.type === "same_department") return "same department";
+  if (hop.type === "similar") return "same problem";
+  if (hop.type === "photo") return "in a photo";
+  return hop.type;
+}
+
+/**
+ * The route as a horizontal timeline: people on a rail, one segment per hop. Hovering or focusing a person
+ * grows their figure and shrinks the rest (CSS, transform only); hovering a segment reveals its evidence.
+ * Under 640px it stacks vertically — the same markup, see path.css. `--i` staggers the entrance left to right.
+ */
 function Chain({ view, profile, anchored }) {
   const { nodes, hops } = view;
   // A node is tagged "supervisor" when a hop touching it names it as the supervisor of the pair.
   const supervises = id => hops.some(h => h.supervisorId === id);
+  const last = nodes.length - 1;
   return (
-    <ol className="chain">
+    <ol className="chain" style={{ "--n": nodes.length }}>
       {nodes.map((node, i) => {
         const hop = hops[i - 1];
         const top = i === 0;
         return (
-          <li key={node.id} style={{ "--i": i }}>
-            {hop && <Hop hop={hop} />}
-            <div className="chain-node">
+          <Fragment key={node.id}>
+            {hop && <li className="chain-hop" data-type={hop.type} style={{ "--i": i * 2 - 1 }}><Hop hop={hop} /></li>}
+            <li className={["chain-node", top && "chain-start", i === last && "chain-end"].filter(Boolean).join(" ")} style={{ "--i": i * 2 }} tabIndex={-1}>
               <span className={node.expanded || top ? "chain-figure" : "chain-figure chain-stub"}>
-                <Figure id={top ? profile.figure : figureFor(node.id)} size={top ? 52 : 44} />
+                <Figure id={top ? profile.figure : figureFor(node.id)} size={64} />
               </span>
-              <div>
-                {top ? (
-                  <>
-                    <p className="chain-name">{profile.display_name} <span className="chain-you">you</span></p>
-                    <p className="chain-meta">
-                      {anchored
-                        ? <>via <a href={`/r/${node.id}`}>{node.name}</a>{node.institution && ` · ${node.institution}`}{supervises(node.id) && <> · <span className="chain-inferred" title={SUPERVISED_RULE}>supervisor (inferred)</span></>}</>
-                        : <>{node.institution}</>}
-                    </p>
-                  </>
-                ) : (
-                  <>
-                    <p className="chain-name"><a href={`/r/${node.id}`}>{node.name}</a></p>
-                    <p className="chain-meta">
-                      {[node.institution, !node.expanded && "not yet expanded"].filter(Boolean).join(" · ")}{supervises(node.id) && <> · <span className="chain-inferred" title={SUPERVISED_RULE}>supervisor (inferred)</span></>}
-                    </p>
-                  </>
-                )}
-              </div>
-            </div>
-          </li>
+              {top ? (
+                <>
+                  <p className="chain-name">{profile.display_name} <span className="chain-you">you</span></p>
+                  <p className="chain-meta">
+                    {anchored
+                      ? <>via <a href={`/r/${node.id}`}>{node.name}</a>{node.institution && ` · ${node.institution}`}{supervises(node.id) && <> · <span className="chain-inferred" title={SUPERVISED_RULE}>supervisor (inferred)</span></>}</>
+                      : <>{node.institution}</>}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="chain-name"><a href={`/r/${node.id}`}>{node.name}</a></p>
+                  <p className="chain-meta">
+                    {[node.institution, !node.expanded && "not yet expanded"].filter(Boolean).join(" · ")}{supervises(node.id) && <> · <span className="chain-inferred" title={SUPERVISED_RULE}>supervisor (inferred)</span></>}
+                  </p>
+                </>
+              )}
+            </li>
+          </Fragment>
         );
       })}
     </ol>
@@ -248,24 +261,28 @@ function Chain({ view, profile, anchored }) {
 
 function Hop({ hop }) {
   return (
-    <div className="chain-hop" data-type={hop.type}>
-      <p className="chain-label">{hopLabel(hop)} <span className="chain-prob">· {hop.probability.toFixed(2)}</span></p>
-      {hop.type === "coauthor" && hop.newest && (
-        <p className="chain-evidence">
-          <a href={`/p/${hop.newest.paper_id}`}>&ldquo;{hop.newest.title}&rdquo;</a>
-          {hop.newest.year && ` (${hop.newest.year})`}
-          {hop.more > 0 && <span className="chain-more"> · {hop.more} more</span>}
-        </p>
-      )}
-      {hop.type === "coauthor" && !hop.newest && (
-        <p className="chain-evidence">
-          {hop.unloadedId
-            ? <>Joint paper <a href={`https://openalex.org/${hop.unloadedId}`}>{hop.unloadedId}</a> on OpenAlex, not yet loaded into the atlas</>
-            : "The crawler counted these papers, but none are loaded into the atlas yet."}
-        </p>
-      )}
-      {/* The label already names the department, which IS the evidence; only say so when it is missing. */}
-      {hop.type === "same_department" && !hop.department && <p className="chain-evidence">Department not recorded on the edge.</p>}
-    </div>
+    <>
+      <p className="chain-label">{hopShort(hop)} <span className="chain-prob">{hop.probability.toFixed(2)}</span></p>
+      <span className="chain-line" aria-hidden="true" />
+      <div className="chain-evidence">
+        <p className="chain-evidence-lead">{hopLabel(hop)}</p>
+        {hop.type === "coauthor" && hop.newest && (
+          <p>
+            <a href={`/p/${hop.newest.paper_id}`}>&ldquo;{hop.newest.title}&rdquo;</a>
+            {hop.newest.year && ` (${hop.newest.year})`}
+            {hop.more > 0 && <span className="chain-more"> · {hop.more} more</span>}
+          </p>
+        )}
+        {hop.type === "coauthor" && !hop.newest && (
+          <p>
+            {hop.unloadedId
+              ? <>Joint paper <a href={`https://openalex.org/${hop.unloadedId}`}>{hop.unloadedId}</a> on OpenAlex, not yet loaded into the atlas</>
+              : "The crawler counted these papers, but none are loaded into the atlas yet."}
+          </p>
+        )}
+        {/* The label already names the department, which IS the evidence; only say so when it is missing. */}
+        {hop.type === "same_department" && !hop.department && <p>Department not recorded on the edge.</p>}
+      </div>
+    </>
   );
 }

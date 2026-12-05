@@ -47,6 +47,9 @@
 
 .welcome-field { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
 .welcome-field input { font: 400 15px var(--body); color: var(--ink); background: transparent; border: 0; border-bottom: 1px solid #a8afa3; padding: 6px 0; outline: 0; min-width: 0; }
+.welcome-field textarea { font: 400 15px/1.45 var(--body); color: var(--ink); background: transparent; border: 0; border-bottom: 1px solid #a8afa3; padding: 8px 0; outline: 0; resize: none; min-height: 64px; field-sizing: content; max-height: 160px; }
+.welcome-field textarea:focus { border-bottom-color: var(--orange); }
+.welcome-field textarea::placeholder { color: #8a9087; }
 .welcome-field input:focus, .welcome-field select:focus, .welcome-field textarea:focus { border-bottom-color: var(--orange); }
 .welcome-field select, .welcome-field textarea { font: 400 15px var(--body); color: var(--ink); background: transparent; border: 0; border-bottom: 1px solid #a8afa3; padding: 6px 0; outline: 0; min-width: 0; border-radius: 0; }
 .welcome-field textarea { resize: none; line-height: 1.4; }
