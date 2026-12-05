@@ -230,41 +230,28 @@ html[data-intro] { --intro: 1; }
 .mii-head { display: flex; align-items: center; justify-content: space-between; min-height: 73px; border-bottom: 1px solid var(--line); }
 .mii-head nav { display: flex; gap: 28px; font-size: 14px; }
 .mii-head nav a:hover, .mii-head nav a[aria-current] { color: var(--orange); }
-.mii-stage { display: grid; grid-template-columns: minmax(0, 1fr) 380px; min-height: calc(100svh - 73px); }
-.mii-view { position: relative; display: grid; grid-template-rows: 1fr auto auto; border-right: 1px solid var(--line); }
-.mii-view canvas, .mii-shot { display: block; width: 100%; height: 100%; min-height: 420px; cursor: grab; touch-action: pan-y; }
-.mii-shot { width: 100vmin; height: 100vmin; min-height: 0; }
+.mii-solo { position: relative; height: calc(100svh - 73px); min-height: 520px; }
+.mii-solo canvas, .mii-shot { display: block; width: 100%; height: 100%; cursor: grab; touch-action: pan-y; }
+.mii-shot { width: 100vmin; height: 100vmin; }
 body:has(> .mii-shot) > :not(.mii-shot), html:has(.mii-shot) nextjs-portal { display: none !important; } /* screenshot mode: canvas ONLY, whatever the layout adds */
-.mii-view canvas:active { cursor: grabbing; }
-.mii-view::before {
+.mii-solo canvas:active { cursor: grabbing; }
+.mii-solo::before {
   content: ""; position: absolute; inset: 0; z-index: -1;
   background: radial-gradient(circle, #939b89 0.65px, transparent 0.85px) 50% 100% / 5px 5px;
   mask-image: radial-gradient(ellipse at 50% 60%, #000 20%, transparent 70%);
 }
-.mii-actions { display: flex; gap: 22px; padding: 14px 0; border-top: 1px solid var(--line); font: 400 13px var(--body); }
-.mii-cycle { display: flex; justify-content: center; gap: clamp(24px, 4vw, 64px); padding: 12px 0; border-top: 1px solid var(--line); font: 400 13px var(--body); }
-.mii-cycle > div { display: flex; align-items: center; gap: 10px; }
-.mii-cycle span { min-width: 15ch; text-align: center; color: var(--muted); }
-.mii-cycle b { font-weight: 500; color: var(--ink); margin-right: 4px; }
-.mii-cycle button { border: 1px solid var(--line); background: none; color: var(--orange); width: 30px; height: 30px; border-radius: 50%; font-size: 20px; line-height: 1; cursor: pointer; transition: background .15s, transform .15s; }
-.mii-cycle button:hover { background: #f7e1d5; transform: scale(1.06); }
-.mii-actions button { border: 0; background: none; padding: 4px 0; cursor: pointer; color: var(--ink); }
-.mii-actions button:hover { color: var(--orange); }
-.mii-panel { padding: 28px 0 40px 32px; }
-.mii-panel h1 { font: 500 clamp(40px, 4vw, 56px)/1 var(--display); letter-spacing: -.06em; margin: 0 0 6px; }
-.mii-note { margin: 0 0 26px; color: var(--muted); font-size: 14px; }
-.mii-style { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; font-size: 13px; color: var(--muted); }
-.mii-style select { font: inherit; color: var(--ink); background: var(--paper); border: 1px solid var(--line); padding: 5px 8px; border-radius: 3px; }
-.mii-presets { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px 6px; }
-.mii-presets button { display: grid; justify-items: center; gap: 4px; border: 0; background: none; padding: 4px 0; cursor: pointer; font: 400 11px var(--body); color: var(--muted); }
-.mii-presets img { width: 56px; height: 56px; border-radius: 50%; background: #eef0ea; border: 1px solid var(--line); transition: transform .25s ease-out; }
-.mii-presets button:hover img { transform: translateY(-3px); }
-.mii-presets button[aria-pressed="true"] img { box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--orange); }
-@media (max-width: 900px) {
-  .mii-stage { grid-template-columns: 1fr; }
-  .mii-view { border-right: 0; border-bottom: 1px solid var(--line); }
-  .mii-panel { padding-left: 0; }
-}
+/* Floating part arrows: the hair pair flanks the head, the accessory pair flanks the body. */
+.mii-float { position: absolute; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: clamp(140px, 24vw, 360px); pointer-events: none; }
+.mii-float.hair { top: 24%; }
+.mii-float.acc { top: 62%; }
+.mii-caption { position: absolute; left: 0; right: 0; bottom: 18px; margin: 0; text-align: center; font: 400 13px var(--body); color: var(--muted); }
+.mii-caption b { font-weight: 500; color: var(--ink); margin-right: 4px; }
+.mii-caption i { font-style: normal; margin: 0 12px; color: var(--orange); }
+.mii-float button { pointer-events: auto; border: 1px solid var(--line); background: var(--paper); color: var(--orange); width: 44px; height: 44px; border-radius: 50%; font-size: 26px; line-height: 1; cursor: pointer; box-shadow: 0 6px 14px rgba(36, 41, 34, .08); transition: background .15s, transform .15s; }
+.mii-float button:hover { background: #f7e1d5; transform: scale(1.06); }
+.mii-download { position: absolute; right: 0; bottom: 18px; border: 0; background: none; color: var(--ink); font: 400 13px var(--body); padding: 6px 0; cursor: pointer; }
+.mii-download:hover { color: var(--orange); }
+@media (max-width: 760px) { .mii-float { gap: 56vw; } .mii-caption { font-size: 12px; } }
 
 /* /avatar — black stage, caption below. */
 body:has(.avatar-stage) { background: #000; color: #fff; }

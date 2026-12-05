@@ -94,36 +94,18 @@ export default function Gallery() {
     <main className="shell mii">
       <header className="mii-head">
         <Brand />
-        <nav aria-label="Main navigation"><a href="/atlas">Atlas</a><a href="/mii" aria-current="page">Figures</a></nav>
+        <nav aria-label="Main navigation"><a href="/">Atlas</a><a href="/mii" aria-current="page">Figures</a></nav>
       </header>
-      <section className="mii-stage">
-        <div className="mii-view">
-          <canvas ref={canvas} aria-label="3D figure preview, drag to rotate" tabIndex={0} />
-          <div className="mii-cycle">
-            {[["Hair", HAIRS, hair, setHair], ["Accessory", ACCS, acc, setAcc]].map(([label, list, cur, set]) => (
-              <div key={label} role="group" aria-label={label}>
-                <button type="button" aria-label={`Previous ${label.toLowerCase()}`} onClick={() => set(step(list, cur, -1))}>‹</button>
-                <span><b>{label}</b> {cur}</span>
-                <button type="button" aria-label={`Next ${label.toLowerCase()}`} onClick={() => set(step(list, cur, 1))}>›</button>
-              </div>
-            ))}
+      <section className="mii-solo">
+        <canvas ref={canvas} aria-label="3D figure preview, drag to rotate" tabIndex={0} />
+        {[["Hair", HAIRS, hair, setHair, "hair"], ["Accessory", ACCS, acc, setAcc, "acc"]].map(([label, list, cur, set, cls]) => (
+          <div key={label} className={`mii-float ${cls}`} role="group" aria-label={label}>
+            <button type="button" aria-label={`Previous ${label.toLowerCase()}`} onClick={() => set(step(list, cur, -1))}>‹</button>
+            <button type="button" aria-label={`Next ${label.toLowerCase()}`} onClick={() => set(step(list, cur, 1))}>›</button>
           </div>
-          <div className="mii-actions"><button type="button" onClick={download}>Download .glb</button></div>
-        </div>
-        <aside className="mii-panel" aria-label="Figures">
-          <h1>{person.name}</h1>
-          <p className="mii-note">{figure.features.join(", ")}</p>
-          <label className="mii-style"><span>Finish</span>
-            <select value={finishIx} onChange={e => setFinishIx(+e.target.value)}>{FINISHES.map((f, i) => <option key={f.id} value={i}>{i + 1}. {f.name}</option>)}</select>
-          </label>
-          <div className="mii-presets" role="list" aria-label="Personalities">
-            {EVERYONE.map(p => (
-              <button key={p.id} role="listitem" type="button" aria-pressed={person.id === p.id} onClick={() => pick(p)}>
-                <img src={`/miis/${p.id}.png`} alt="" width="56" height="56" /><span>{p.name.replace("The ", "")}</span>
-              </button>
-            ))}
-          </div>
-        </aside>
+        ))}
+        <p className="mii-caption" aria-live="polite"><span><b>Hair</b> {hair}</span><i>/</i><span><b>Accessory</b> {acc}</span></p>
+        <button type="button" className="mii-download" onClick={download}>Download .glb</button>
       </section>
     </main>
   );
