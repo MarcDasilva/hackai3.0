@@ -28,6 +28,7 @@ image = modal.Image.debian_slim(python_version="3.12").uv_pip_install(
     "datasets",
     "accelerate",
     "numpy",
+    "peft",
 )
 
 app = modal.App(APP_NAME, image=image)
@@ -49,7 +50,7 @@ def _read_jsonl(p: Path) -> list[dict]:
 
 
 def _encode(model, texts, query: bool):
-    kw = {"batch_size": 64, "normalize_embeddings": True, "convert_to_numpy": True, "show_progress_bar": False}
+    kw = {"batch_size": 32, "normalize_embeddings": True, "convert_to_numpy": True, "show_progress_bar": False}
     prompts = getattr(model, "prompts", {}) or {}
     if query and "query" in prompts:
         kw["prompt_name"] = "query"
@@ -113,7 +114,7 @@ def retrieval_eval(model, split: str, strip_inst: bool = False) -> dict:
     for r in rows:
         rows_by_corpus[r["corpus"]].append(r)
 
-    full, filt, indom, byfield = defaultdict(list), defaultdict(list), defaultdict(list), defaultdict(list)
+    full, filt, indom, byfield, byside = (defaultdict(list) for _ in range(5))
     kept, pool = defaultdict(list), defaultdict(list)
     sizes = []
     for corpus_file, qs in sorted(rows_by_corpus.items()):
@@ -153,6 +154,8 @@ def retrieval_eval(model, split: str, strip_inst: bool = False) -> dict:
             full[g].append(int((s > s[ti]).sum()) + 1)
             if q.get("field"):
                 byfield[(g, q["field"])].append(full[g][-1])
+            if q.get("held_out_side"):
+                byside[(g, q["held_out_side"])].append(full[g][-1])
             if doc_domain is not None and q.get("domain"):
                 # same test, same-domain pool: other-domain researchers can't inflate recall
                 dm = doc_domain == q["domain"]
@@ -185,35 +188,48 @@ def retrieval_eval(model, split: str, strip_inst: bool = False) -> dict:
     for (g, fld), rk in sorted(byfield.items()):
         if len(rk) >= 15:
             out.setdefault("_by_field", {}).setdefault(fld, {})[g] = _summ(rk)
+    for (g, side), rk in sorted(byside.items()):
+        out.setdefault("_by_side", {}).setdefault(side, {})[g] = _summ(rk)
     out["_corpus_size_avg"] = int(np.mean(sizes))
     return out
 
 
-def _load(name: str):
+# Task instruction for instruction-tuned embedders (Qwen3-Embedding): replaces their
+# generic web-search prompt. Saved with fine-tuned models, so eval and production match.
+QUERY_INSTRUCT = ("Instruct: Given a person's research profile and what they are looking for, "
+                  "retrieve the researcher who would be their best match\nQuery: ")
+
+
+def _load(name: str, half: bool = False):
+    import torch
     from sentence_transformers import SentenceTransformer
 
-    m = SentenceTransformer(name, trust_remote_code=True)
+    kw = {"model_kwargs": {"torch_dtype": torch.bfloat16}} if half else {}
+    m = SentenceTransformer(name, trust_remote_code=True, **kw)
     m.max_seq_length = 384  # stored Supabase profiles: median ~317, p99 ~386 tokens (papers last)
+    if "qwen3" in name.lower() and "embedding" in name.lower():
+        m.prompts = {**(m.prompts or {}), "query": QUERY_INSTRUCT}
     return m
 
 
 # ---------------------------------------------------------------- functions
 
 
-@app.function(gpu="L4", volumes={"/vol": VOL}, timeout=60 * 60)
+@app.function(gpu="L40S", volumes={"/vol": VOL}, timeout=2 * 60 * 60)
 def evaluate(model_name: str, splits: tuple[str, ...] = ("dev", "test")) -> dict:
     VOL.reload()
     t = time.time()
-    model = _load(model_name)
+    model = _load(model_name, half=True)
     res = {"model": model_name, **{s: retrieval_eval(model, s) for s in splits}}
     res["no_institution"] = {s: retrieval_eval(model, s, strip_inst=True).get("_in_domain") for s in splits}
     res["seconds"] = round(time.time() - t)
     return res
 
 
-@app.function(gpu="A100", volumes={"/vol": VOL}, timeout=4 * 60 * 60)
+@app.function(gpu="A100-80GB", volumes={"/vol": VOL}, timeout=6 * 60 * 60)
 def train(base: str, epochs: float = 1.0, batch_size: int = 64, lr: float = 2e-5,
-          max_rows: int = 0, run_name: str = "") -> dict:
+          max_rows: int = 0, run_name: str = "", lora_r: int = 0, mini_batch: int = 16,
+          train_file: str = "train.jsonl") -> dict:
     from datasets import Dataset
     from sentence_transformers import SentenceTransformerTrainer, SentenceTransformerTrainingArguments
 
@@ -228,7 +244,7 @@ def train(base: str, epochs: float = 1.0, batch_size: int = 64, lr: float = 2e-5
     run_name = run_name or f"{base.split('/')[-1]}-e{epochs}-{int(time.time())}"
     out_dir = ROOT / "models" / run_name
 
-    train_rows = _read_jsonl(DATA / "train.jsonl")
+    train_rows = _read_jsonl(DATA / train_file)
     if max_rows:
         train_rows = train_rows[:max_rows]
     dev_rows = _read_jsonl(DATA / "dev.jsonl")
@@ -240,9 +256,15 @@ def train(base: str, epochs: float = 1.0, batch_size: int = 64, lr: float = 2e-5
 
     model = _load(base)
     before = {"dev": retrieval_eval(model, "dev")}
+    if lora_r:  # large models: train a LoRA adapter instead of all weights
+        from peft import LoraConfig, TaskType
+        model.add_adapter(LoraConfig(task_type=TaskType.FEATURE_EXTRACTION, inference_mode=False,
+                                     r=lora_r, lora_alpha=2 * lora_r, lora_dropout=0.05))
+    # instruction-tuned models: the query prompt goes on the user side only, as at eval time
+    prompts = {"anchor": model.prompts["query"]} if (model.prompts or {}).get("query") else None
 
     # cached variant: same in-batch objective, processed in mini-batches to fit GPU memory
-    loss = CachedMultipleNegativesRankingLoss(model, mini_batch_size=16)
+    loss = CachedMultipleNegativesRankingLoss(model, mini_batch_size=mini_batch)
     args = SentenceTransformerTrainingArguments(
         output_dir=str(out_dir / "ckpt"),
         num_train_epochs=epochs,
@@ -252,6 +274,7 @@ def train(base: str, epochs: float = 1.0, batch_size: int = 64, lr: float = 2e-5
         warmup_ratio=0.1,
         bf16=True,
         batch_sampler=BatchSamplers.NO_DUPLICATES,
+        prompts=prompts,
         eval_strategy="steps",
         eval_steps=0.25,
         save_strategy="no",
@@ -272,7 +295,7 @@ def train(base: str, epochs: float = 1.0, batch_size: int = 64, lr: float = 2e-5
     # diagnostic only (not used for promotion): Institution line removed from query AND corpus
     no_inst = {s: retrieval_eval(model, s, strip_inst=True).get("_in_domain") for s in ("dev", "test")}
     res = {
-        "run": run_name, "base": base, "train_rows": len(train_rows), "epochs": epochs,
+        "run": run_name, "base": base, "train_rows": len(train_rows), "epochs": epochs, "lora_r": lora_r, "train_file": train_file,
         "batch_size": batch_size, "lr": lr, "train_seconds": train_seconds,
         "loss_log": [h for h in trainer.state.log_history if "loss" in h or "eval_loss" in h],
         "before": before, "after": after, "no_institution": no_inst, "model_path": str(final),
@@ -290,7 +313,7 @@ def train(base: str, epochs: float = 1.0, batch_size: int = 64, lr: float = 2e-5
 def upload():
     # labelling files (test_verified_*) stay local: the key must not sit next to training data
     with VOL.batch_upload(force=True) as batch:
-        for p in sorted(LOCAL_DATA.glob("*.json*")):
+        for p in sorted(LOCAL_DATA.glob("*.json*")) + sorted(Path("data/train_variants").glob("*.jsonl")):
             if p.name.startswith("test_verified"):
                 continue
             batch.put_file(str(p), f"/data/sets/{p.name}")
@@ -315,8 +338,65 @@ def baselines(models: str = ",".join(BASELINE_MODELS)):
 
 @app.local_entrypoint()
 def train_run(base: str = "BAAI/bge-base-en-v1.5", epochs: float = 1.0, batch_size: int = 64,
-              lr: float = 2e-5, max_rows: int = 0, run_name: str = ""):
-    res = train.remote(base, epochs, batch_size, lr, max_rows, run_name)
+              lr: float = 2e-5, max_rows: int = 0, run_name: str = "", lora_r: int = 0, mini_batch: int = 16,
+              train_file: str = "train.jsonl"):
+    res = train.remote(base, epochs, batch_size, lr, max_rows, run_name, lora_r, mini_batch, train_file)
     _print(res)
     Path("data/results").mkdir(parents=True, exist_ok=True)
     Path(f"data/results/{res['run']}.json").write_text(json.dumps(res, indent=2))
+
+
+# ---------------------------------------------------------------- synthetic-data diagnosis
+
+
+@app.function(gpu="L40S", volumes={"/vol": VOL}, timeout=60 * 60)
+def diagnose(model_name: str) -> dict:
+    """How hard is each training row for a given model? Rank of the positive among all
+    stored profiles (+ the row's own negatives), split by real vs synthetic and goal.
+    Rows the model already gets at rank 1 teach it almost nothing."""
+    import numpy as np
+    from collections import defaultdict
+
+    VOL.reload()
+    model = _load(model_name, half=True)
+    rows = _read_jsonl(DATA / "train.jsonl")
+    docs = _read_jsonl(DATA / "corpus_stored.jsonl")
+    idx = {d["author_id"]: i for i, d in enumerate(docs)}
+    D = _encode(model, [d["text"] for d in docs], query=False)
+    Q = _encode(model, [r["anchor"] for r in rows], query=True)
+    P = _encode(model, [r["positive"] for r in rows], query=False)
+    N = _encode(model, [r[f"negative_{k}"] for r in rows for k in range(1, 5)], query=False).reshape(len(rows), 4, -1)
+    S = Q @ D.T
+    out = defaultdict(lambda: defaultdict(list))
+    for i, r in enumerate(rows):
+        s = S[i].copy()
+        for aid in (r["anchor_id"], r["match_author_id"]):
+            if aid in idx:
+                s[idx[aid]] = -np.inf
+        pos = float(Q[i] @ P[i])
+        negs = N[i] @ Q[i]
+        key = f"{'synthetic' if r['source'] == 'synthetic' else 'real'}/{r['goal_type']}"
+        out[key]["rank"].append(int((s > pos).sum()) + 1)
+        out[key]["margin_hardneg"].append(pos - float(negs.max()))
+        out[key]["neg_beats_pos"].append(float((negs > pos).mean()))
+        out[key]["q_tokens"].append(len(model.tokenizer(r["anchor"])["input_ids"]))
+    res = {}
+    for key, m in sorted(out.items()):
+        rk = np.array(m["rank"])
+        res[key] = {"n": len(rk), "median_rank": float(np.median(rk)), "r@1": round(float((rk <= 1).mean()), 3),
+                    "r@15": round(float((rk <= 15).mean()), 3), "r@100": round(float((rk <= 100).mean()), 3),
+                    "margin_hardneg": round(float(np.mean(m["margin_hardneg"])), 4),
+                    "neg_beats_pos": round(float(np.mean(m["neg_beats_pos"])), 3),
+                    "query_tokens": int(np.median(m["q_tokens"]))}
+    return {"model": model_name, "by_source_goal": res}
+
+
+@app.local_entrypoint()
+def diagnose_run(models: str = "BAAI/bge-base-en-v1.5"):
+    Path("data/results").mkdir(parents=True, exist_ok=True)
+    for res in diagnose.map(models.split(","), return_exceptions=True):
+        if isinstance(res, Exception):
+            print("FAILED:", repr(res))
+            continue
+        _print(res)
+        Path(f"data/results/diagnose_{res['model'].replace('/', '__')}.json").write_text(json.dumps(res, indent=2))

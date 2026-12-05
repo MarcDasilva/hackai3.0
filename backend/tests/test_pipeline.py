@@ -344,6 +344,12 @@ def test_stored_build_end_to_end(tmp_path, monkeypatch):
     assert by_id["F0"]["leads_group"] is True  # role "Professor"
     errors, _ = check(out)
     assert errors == []
+    assert m["min_real_share"] == B.MIN_REAL_SHARE
+    # check_splits enforces the floor recorded in the manifest
+    man = json.loads((out / "manifest.json").read_text())
+    (out / "manifest.json").write_text(json.dumps(man | {"min_real_share": 0.9}))
+    assert any("of train (min 90%)" in e for e in check(out)[0])
+    (out / "manifest.json").write_text(json.dumps(man))
 
 
 def test_researcher_length_limit_is_400_queries_300():
@@ -362,3 +368,46 @@ def test_cap_synth_keeps_real_share():
     assert cap_synth(rows, 10) == cap_synth(list(reversed(rows)), 10)[::-1] or \
         {r["event_id"] for r in cap_synth(rows, 10)} == {r["event_id"] for r in cap_synth(list(reversed(rows)), 10)}
     assert len(cap_synth(rows, 1000)) == 100
+    assert len(cap_synth(rows, 10, 0.10)) == 90  # 10 real -> at most 90 synthetic
+    assert set(r["event_id"] for r in cap_synth(rows, 10, 0.25)) <= set(r["event_id"] for r in cap_synth(rows, 10, 0.10))
+
+
+# ---------------------------------------------------------------- v5: relaxed event rules
+
+def test_relaxed_collaboration_rules(tmp_path):
+    from embedding.events import STRICT, Relax, collaboration_events
+
+    works = []
+    for who, start in (("A", 2010), ("B", 2010), ("C", 2002)):
+        works += [_w(f"W{who}{k}", start + k, [(who, "first", "U")]) for k in range(3)]
+    works.append(_w("WAB", 2015, [("A", "first", "U"), ("B", "last", "U")]))
+    works.append(_w("WAC", 2016, [("A", "first", "U"), ("C", "last", "U")]))  # career gap 8
+    works.append(_w("WAN", 2017, [("A", "first", "U"), ("N", "last", "U")]))  # N: stored, no history
+    h = _write_raw(tmp_path, {"supa_2010.jsonl": works}, expanded=("A", "B", "C"))
+    assert not h.indexed("N")
+
+    strict = {(e["anchor_id"], e["match_author_id"]) for e in collaboration_events(h, STRICT)}
+    assert len(strict) == 1 and {x for p in strict for x in p} == {"A", "B"}  # gap 8 excluded, N excluded
+    r = Relax(both_directions=True, stored_matches=frozenset({"N"}), min_prior=2, max_career_gap=10)
+    got = {(e["anchor_id"], e["match_author_id"]) for e in collaboration_events(h, r)}
+    # both directions for indexed pairs; history-less N only as a match (no history for the user side)
+    assert got == {("A", "B"), ("B", "A"), ("A", "C"), ("C", "A"), ("A", "N")}
+    tight = Relax(both_directions=True, stored_matches=frozenset({"N"}), min_prior=2, max_career_gap=5)
+    assert ("A", "C") not in {(e["anchor_id"], e["match_author_id"]) for e in collaboration_events(h, tight)}
+
+
+def test_job_every_move(tmp_path):
+    from embedding.events import job_events
+
+    w = []
+    # boss P at U2 and Q at U3, both senior there before the moves
+    for boss, inst in (("P", "U2"), ("Q", "U3")):
+        w += [_w(f"W{boss}{k}", 2000 + k, [("x" + boss + str(k), "first", inst), (boss, "last", inst)]) for k in range(6)]
+    w += [_w(f"WS{k}", 2008 + k, [("S", "first", "U1")]) for k in range(3)]
+    w.append(_w("WSP", 2012, [("S", "first", "U2"), ("P", "last", "U2")]))
+    w += [_w(f"WT{k}", 2013 + k, [("S", "first", "U2")]) for k in range(3)]
+    w.append(_w("WSQ", 2016, [("S", "first", "U3"), ("Q", "last", "U3")]))
+    h = _history(tmp_path, w)
+    first = [(e["anchor_id"], e["match_author_id"]) for e in job_events(h) if e["anchor_id"] == "S"]
+    every = [(e["anchor_id"], e["match_author_id"]) for e in job_events(h, every_move=True) if e["anchor_id"] == "S"]
+    assert first == [("S", "P")] and every == [("S", "P"), ("S", "Q")]

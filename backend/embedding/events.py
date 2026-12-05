@@ -6,7 +6,20 @@ Rules (see plan, Phase 2):
                  similar stage, small author list, no earlier joint work.
 - job:           affiliation change, then a first joint paper with a senior
                  last author at the new place within 2 years.
-- feedback:      not extracted; needs acknowledgments or seminar data.
+
+These are the only three goals the embedding model supports.
+
+Relaxed extraction (Relax, all off by default; build --relaxed turns on V5):
+- both_directions: a collaboration pair gives two events (A looks for B, B for A).
+- stored_matches:  a collaboration match may be any stored Supabase researcher,
+                   even one without a crawl history (their seniority then
+                   can't be dated, so the prior-paper and career-gap checks
+                   apply only to matches that have a history).
+- min_prior:       prior papers each side needs (default 3).
+- max_career_gap:  max years between career starts (default 5; None = off).
+- job_every_move:  every qualifying institution move, not only the first.
+Never relaxed: as_of cutoff, first joint paper per pair, MAX_AUTHORS, the
+50-author pair cutoff, and every supervisor / job definition rule.
 
 as_of_year: every fact in both texts must come from papers with
 year < as_of_year. Supervisor events use event_year - 1 (preprints and
@@ -21,14 +34,33 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 
-from .history import History, load
+from .history import MAX_PAIR_AUTHORS, History, load
 
 MAX_AUTHORS = 10
 # Events before this year are not extracted: the crawl reaches back decades,
 # and old events add many tiny per-year pools with little value.
 MIN_EVENT_YEAR = 2000
+
+
+@dataclass(frozen=True)
+class Relax:
+    both_directions: bool = False
+    stored_matches: frozenset[str] = frozenset()
+    min_prior: int = 3
+    max_career_gap: int | None = 5
+    job_every_move: bool = False
+
+
+STRICT = Relax()
+
+
+def v5_relax(stored_ids) -> Relax:
+    """The package chosen for v5 (see module doc)."""
+    return Relax(both_directions=True, stored_matches=frozenset(stored_ids), min_prior=2,
+                 max_career_gap=10, job_every_move=True)
 
 
 def event_id(goal: str, anchor: str, match: str) -> str:
@@ -84,7 +116,9 @@ def supervisor_events(h: History) -> list[dict]:
     return out
 
 
-def collaboration_events(h: History) -> list[dict]:
+def collaboration_events(h: History, r: Relax = STRICT) -> list[dict]:
+    if (r.both_directions, r.stored_matches, r.min_prior, r.max_career_gap) != (False, frozenset(), 3, 5):
+        return _collaboration_relaxed(h, r)
     out, seen = [], set()
     for p in h.papers:
         n = len(p.author_ids)
@@ -108,7 +142,60 @@ def collaboration_events(h: History) -> list[dict]:
     return out
 
 
-def job_events(h: History) -> list[dict]:
+def _collaboration_relaxed(h: History, r: Relax) -> list[dict]:
+    indexed = set(h.by_author)
+    scope = indexed | set(r.stored_matches)
+    # first joint year per pair over everyone in scope (same 50-author cutoff as History)
+    first: dict[tuple[str, str], int] = {}
+    for p in h.papers:
+        if len(set(p.author_ids)) > MAX_PAIR_AUTHORS:
+            continue
+        ids = sorted({a for a in p.author_ids if a in scope})
+        for i, a in enumerate(ids):
+            for b in ids[i + 1 :]:
+                if (a, b) not in first or p.year < first[(a, b)]:
+                    first[(a, b)] = p.year
+
+    def ok(anchor: str, match: str, year: int) -> bool:
+        if anchor not in indexed:
+            return False  # the user side needs a dated history
+        ea = h.before(anchor, year)
+        if len(ea) < r.min_prior:
+            return False
+        if match in indexed:
+            em = h.before(match, year)
+            if len(em) < r.min_prior:
+                return False
+            if r.max_career_gap is not None and abs(ea[0].paper.year - em[0].paper.year) > r.max_career_gap:
+                return False
+        elif match not in r.stored_matches:
+            return False
+        return True
+
+    out, seen = [], set()
+    for p in h.papers:
+        n = len(p.author_ids)
+        if n < 2 or n > MAX_AUTHORS:
+            continue
+        ids = sorted(a for a in set(p.author_ids) if a in scope)
+        for i, a in enumerate(ids):
+            for b in ids[i + 1 :]:
+                if (a, b) in seen or first.get((a, b)) != p.year:
+                    continue
+                dirs = [(x, y) for x, y in ((a, b), (b, a)) if ok(x, y, p.year)]
+                if not dirs:
+                    continue
+                seen.add((a, b))
+                if not r.both_directions:
+                    flip = int(hashlib.sha1(f"{a}|{b}".encode()).hexdigest(), 16) % 2
+                    pref = (b, a) if flip else (a, b)
+                    dirs = [pref] if pref in dirs else dirs[:1]
+                for anchor, match in dirs:
+                    out.append(_ev("collaboration", anchor, match, p.year, p.year, [p.id]))
+    return out
+
+
+def job_events(h: History, every_move: bool = False) -> list[dict]:
     out = []
     for aid, entries in h.by_author.items():
         insts = [(a.paper.year, a.inst[0]) for a in entries if a.inst]
@@ -140,12 +227,13 @@ def job_events(h: History) -> list[dict]:
             if hit:
                 m, p = hit
                 out.append(_ev("job", aid, m, p.year, y_new, [p.id]))
-            break  # only the first move per person
+            if not every_move:
+                break  # only the first move per person
     return out
 
 
-def extract(h: History) -> list[dict]:
-    events = supervisor_events(h) + collaboration_events(h) + job_events(h)
+def extract(h: History, relax: Relax = STRICT) -> list[dict]:
+    events = supervisor_events(h) + collaboration_events(h, relax) + job_events(h, relax.job_every_move)
     events = [e for e in events if e["event_year"] >= MIN_EVENT_YEAR]
     for e in events:
         e["domain"] = h.paper_by_id[e["evidence"][0]].domain
