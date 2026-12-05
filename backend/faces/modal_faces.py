@@ -70,7 +70,10 @@ def _decode(data: bytes):
 
 # CPU: a group photo is a second or two at det_size 1024, and it avoids CUDA/cuDNN version pinning
 # for onnxruntime-gpu. Switch to gpu="T4" + onnxruntime-gpu only if latency becomes a problem.
-@app.cls(cpu=4, memory=4096, scaledown_window=300, timeout=300)
+#
+# Hard caps bound the bill: (request, limit) for CPU and memory, at most 2 containers at once, and
+# 120 s of idle time before a container shuts down. Worst case is in docs/specs/face-links.md.
+@app.cls(cpu=(4.0, 4.0), memory=(4096, 6144), max_containers=2, scaledown_window=120, timeout=300)
 class Faces:
     @modal.enter()
     def load(self):

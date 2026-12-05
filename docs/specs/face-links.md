@@ -15,7 +15,7 @@ This replaces the build spec's "facial recognition is out of scope" line for thi
 |---|---|
 | Model on Modal (`faces/modal_faces.py`) | Working; tested on the photos below |
 | Supabase schema (`faces/supabase_faces.sql`) | Applied and verified |
-| HTTP endpoints (`faces/web.py`) | Written, not deployed (needs the Modal secret) |
+| HTTP endpoints (`faces/web.py`) | Written; deploy after creating the Modal secret |
 | Researcher gallery | Empty; the scraper does not collect headshots yet |
 | Path search | Does not read `user_links` yet |
 | Dashboard upload screen | Not built; test with local images |
@@ -57,6 +57,8 @@ searches filter on it; changing the model means re-embedding the gallery.
   **0.45** (`FACE_MATCH_THRESHOLD`) and beats the runner-up by **0.08** (`FACE_MATCH_MARGIN`).
   A face is never given its second choice.
 - If two faces claim the same researcher, the higher score keeps it; the other stays unmatched.
+- Uploads must be PNG or JPEG, checked from the file's first bytes (415 otherwise), and at most
+  15 MB. A group photo is refused (409) until the user has stored their own face with `POST /self`.
 - Gallery headshots need exactly one face of at least **80 px** with detection score 0.7 or more.
   Photos with two clear faces are rejected because we cannot tell who the page is about.
 
@@ -137,8 +139,33 @@ full score table and the decision for every face.
 
 Both endpoints take a multipart `file` and `Authorization: Bearer <Supabase access token>`.
 `POST /self` stores the user's reference face (exactly one face required). `POST /photos` returns
-`{upload_id, width, height, self_removed, has_reference, faces: [{face_index, bbox, status,
-author_id, name, institution, sim}]}`.
+`{upload_id, width, height, self_removed, faces: [{face_index, bbox, status, author_id, name,
+institution, sim}]}`, or 409 if the user has no reference face yet.
+
+| Status | Meaning |
+|---|---|
+| 401 | Missing or invalid Supabase session |
+| 409 | `POST /photos` before `POST /self` |
+| 413 | File over 15 MB |
+| 415 | Not a PNG or JPEG |
+| 422 | `POST /self` photo without exactly one clear face |
+
+### Cost
+
+Modal bills $0.0000131 per CPU core per second and $0.00000222 per GiB of memory per second, on
+whichever is higher of the request and actual use; apps scaled to zero cost nothing. Both apps
+have hard caps:
+
+| App | CPU (request, limit) | Memory (request, limit) | Max containers | Idle before shutdown |
+|---|---|---|---|---|
+| `prospect-faces` (model) | 4, 4 cores | 4, 6 GiB | 2 | 120 s |
+| `prospect-faces-web` | 0.125, 1 core | 256, 512 MiB | 1 (8 requests at once) | 120 s |
+
+Worst case, with every container held busy at its limits nonstop: about $0.47 per hour for the
+model and $0.05 per hour for the web app, so about $0.52 per hour or $15.70 per 30 hours. Real use
+costs far less: one burst of uploads keeps a model container up for its work plus 120 s of idle
+time, about $0.01, so a hundred separate uploads is about $1. The Starter plan includes $30 of
+credits a month.
 
 ## Test results
 
@@ -169,6 +196,7 @@ original photo, not a copy compressed by a chat or social app.
 - **Gallery source.** Add `photo_url` to the lab-page scraper so headshots arrive with
   `author_id` and the page they came from. Candidates from `pipeline/graph.py` need a
   `researchers` row before their headshots can be stored.
+- **Verification.** Photo matches are shown to the user to confirm before the link is used.
 - **Path search.** Start searches from each researcher in `user_links`.
 - **Dashboard.** Upload screen showing the boxes, names and scores from `POST /photos`.
 

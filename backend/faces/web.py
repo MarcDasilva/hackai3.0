@@ -30,7 +30,11 @@ image = (
 app = modal.App("prospect-faces-web", image=image)
 
 
-@app.function(secrets=[modal.Secret.from_name("prospect-faces")], timeout=120)
+# Hard caps (request, limit) and one container: the endpoint only waits on Supabase and the model,
+# so its worst case stays small. Up to 8 requests share the container's thread pool.
+@app.function(secrets=[modal.Secret.from_name("prospect-faces")], timeout=120,
+              cpu=(0.125, 1.0), memory=(256, 512), max_containers=1, scaledown_window=120)
+@modal.concurrent(max_inputs=8)
 @modal.asgi_app()
 def web():
     import os
@@ -59,13 +63,16 @@ def web():
             raise HTTPException(401, "sign in first")
         return uid
 
-    def _read(file: UploadFile) -> bytes:
+    def _read(file: UploadFile) -> tuple[bytes, str]:
         data = file.file.read(MAX_UPLOAD_BYTES + 1)
         if not data:
             raise HTTPException(400, "empty file")
         if len(data) > MAX_UPLOAD_BYTES:
             raise HTTPException(413, "photo is over 15 MB")
-        return data
+        mime = core.image_mime(data)
+        if mime is None:
+            raise HTTPException(415, "only PNG and JPEG photos are accepted")
+        return data, mime
 
     def _embed(data: bytes) -> dict:
         try:
@@ -77,7 +84,8 @@ def web():
     def enroll_self(file: UploadFile = File(...), authorization: str | None = Header(None)):
         """The user's own reference face, used to drop them from their group photos."""
         uid = _user(authorization)
-        faces = [f for f in _embed(_read(file))["faces"] if core.usable(f)]
+        data, _ = _read(file)
+        faces = [f for f in _embed(data)["faces"] if core.usable(f)]
         if len(faces) != 1:
             raise HTTPException(422, f"need a photo with exactly one face, found {len(faces)}")
         sb.insert("user_faces", {"user_id": uid, "embedding": core.to_pgvector(faces[0]["embedding"]),
@@ -87,13 +95,16 @@ def web():
     @api.post("/photos")
     def group_photo(file: UploadFile = File(...), authorization: str | None = Header(None)):
         uid = _user(authorization)
-        data = _read(file)
+        # The uploader's own face is required first: without it they could be matched as a stranger.
+        ref_rows = sb.select("user_faces", {"select": "embedding", "user_id": f"eq.{uid}", "model": f"eq.{core.MODEL}"})
+        if not ref_rows:
+            raise HTTPException(409, "add your own photo with POST /self before uploading a group photo")
+        ref = core.from_pgvector(ref_rows[0]["embedding"])
+        data, mime = _read(file)
         res = _embed(data)
         faces = res["faces"]
 
         # 1. Drop the uploader: their closest face, and their own researcher id if they have one.
-        ref_rows = sb.select("user_faces", {"select": "embedding", "user_id": f"eq.{uid}", "model": f"eq.{core.MODEL}"})
-        ref = core.from_pgvector(ref_rows[0]["embedding"]) if ref_rows else None
         self_idx = core.find_self(faces, ref)
         prof = sb.select("profiles", {"select": "author_id", "user_id": f"eq.{uid}"})
         exclude = [prof[0]["author_id"]] if prof and prof[0].get("author_id") else []
@@ -111,7 +122,7 @@ def web():
         # 3. Keep the photo as evidence and store one row per face; embeddings are discarded.
         upload_id = str(uuid.uuid4())
         path = f"{uid}/{upload_id}"
-        sb.upload("group-photos", path, data, file.content_type or "image/jpeg")
+        sb.upload("group-photos", path, data, mime)
         sb.insert("photo_uploads", {"id": upload_id, "user_id": uid, "storage_path": path,
                                     "width": res["width"], "height": res["height"]})
         rows = []
@@ -132,6 +143,6 @@ def web():
                 r["name"] = names.get(r["author_id"], {}).get("name")
                 r["institution"] = names.get(r["author_id"], {}).get("institution")
         return {"upload_id": upload_id, "width": res["width"], "height": res["height"],
-                "self_removed": self_idx is not None, "has_reference": ref is not None, "faces": rows}
+                "self_removed": self_idx is not None, "faces": rows}
 
     return api
