@@ -12,6 +12,17 @@ import { getProfile } from "./atlas-data";
  *            "profile" also sends a user with no profiles row to /welcome.
  * Call refreshProfile() after writing the profiles row so the dock and pages pick it up.
  */
+// ONE profile read per user per page load: the dock and the page each call useSession, and without this
+// every mount fired its own query against the database that is already the bottleneck.
+let profileCache = { userId: null, promise: null };
+function readProfile(userId) {
+  if (profileCache.userId !== userId || !profileCache.promise) {
+    profileCache = { userId, promise: getProfile(userId).catch(error => { profileCache = { userId: null, promise: null }; throw error; }) };
+  }
+  return profileCache.promise;
+}
+export function invalidateProfile() { profileCache = { userId: null, promise: null }; }
+
 export function useSession(require) {
   const router = useRouter();
   const [state, setState] = useState({ session: undefined, profile: undefined, error: null });
@@ -22,7 +33,7 @@ export function useSession(require) {
   const load = useCallback(async session => {
     if (!session) return setState({ session, profile: null, error: null });
     try {
-      const profile = await getProfile(session.user.id);
+      const profile = await readProfile(session.user.id);
       setState({ session, profile, error: null });
     } catch (error) {
       console.error("profile load failed", error);
@@ -45,6 +56,7 @@ export function useSession(require) {
   }, [loading, require, state, router]);
 
   const refreshProfile = useCallback(async () => {
+    invalidateProfile();
     const { data } = await supabase.auth.getSession();
     await load(data.session);
   }, [load]);

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useSession } from "../use-session";
+import { useSession, invalidateProfile } from "../use-session";
 import { getResearcher, upsertProfile } from "../atlas-data";
 import { Figure } from "../figure";
 import { PERSONALITIES } from "../mii/personalities";
@@ -57,6 +57,7 @@ export default function Welcome() {
         user_id: session.user.id, display_name: name.trim(),
         author_id: self?.author_id ?? null, anchor_author_id: self ? null : anchor?.author_id ?? null, figure,
       });
+      invalidateProfile(); // /atlas must read the row just written, not the cached "no profile"
       router.push("/atlas");
     } catch (e) {
       setStatus(e.message);
