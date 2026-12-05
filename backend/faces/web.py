@@ -35,6 +35,7 @@ app = modal.App("prospect-faces-web", image=image)
 def web():
     import os
     import uuid
+    from datetime import datetime, timezone
 
     from fastapi import FastAPI, File, Header, HTTPException, UploadFile
     from fastapi.middleware.cors import CORSMiddleware
@@ -44,6 +45,8 @@ def web():
 
     faces_model = modal.Cls.from_name(MODEL_APP, "Faces")()
     sb = Supa(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_ROLE_KEY"])
+    # Handlers are plain `def`: FastAPI runs them in a thread pool, so the blocking Supabase and
+    # Modal calls inside them never stall the event loop.
     origins = os.environ.get("FACE_ALLOWED_ORIGINS", "http://localhost:3000").split(",")
     api = FastAPI(title="prospect-faces")
     api.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["POST"],
@@ -56,8 +59,8 @@ def web():
             raise HTTPException(401, "sign in first")
         return uid
 
-    async def _read(file: UploadFile) -> bytes:
-        data = await file.read()
+    def _read(file: UploadFile) -> bytes:
+        data = file.file.read(MAX_UPLOAD_BYTES + 1)
         if not data:
             raise HTTPException(400, "empty file")
         if len(data) > MAX_UPLOAD_BYTES:
@@ -71,20 +74,20 @@ def web():
             raise HTTPException(400, f"could not read that image: {type(e).__name__}") from e
 
     @api.post("/self")
-    async def enroll_self(file: UploadFile = File(...), authorization: str | None = Header(None)):
+    def enroll_self(file: UploadFile = File(...), authorization: str | None = Header(None)):
         """The user's own reference face, used to drop them from their group photos."""
         uid = _user(authorization)
-        faces = [f for f in _embed(await _read(file))["faces"] if core.usable(f)]
+        faces = [f for f in _embed(_read(file))["faces"] if core.usable(f)]
         if len(faces) != 1:
             raise HTTPException(422, f"need a photo with exactly one face, found {len(faces)}")
         sb.insert("user_faces", {"user_id": uid, "embedding": core.to_pgvector(faces[0]["embedding"]),
-                                 "model": core.MODEL, "updated_at": "now()"}, upsert_on="user_id")
+                                 "model": core.MODEL, "updated_at": datetime.now(timezone.utc).isoformat()}, upsert_on="user_id")
         return {"ok": True}
 
     @api.post("/photos")
-    async def group_photo(file: UploadFile = File(...), authorization: str | None = Header(None)):
+    def group_photo(file: UploadFile = File(...), authorization: str | None = Header(None)):
         uid = _user(authorization)
-        data = await _read(file)
+        data = _read(file)
         res = _embed(data)
         faces = res["faces"]
 
