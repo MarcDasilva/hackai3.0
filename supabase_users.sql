@@ -26,12 +26,34 @@ create table if not exists saved (
   primary key (user_id, kind, author_id)
 );
 
+/**
+ * Output of pipeline/graph.py: the ranked researchers found on the web for one user, each a
+ * `researchers`-shaped object in `profile` (same column names, unknowns null, signal vocabulary
+ * students yes/no/unknown, openings text/'unknown', upcoming_talk text/'none'). A run REPLACES the
+ * user's rows, so rank is dense from 1. These people are NOT in `researchers` yet; the later
+ * network-integration step reads from here.
+ */
+create table if not exists candidates (
+  user_id     uuid not null references auth.users on delete cascade,
+  rank        int  not null,
+  name        text not null,
+  score       numeric,          -- cosine against the user's text under the embedding in use
+  profile     jsonb not null,
+  source_urls text[] not null default '{}',
+  run_at      timestamptz not null default now(),
+  primary key (user_id, rank)
+);
+
 alter table profiles enable row level security;
 alter table saved enable row level security;
+alter table candidates enable row level security;
 drop policy if exists "own profile" on profiles;
 drop policy if exists "own saved" on saved;
+drop policy if exists "own candidates" on candidates;
 create policy "own profile" on profiles for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 create policy "own saved"   on saved    for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+-- Read-only for the user; ONLY the pipeline's service key writes.
+create policy "own candidates" on candidates for select using (auth.uid() = user_id);
 
 -- Edge lookups from either end; the primary key already covers a.
 create index if not exists researcher_edges_b_prob_idx on researcher_edges (b, probability desc);
