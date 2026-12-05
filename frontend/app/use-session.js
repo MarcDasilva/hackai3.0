@@ -16,8 +16,14 @@ export function useSession(require) {
   const router = useRouter();
   const [state, setState] = useState({ session: undefined, profile: undefined });
 
+  // A failed profile read resolves to null rather than hanging `loading` forever — the page then
+  // treats the user as having no profile and /welcome lets them write one, which is the safe default.
   const load = useCallback(async session => {
-    const profile = session ? await getProfile(session.user.id) : null;
+    let profile = null;
+    if (session) {
+      try { profile = await getProfile(session.user.id); }
+      catch (error) { console.error("profile load failed", error); }
+    }
     setState({ session, profile });
   }, []);
 
