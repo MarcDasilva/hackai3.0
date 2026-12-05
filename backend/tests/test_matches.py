@@ -46,3 +46,12 @@ def test_collaboration_keeps_everyone(monkeypatch):
 def test_leads_group_reads_both_shapes():
     assert matches.leads_group({"students": "yes"}) and matches.leads_group({"role_inferred": "likely principal investigator"})
     assert not matches.leads_group({"students": "unknown", "role_inferred": "likely student or postdoc", "h_index": 4})
+
+
+def test_typed_interests_come_before_profile_topics():
+    from embedding.match_user import merge_topics
+    cv = ["Machine Learning in Healthcare", "Weather and Climate Forecasting with Deep Learning", "Hydrogels"]
+    assert merge_topics("Medicine, health; machine learning in healthcare", cv) == \
+        ["Medicine", "health", "machine learning in healthcare", "Weather and Climate Forecasting with Deep Learning", "Hydrogels"]
+    assert merge_topics("", cv) == cv                                    # no typed interests: the profile's alone
+    assert len(merge_topics("a, b, c, d, e, f", cv)) == 5

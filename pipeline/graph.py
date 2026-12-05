@@ -39,6 +39,7 @@ import httpx
 from langchain_core.runnables import RunnableLambda
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "backend"))
+from embedding.match_user import merge_topics  # noqa: E402
 from embedding.stored_profiles import render_stored  # noqa: E402
 from embedding.views import Institution, UserEmbedView, WorkRef, render_query  # noqa: E402
 from langchain_openai import ChatOpenAI
@@ -315,14 +316,11 @@ def user_query_text(state: State) -> str:
 
 
 def user_topics(state: State) -> list[str]:
-    """Up to five topics: the profile's (OpenAlex / CV) first, then the interests the user typed at /welcome."""
-    out = [t for t in ((state.get("me") or {}).get("topics") or []) if t][:5]
+    """Up to five topics: the interests the user typed at /welcome first, then the profile's (OpenAlex / CV).
+    The same rule as /matches (backend/embedding/match_user.merge_topics)."""
     u = state["user"]
     typed = (u.get("work") or {}).get("interests") or u.get("interests") or ""
-    for t in re.split(r"[,;\n]", typed):
-        if t.strip() and len(out) < 5 and t.strip() not in out:
-            out.append(t.strip()[:60])
-    return out
+    return merge_topics(typed, [t for t in ((state.get("me") or {}).get("topics") or []) if t])
 
 
 def plan(state: State) -> State:
