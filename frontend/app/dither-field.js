@@ -1,15 +1,13 @@
-"use client";
-
-import { useEffect, useRef } from "react";
-
-// CSS pixels per dither cell. The canvas renders at viewport / CELL and is upscaled with
-// image-rendering: pixelated, so the Bayer pattern stays crisp and the shader stays cheap.
-const CELL = 3;
-
-const vert = "attribute vec2 p; void main() { gl_Position = vec4(p, 0., 1.); }";
-
-// Three tones of a warmed --muted (pulled toward --orange) over --paper; alpha carries the tone so the page shows through.
-const frag = `
+// Server component on purpose: the canvas and an inline script ship in the HTML, so the field is drawn during
+// parsing, BEFORE first paint. A client effect paints one frame late and the page flashes bare paper on refresh.
+// boot is stringified into that script, so it MUST stay self-contained — no imports, no outer references.
+function boot(canvas) {
+  // CSS pixels per dither cell. The canvas renders at viewport / CELL and is upscaled with
+  // image-rendering: pixelated, so the Bayer pattern stays crisp and the shader stays cheap.
+  const CELL = 3;
+  const vert = "attribute vec2 p; void main() { gl_Position = vec4(p, 0., 1.); }";
+  // Three tones of a warmed --muted (pulled toward --orange) over --paper; alpha carries the tone so the page shows through.
+  const frag = `
 precision highp float;
 uniform vec2 u_res;
 uniform float u_time;
@@ -40,61 +38,79 @@ void main() {
   gl_FragColor = vec4(vec3(.70, .40, .27), tone * .2);
 }`;
 
+  const gl = canvas.getContext("webgl", { premultipliedAlpha: false, antialias: false, depth: false });
+  if (!gl) return;
+  const program = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, vert], [gl.FRAGMENT_SHADER, frag]]) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, src);
+    gl.compileShader(shader);
+    gl.attachShader(program, shader);
+    gl.deleteShader(shader);
+  }
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    gl.deleteProgram(program);
+    return;
+  }
+  gl.useProgram(program);
+  const buffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  const position = gl.getAttribLocation(program, "p");
+  gl.enableVertexAttribArray(position);
+  gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
+  const uRes = gl.getUniformLocation(program, "u_res");
+  const uTime = gl.getUniformLocation(program, "u_time");
+
+  const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  let frame;
+  const draw = (now) => {
+    gl.uniform1f(uTime, now / 1000);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (!canvas.hasAttribute("data-live")) canvas.setAttribute("data-live", "");
+    // Reduced motion gets a single still frame; a hidden tab stops the loop until it returns.
+    if (!motion.matches && !document.hidden) frame = requestAnimationFrame(draw);
+  };
+  const start = () => {
+    cancelAnimationFrame(frame);
+    if (!document.hidden && !gl.isContextLost()) frame = requestAnimationFrame(draw);
+  };
+  const resize = () => {
+    canvas.width = Math.ceil(window.innerWidth / CELL);
+    canvas.height = Math.ceil(window.innerHeight / CELL);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.uniform2f(uRes, canvas.width, canvas.height);
+    draw(performance.now()); // synchronous first frame: this is the whole point of the inline boot
+    start();
+  };
+  const useStill = () => {
+    cancelAnimationFrame(frame);
+    canvas.removeAttribute("data-live");
+  };
+  resize();
+  canvas.addEventListener("webglcontextlost", useStill);
+  window.addEventListener("resize", resize);
+  document.addEventListener("visibilitychange", start);
+  motion.addEventListener("change", start);
+  return () => {
+    useStill();
+    canvas.removeEventListener("webglcontextlost", useStill);
+    window.removeEventListener("resize", resize);
+    document.removeEventListener("visibilitychange", start);
+    motion.removeEventListener("change", start);
+    gl.deleteBuffer(buffer);
+    gl.deleteProgram(program);
+  };
+}
+
 export default function DitherField() {
-  const ref = useRef(null);
-
-  useEffect(() => {
-    const canvas = ref.current;
-    const gl = canvas.getContext("webgl", { premultipliedAlpha: false, antialias: false, depth: false });
-    if (!gl) return;
-    const program = gl.createProgram();
-    for (const [type, src] of [[gl.VERTEX_SHADER, vert], [gl.FRAGMENT_SHADER, frag]]) {
-      const shader = gl.createShader(type);
-      gl.shaderSource(shader, src);
-      gl.compileShader(shader);
-      gl.attachShader(program, shader);
-    }
-    gl.linkProgram(program);
-    gl.useProgram(program);
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    const position = gl.getAttribLocation(program, "p");
-    gl.enableVertexAttribArray(position);
-    gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
-    const uRes = gl.getUniformLocation(program, "u_res");
-    const uTime = gl.getUniformLocation(program, "u_time");
-
-    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    let frame;
-    const draw = (now) => {
-      gl.uniform1f(uTime, now / 1000);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-      // Reduced motion gets a single still frame; a hidden tab stops the loop until it returns.
-      if (!motion.matches && !document.hidden) frame = requestAnimationFrame(draw);
-    };
-    const start = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(draw);
-    };
-    const resize = () => {
-      canvas.width = Math.ceil(window.innerWidth / CELL);
-      canvas.height = Math.ceil(window.innerHeight / CELL);
-      gl.viewport(0, 0, canvas.width, canvas.height);
-      gl.uniform2f(uRes, canvas.width, canvas.height);
-      start();
-    };
-    resize();
-    window.addEventListener("resize", resize);
-    document.addEventListener("visibilitychange", start);
-    motion.addEventListener("change", start);
-    return () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener("resize", resize);
-      document.removeEventListener("visibilitychange", start);
-      motion.removeEventListener("change", start);
-      // NEVER loseContext() here: Strict Mode re-runs the effect on the SAME canvas, which would stay lost.
-    };
-  }, []);
-
-  return <canvas ref={ref} className="dither-field" aria-hidden="true" />;
+  return (
+    <>
+      {/* suppressHydrationWarning on BOTH: the boot script has already sized the canvas, and the client bundle
+          stringifies boot differently; only the server copy of the script ever runs. */}
+      <canvas id="dither-field" className="dither-field" aria-hidden="true" suppressHydrationWarning />
+      <script suppressHydrationWarning dangerouslySetInnerHTML={{ __html: `(${boot})(document.getElementById("dither-field"))` }} />
+    </>
+  );
 }

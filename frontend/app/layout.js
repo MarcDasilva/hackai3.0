@@ -6,14 +6,14 @@ const chillax = localFont({
   src: "./fonts/Chillax-Variable.woff2",
   variable: "--chillax",
   weight: "200 700",
-  display: "swap",
+  display: "block",
 });
 
 const synonym = localFont({
   src: "./fonts/Synonym-Regular.otf",
   variable: "--synonym",
   weight: "400",
-  display: "swap",
+  display: "block",
 });
 
 export const metadata = {

@@ -6,6 +6,8 @@
   --line: #d2d6cc;
   --orange: #dc552b;
   --dither: url("/dither.png");
+  --field-still: url("/dither-field.webp") center / cover no-repeat,
+    radial-gradient(#e8d8cb 1px, transparent 1px) 0 0 / 6px 6px var(--paper);
   --display: var(--chillax), sans-serif;
   --body: var(--synonym), sans-serif;
   --mono: ui-monospace, Menlo, monospace;
@@ -18,6 +20,7 @@ body { position: relative; isolation: isolate; margin: 0; background: var(--pape
   position: fixed; inset: 0; z-index: -1; width: 100%; height: 100%;
   pointer-events: none; image-rendering: pixelated;
 }
+.dither-field:not([data-live]) { background: var(--field-still); }
 a { color: inherit; text-decoration: none; }
 button { font: inherit; }
 a:focus-visible, button:focus-visible, .research-globe:focus-visible { outline: 2px solid var(--orange); outline-offset: 5px; }
@@ -44,15 +47,20 @@ a:focus-visible, button:focus-visible, .research-globe:focus-visible { outline: 
 .external:is(:hover, :focus-visible) span { transform: translate(2px, -2px); }
 .atlas {
   --diameter: min(69vw, 86svh, 1280px);
-  --opening-zoom: .32;
   --mast-height: 84px;
 }
 .title-block {
-  min-height: calc(100svh - var(--mast-height) - var(--diameter) * (1 + var(--opening-zoom)) / 2);
+  min-height: calc(100svh - var(--mast-height) - var(--diameter) / 2);
   display: grid; align-content: center; text-align: center;
   padding: clamp(32px, 5vh, 72px) 0 clamp(26px, 4vh, 52px);
 }
 h1 { margin: 0; font: 500 clamp(88px, 11.8vw, 183px)/.90 var(--display); letter-spacing: -.074em; }
+/* Page-load intro: the title and the globe are the ONLY things that appear after first paint. Everything else is
+   in the HTML and styled before hydration. globe.js sets [data-intro] on <html> as the globe starts to spin. */
+html { --intro: 0; }
+html[data-intro] { --intro: 1; }
+.title-block h1, .globe-frame { opacity: var(--intro); transition: opacity 1.6s ease-out; }
+@media (prefers-reduced-motion: reduce) { .title-block h1, .globe-frame { transition: none; } }
 /* The dither mask punches holes in the ink; an orange copy of the SAME word shares the grid cell underneath so the
    holes read orange. Both spans MUST be in one cell — any offset shows as a coloured fringe on the glyph edges. */
 .title-block h1 { display: grid; justify-items: center; }
@@ -86,13 +94,12 @@ h1 { margin: 0; font: 500 clamp(88px, 11.8vw, 183px)/.90 var(--display); letter-
   display: flex; align-items: start; justify-content: center; pointer-events: none;
 }
 .globe-frame {
-  flex: none; width: var(--diameter); aspect-ratio: 1; pointer-events: auto;
+  position: relative; flex: none; width: var(--diameter); aspect-ratio: 1; pointer-events: auto;
   transform-origin: center top; will-change: transform;
-  transform: translate(calc(var(--tour-side, 0) * var(--side-distance)), calc(var(--tour-settled, 0) * var(--lift)))
-    scale(calc(1 + var(--opening-zoom) * (1 - var(--tour-settled, 0))));
+  transform: translate(calc(var(--tour-side, 0) * var(--side-distance)), calc(var(--tour-settled, 0) * var(--lift)));
 }
-.globe-frame { background: url("/globe-poster.webp") center / contain no-repeat; }
-.globe-frame:has([data-ready]) { background-image: none; }
+.globe-outline, .globe-poster { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.globe-frame:has([data-ready]) :is(.globe-outline, .globe-poster) { visibility: hidden; }
 .research-globe { position: relative; }
 .research-globe canvas, .research-globe svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .research-globe:not([data-ready]) svg { display: none; }
@@ -100,7 +107,7 @@ h1 { margin: 0; font: 500 clamp(88px, 11.8vw, 183px)/.90 var(--display); letter-
 .globe-frame .research-globe:active { cursor: grabbing; }
 .globe-frame .research-globe:focus-visible { outline-offset: -3px; }
 .tour-stops { position: relative; z-index: 1; margin-top: -100svh; padding-top: 68svh; pointer-events: none; }
-.tour-stop { min-height: 100svh; display: flex; align-items: center; padding-block: 64px; }
+.tour-stop { min-height: 100svh; display: flex; align-items: center; padding-block: calc(var(--diameter) / 2 + var(--copy-gap)); }
 .tour-stop:nth-child(even) { justify-content: flex-end; }
 .feature-copy {
   /* Equal gutters from the viewport edge and the settled globe's rim. */
@@ -141,13 +148,15 @@ h1 { margin: 0; font: 500 clamp(88px, 11.8vw, 183px)/.90 var(--display); letter-
   h1 { font-size: clamp(78px, 18vw, 132px); }
 }
 @media (max-width: 960px) and (orientation: portrait) and (prefers-reduced-motion: no-preference) {
-  .atlas { --diameter: min(86vw, 52svh); --opening-zoom: .85; }
+  .atlas { --diameter: min(86vw, 52svh); }
   /* A fixed reading boundary scrolls with the browser, independent of camera frames. */
   .globe-stage { z-index: 2; }
   .globe-stage::before {
     content: ""; position: absolute; inset: 0 0 auto;
     height: calc(var(--lift) + var(--diameter) + 12px);
-    background: linear-gradient(to bottom, var(--paper) calc(100% - 10px), transparent);
+    background: var(--field-still);
+    background-size: 100vw 100svh, 6px 6px;
+    background-position: center top;
   }
   .feature-tour { --side-distance: 5vw; --lift: max(65px, 10svh); }
   .globe-stage { margin-inline: calc(-1 * clamp(20px, 4.4vw, 80px)); }
@@ -166,7 +175,6 @@ h1 { margin: 0; font: 500 clamp(88px, 11.8vw, 183px)/.90 var(--display); letter-
   .feature-copy h2 { font-size: 27px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .atlas { --opening-zoom: 0; }
   .globe-stage { position: relative; height: auto; padding-block: 1rem; }
   .globe-frame { transform: none; }
   .tour-stops { margin: 0; padding: 0; }
@@ -182,8 +190,8 @@ h1 { margin: 0; font: 500 clamp(88px, 11.8vw, 183px)/.90 var(--display); letter-
   .summary { animation: typeset .45s .1s ease-out both; }
 }
 @keyframes typeset {
-  from { opacity: 0; transform: translateY(9px); }
-  to { opacity: 1; transform: translateY(0); }
+  from { transform: translateY(6px); }
+  to { transform: translateY(0); }
 }
 
 /* /login */
@@ -203,7 +211,7 @@ h1 { margin: 0; font: 500 clamp(88px, 11.8vw, 183px)/.90 var(--display); letter-
 .login-card .login-switch { margin: 4px 0 0; padding: 0; background: none; color: var(--muted); font-size: 13px; border-bottom: 1px solid #a8afa3; border-radius: 0; }
 .login-card .login-switch:hover { background: none; color: var(--orange); }
 
-/* Mii editor */
+/* Figures (restroom-sign style) */
 .mii-head { display: flex; align-items: center; justify-content: space-between; min-height: 73px; border-bottom: 1px solid var(--line); }
 .mii-head nav { display: flex; gap: 28px; font-size: 14px; }
 .mii-head nav a:hover, .mii-head nav a[aria-current] { color: var(--orange); }
@@ -219,28 +227,18 @@ body:has(> .mii-shot) > :not(.mii-shot) { display: none; } /* screenshot mode: c
   mask-image: radial-gradient(ellipse at 50% 60%, #000 20%, transparent 70%);
 }
 .mii-actions { display: flex; gap: 22px; padding: 14px 0; border-top: 1px solid var(--line); font: 400 13px var(--body); }
-.mii-actions button, .mii-tabs button { border: 0; background: none; padding: 4px 0; cursor: pointer; color: var(--ink); }
-.mii-actions button:hover, .mii-tabs button:hover { color: var(--orange); }
+.mii-actions button { border: 0; background: none; padding: 4px 0; cursor: pointer; color: var(--ink); }
+.mii-actions button:hover { color: var(--orange); }
 .mii-panel { padding: 28px 0 40px 32px; }
-.mii-panel h1 { font: 500 clamp(40px, 4vw, 56px)/1 var(--display); letter-spacing: -.06em; margin: 0 0 22px; }
+.mii-panel h1 { font: 500 clamp(40px, 4vw, 56px)/1 var(--display); letter-spacing: -.06em; margin: 0 0 6px; }
+.mii-note { margin: 0 0 26px; color: var(--muted); font-size: 14px; }
 .mii-style { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; font-size: 13px; color: var(--muted); }
 .mii-style select { font: inherit; color: var(--ink); background: var(--paper); border: 1px solid var(--line); padding: 5px 8px; border-radius: 3px; }
-.mii-presets { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px 6px; margin-bottom: 26px; }
+.mii-presets { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px 6px; }
 .mii-presets button { display: grid; justify-items: center; gap: 4px; border: 0; background: none; padding: 4px 0; cursor: pointer; font: 400 11px var(--body); color: var(--muted); }
 .mii-presets img { width: 56px; height: 56px; border-radius: 50%; background: #eef0ea; border: 1px solid var(--line); transition: transform .25s ease-out; }
 .mii-presets button:hover img { transform: translateY(-3px); }
 .mii-presets button[aria-pressed="true"] img { box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--orange); }
-.mii-tabs { display: flex; gap: 18px; border-bottom: 1px solid var(--line); font: 400 10px/1.4 var(--mono); letter-spacing: .115em; text-transform: uppercase; }
-.mii-tabs button { padding: 8px 0; border-bottom: 2px solid transparent; margin-bottom: -1px; }
-.mii-tabs button[aria-selected="true"] { color: var(--orange); border-bottom-color: var(--orange); }
-.mii-controls label { display: grid; grid-template-columns: 110px 1fr; align-items: center; gap: 14px; padding: 11px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
-.mii-controls label > span:first-child { color: var(--muted); }
-.mii-controls input[type="range"] { accent-color: var(--orange); width: 100%; }
-.mii-controls select { font: inherit; color: var(--ink); background: var(--paper); border: 1px solid var(--line); padding: 5px 8px; border-radius: 3px; }
-.mii-swatches { display: flex; flex-wrap: wrap; gap: 6px; }
-.mii-swatches button { width: 20px; height: 20px; border-radius: 50%; border: 1px solid rgba(0,0,0,.12); cursor: pointer; padding: 0; transition: transform .15s; }
-.mii-swatches button:hover { transform: scale(1.15); }
-.mii-swatches button[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--orange); }
 @media (max-width: 900px) {
   .mii-stage { grid-template-columns: 1fr; }
   .mii-view { border-right: 0; border-bottom: 1px solid var(--line); }

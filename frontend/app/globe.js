@@ -25,6 +25,16 @@ export default function Globe({ children }) {
     return () => preference.removeEventListener("change", sync);
   }, []);
 
+  // The intro (title and globe fading in) starts the moment the globe can draw; the timer is the fallback for a
+  // WebGL failure so the page never stays blank. Styles for [data-intro] live in globals.css.
+  useEffect(() => {
+    if (!graphicsReady) {
+      const timer = setTimeout(() => document.documentElement.setAttribute("data-intro", ""), 3000);
+      return () => clearTimeout(timer);
+    }
+    document.documentElement.setAttribute("data-intro", "");
+  }, [graphicsReady]);
+
   useEffect(() => {
     if (!player) return;
     const orb = figure.current.querySelector(".globe-frame");
@@ -76,25 +86,26 @@ export default function Globe({ children }) {
     }
 
     function paint() {
-      const { bounds, height, diameter, shift, lift, zoom, columns, centers } = geometry;
+      const { bounds, height, diameter, shift, lift, columns, centers } = geometry;
       const leg = Math.min(Math.floor(progress), centers.length - 1);
       const ease = (1 - Math.cos(Math.PI * (progress - leg))) / 2;
       const side = leg === 0 ? ease : (leg % 2 ? 1 : -1) * (1 - 2 * ease);
       const settled = leg === 0 ? ease : 1;
-      const desiredRadius = diameter / 2 * (1 + zoom * (1 - settled));
-      const x = bounds.left + bounds.width / 2 + shift * side;
-      // Work in document coordinates. The reading columns never move or change opacity.
+      const middle = bounds.left + bounds.width / 2;
       const stageY = Math.min(Math.max(scrollY, bounds.top), bounds.bottom - height);
-      const y = stageY + lift * settled + desiredRadius;
-      let radius = desiredRadius;
+      const y = stageY + lift * settled + diameter / 2;
+      let x = middle + shift * side;
       if (!stacked.matches) {
-        for (const box of columns) {
-          const dx = Math.max(0, box.left - x, x - box.right);
+        // Move around the copy using the actual circular rim and a 16px gutter.
+        const clearance = diameter / 2 + 16;
+        for (const [index, box] of columns.entries()) {
           const dy = Math.max(0, box.top - y, y - box.bottom);
-          radius = Math.min(radius, Math.max(0, Math.hypot(dx, dy) - 16));
+          if (dy >= clearance) continue;
+          const dx = Math.sqrt(clearance ** 2 - dy ** 2);
+          x = index % 2 === 0 ? Math.max(x, box.right + dx) : Math.min(x, box.left - dx);
         }
       }
-      frame.style.transform = `translate3d(${side * shift}px,${y - stageY - radius}px,0) scale(${2 * radius / diameter})`;
+      frame.style.transform = `translate3d(${x - middle}px,${lift * settled}px,0)`;
       camera.current.degrees = 100 * settled + 155 * progress;
       camera.current.tilt = 16 * clamp(scrollY / height);
       if (!camera.current.playing && scrollY + height >= bounds.top && scrollY < bounds.bottom) camera.current.redraw?.();
@@ -113,9 +124,10 @@ export default function Globe({ children }) {
       if (!motion.matches) return;
       scrollY = window.scrollY;
       target = readProgress();
-      // Anchor jumps and scroll restoration should immediately show the destination.
-      if (Math.abs(target - progress) > .45) progress = target;
-      if (!request) {
+      // Keep the camera near its reading column even on a fast fling or an anchor jump.
+      progress = Math.max(target - .04, Math.min(target + .04, progress));
+      paint();
+      if (!request && target !== progress) {
         lastTime = performance.now();
         request = requestAnimationFrame(advance);
       }
@@ -140,7 +152,6 @@ export default function Globe({ children }) {
       geometry = {
         bounds: { left: rect.left, width: rect.width, top: rect.top + scrollY, bottom: rect.bottom + scrollY },
         height, diameter: frame.offsetWidth, shift: end.m41, lift: end.m42,
-        zoom: Number(getComputedStyle(stage).getPropertyValue("--opening-zoom")),
         centers: chapters.map(chapter => {
           const box = chapter.getBoundingClientRect();
           return box.top + scrollY + (box.height - height) / 2;
@@ -179,6 +190,13 @@ export default function Globe({ children }) {
             setSpinning(value => !value);
           }
         }}>
+          <svg className="globe-outline" viewBox="0 0 100 100" aria-hidden="true" fill="none" stroke="#9ca89c" strokeWidth=".18">
+            <circle cx="50" cy="50" r="49.8" />
+            <ellipse cx="50" cy="50" rx="24" ry="49.8" />
+            <ellipse cx="50" cy="50" rx="49.8" ry="15" />
+          </svg>
+          <img className="globe-poster" src="/globe-poster.webp" width="960" height="960"
+            fetchPriority="high" alt="" />
           {spinning !== null && <Player ref={setPlayer} component={GlobeScene} inputProps={inputProps}
             initiallyMuted compositionWidth={1440} compositionHeight={1440}
             durationInFrames={240 * fps} fps={fps} loop controls={false} spaceKeyToPlayOrPause={false}

@@ -1,60 +1,42 @@
-# Mii editor: design
+# Figures: design
 
-Simple Mii-style 3D avatars for Prospect, built from a small flat set of face options so a
-photo can be turned into one automatically. Ten presets ship as `.glb` files.
+Ten fixed pictogram figures for Prospect, one assigned to each researcher. Restroom-sign
+simplicity: a sphere head, a slab torso, two dot eyes, and one or two defining features in ink.
 
 ## Intent
 
-Give every researcher in the atlas a friendly, consistent avatar that reads at thumbnail size,
-covers a wide range of appearances, and can be produced from a single photo without an artist.
+Give every researcher in the atlas a friendly, consistent marker that reads at thumbnail size
+and can be assigned from a single photo without an artist.
 
 ## Goals and non-goals
 
-- Goals: every option is one slider or one pick; broad coverage of skin tones, hair textures,
-  eye and nose shapes, head coverings and facial hair; exportable as standard glTF.
-- Non-goals: realism, likeness beyond "recognisably them", bodies below the shoulders,
-  animation, rigging.
-- Anti-goal: anything that guesses ethnicity. The photo step describes visible features only.
+- Goals: instantly readable at 56 px; a small fixed set that still spans a room; exportable as
+  standard glTF.
+- Non-goals: likeness, per-person customisation, bodies below the torso, animation.
+- Anti-goal: anything that guesses ethnicity. Assignment looks at hair, glasses, facial hair and
+  head coverings only.
 
 ## Approaches considered
 
-1. **Procedural primitives in three.js (chosen).** Head is a smooth egg; eyes, brows and mouth
-   are flat 2D shapes bent onto its surface (the way the originals paint the face), the nose is
-   the one 3D feature, hair is a set of rounded lumps that sink into the head so the hairline is a
-   smooth curve, and the body is a tall bop-bag column: narrow under the chin, wide rounded base,
-   no limbs. No art assets, runs in the browser and in Node, exports to glTF with the
-   stock exporter. Trade-off: we own every shape in code.
-2. **Blend-shape base mesh.** Sculpt one head with morph targets and swap hair meshes. Better
-   silhouettes, but needs a modelling pipeline and hair assets per style, and every new option
-   is an asset rather than a line of code.
-3. **Ready-made avatar SDK** (Ready Player Me style). Fast to start, but photorealistic, hosted,
-   and not Mii-simple. Rejected on look and dependency.
+1. **Parametric Mii-style editor** (built first, then dropped). Thirty sliders and picks, flat
+   face decals, hair lumps, bop-bag body. Expressive but every output read as generic 3D rather
+   than a designed icon, and per-person tuning was the wrong unit of work.
+2. **Ten fixed pictogram figures (chosen).** One colour per figure, ink features, no face beyond
+   two dots. Assignment is a classification, not a reconstruction. Trade-off: two people can share
+   a figure; that is acceptable for a map marker.
 
 ## How it works
 
-- `frontend/app/mii/params.js` holds `SPEC`, the single table of options. Each row is a key, a
-  kind (`range` 0..1, `pick` from a list, or `palette` index) and a group. The editor, the
-  builder and the JSON schema are all derived from it. Skin uses the ten-step Monk scale.
-- `frontend/app/mii/build.js` turns a params object into a three.js group. Features are
-  positioned in unit-egg coordinates and projected onto the face, so the same params survive a
-  change of face shape. Flat face parts are tessellated before they are bent onto the head so the
-  curve never shows through them. Each hair style is a list of lumps (plus cones for spikes and
-  bead chains for braids); headwear shells share the head's egg taper. A hijab or turban
-  suppresses hair.
-- `frontend/scripts/export-miis.mjs` writes every preset to `frontend/public/miis/<id>.glb`
-  and checks that every option index renders. Run it with `npm run miis`.
-- `frontend/app/mii/editor.js` is the editor page at `/mii`: live preview, presets, one control
-  per SPEC row, download as glb, copy params as JSON. `?preset=<id>&shot=1` renders only the
-  canvas, which is how the thumbnails and contact sheet are produced.
+- `frontend/app/mii/personalities.js` lists the ten figures: id, name, colour, feature names.
+  `PHOTO_PROMPT` is the classification prompt for the photo step.
+- `frontend/app/mii/build.js` builds a figure from a personality: sphere head, lathe torso
+  scaled to a slab, two ink ovals pressed onto the head, then one mesh group per feature name.
+- `frontend/scripts/export-miis.mjs` writes `frontend/public/miis/<id>.glb` and
+  `personalities.json`. Run with `npm run miis`.
+- `frontend/app/mii/gallery.js` is the page at `/mii`: one live figure, ten thumbnails, download
+  as glb. `?who=<id>&shot=1` renders only the canvas for the screenshot script.
 
-## Photo to params
+## Photo to figure
 
-Not wired yet. The plan is one vision-model call with structured output: send the photo,
-`PHOTO_PROMPT` and `toJsonSchema()` from params.js, get back one params object, show it in the
-editor for the person to adjust. Nothing else changes; the schema is already derived from SPEC
-so new options flow through. Needs an API key and a server route, both to be authorised.
-
-## Left to the builder
-
-- Hair styles and headwear are placeholders in shape; tune per style against screenshots.
-- Thumbnails are static PNGs regenerated by the screenshot script, not live renders.
+Not wired. One vision-model call with `PHOTO_PROMPT` returns an id. Needs an API key and a
+server route, both to be authorised.

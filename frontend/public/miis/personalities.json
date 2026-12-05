@@ -1,0 +1,91 @@
+[
+ {
+  "id": "professor",
+  "name": "The Professor",
+  "color": "#6f93b8",
+  "features": [
+   "round-glasses",
+   "side-tufts"
+  ]
+ },
+ {
+  "id": "scholar",
+  "name": "The Scholar",
+  "color": "#a86f98",
+  "features": [
+   "hair",
+   "bun"
+  ]
+ },
+ {
+  "id": "explorer",
+  "name": "The Explorer",
+  "color": "#7fa97a",
+  "features": [
+   "cap"
+  ]
+ },
+ {
+  "id": "thinker",
+  "name": "The Thinker",
+  "color": "#d08a62",
+  "features": [
+   "hair",
+   "beard"
+  ]
+ },
+ {
+  "id": "maker",
+  "name": "The Maker",
+  "color": "#e0b53a",
+  "features": [
+   "hair",
+   "quiff",
+   "headphones"
+  ]
+ },
+ {
+  "id": "guide",
+  "name": "The Guide",
+  "color": "#5fa3a4",
+  "features": [
+   "scarf"
+  ]
+ },
+ {
+  "id": "analyst",
+  "name": "The Analyst",
+  "color": "#4f74a0",
+  "features": [
+   "hair",
+   "flat-top",
+   "square-glasses"
+  ]
+ },
+ {
+  "id": "connector",
+  "name": "The Connector",
+  "color": "#de8794",
+  "features": [
+   "hair",
+   "ponytail"
+  ]
+ },
+ {
+  "id": "newcomer",
+  "name": "The Newcomer",
+  "color": "#98b35f",
+  "features": [
+   "curls"
+  ]
+ },
+ {
+  "id": "veteran",
+  "name": "The Veteran",
+  "color": "#c46a4c",
+  "features": [
+   "grey-hair",
+   "moustache"
+  ]
+ }
+]

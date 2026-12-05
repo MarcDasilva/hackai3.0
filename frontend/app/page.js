@@ -9,6 +9,7 @@ export default function Home() {
         <Dock />
         <section className="atlas" aria-labelledby="atlas-title">
           <div className="title-block">
+            <noscript><style>{"html { --intro: 1 }"}</style></noscript>
             <h1 id="atlas-title"><span className="under" aria-hidden="true">prospect</span><span>prospect</span></h1>
             <div className="summary">
               <p className="introduction">Trace the people, papers and collaborations that shape the world of research.</p>
@@ -39,8 +40,8 @@ export default function Home() {
                 <h2>Build your<br />own avatar.</h2>
                 <p>Choose a starting face, shape its features, and export the finished avatar as a 3D model.</p>
                 <div className="avatar-samples">
-                  {["amara", "kenji", "fatima"].map(preset => (
-                    <a key={preset} href={`/mii?preset=${preset}`} aria-label={`Customize the ${preset} avatar`}>
+                  {["professor", "guide", "maker"].map(preset => (
+                    <a key={preset} href={`/mii?who=${preset}`} aria-label={`Customize the ${preset} avatar`}>
                       <img src={`/miis/${preset}.png`} alt="" width="56" height="56" loading="lazy" />
                     </a>
                   ))}

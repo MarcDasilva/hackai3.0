@@ -1,8 +1,8 @@
 import { Suspense } from "react";
-import Editor from "./editor";
+import Gallery from "./gallery";
 
-export const metadata = { title: "Prospect — Mii editor", description: "Build a simple 3D avatar from a handful of face options." };
+export const metadata = { title: "Prospect — Figures", description: "Ten simple figures, one for each kind of researcher." };
 
 export default function MiiPage() {
-  return <Suspense><Editor /></Suspense>;
+  return <Suspense><Gallery /></Suspense>;
 }
