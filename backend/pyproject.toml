@@ -1,0 +1,20 @@
+[project]
+name = "hackai-embedding"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.29.0",
+    "modal>=1.7.0",
+    "numpy>=2.5.5",
+    "pydantic>=2.14.4",
+    "scikit-learn>=1.9.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
