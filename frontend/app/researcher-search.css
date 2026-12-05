@@ -21,6 +21,8 @@
 .researcher-field [role="option"][aria-selected="true"] > span:first-child { color: var(--orange); }
 .researcher-search .muted { color: var(--muted); font-size: 12px; }
 .researcher-empty { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
+.researcher-empty:empty { margin: 0; }
+.researcher-search .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .researcher-picked {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0;
   padding: 8px 0; border-bottom: 1px solid var(--ink); font-size: 15px;

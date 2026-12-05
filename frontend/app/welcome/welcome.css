@@ -14,7 +14,7 @@
 .figure-grid input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
 .figure-grid img {
   display: block; border-radius: 50%; background: #eef0ea; border: 1px solid var(--line);
-  transition: transform .2s ease-out, box-shadow .2s ease-out;
+  transition: transform .2s ease-out;
 }
 .figure-grid label:hover img { transform: translateY(-3px); }
 .figure-grid label:has(input:checked) { color: var(--ink); }

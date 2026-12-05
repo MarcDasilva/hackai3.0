@@ -19,7 +19,9 @@ export default function Atlas() {
   useEffect(() => {
     if (!anchorId) return;
     let live = true;
-    getResearcher(anchorId).then(r => { if (live) setAnchorName(r?.name ?? null); }).catch(() => {});
+    getResearcher(anchorId)
+      .then(r => { if (live) setAnchorName(r?.name ?? null); })
+      .catch(e => { if (live) setAnchorName(`your anchor (could not load: ${e.message})`); });
     return () => { live = false; };
   }, [anchorId]);
 

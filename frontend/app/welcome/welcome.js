@@ -67,7 +67,7 @@ export default function Welcome() {
   if (!ready) return <p className="welcome-wait" role="status">Loading…</p>;
 
   return (
-    <form className="login-card welcome-card" onSubmit={submit}>
+    <form className="login-card welcome-card" onSubmit={submit} aria-labelledby="welcome-title">
       <h1 id="welcome-title">Welcome to Prospect</h1>
       <p className="introduction">Tell the atlas who you are.</p>
 

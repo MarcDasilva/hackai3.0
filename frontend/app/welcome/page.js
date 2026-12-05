@@ -9,7 +9,7 @@ export default function WelcomePage() {
   return (
     <main className="shell">
       <Dock />
-      <section className="login-stage welcome-stage" aria-labelledby="welcome-title">
+      <section className="login-stage welcome-stage">
         <Suspense><Welcome /></Suspense>
       </section>
     </main>

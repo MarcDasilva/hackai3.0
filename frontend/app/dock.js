@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Brand from "./brand";
 import GlassSurface from "./glass/GlassSurface";
 import { Figure } from "./figure";
@@ -12,9 +13,12 @@ export default function Dock() {
   // No `require`: the dock NEVER redirects. Until the session is known (and always during SSR of the
   // static landing page) it renders the logged-out links, then swaps once the browser client answers.
   const { session, profile } = useSession();
+  const [logOutFailed, setLogOutFailed] = useState(false);
 
   async function logOut() {
-    await supabase.auth.signOut();
+    const { error } = await supabase.auth.signOut();
+    // On failure supabase-js keeps the local session, so reloading would just show the logged-in dock again.
+    if (error) return setLogOutFailed(true);
     // A full load, NOT router.push: signing out makes the current page's useSession("profile")
     // router.replace("/login"), and a soft push to "/" loses that race.
     window.location.assign("/");
@@ -32,7 +36,7 @@ export default function Dock() {
               <a className="dock-figure" href="/welcome?edit=1" aria-label="Edit your profile" title={profile?.display_name}>
                 <Figure id={profile?.figure} size={28} />
               </a>
-              <button type="button" className="dock-logout" onClick={logOut}>Log out</button>
+              <button type="button" className="dock-logout" onClick={logOut}>{logOutFailed ? "Log out failed, retry" : "Log out"}</button>
             </>
           ) : (
             <>
