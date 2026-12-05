@@ -14,17 +14,21 @@ import { getProfile } from "./atlas-data";
  */
 export function useSession(require) {
   const router = useRouter();
-  const [state, setState] = useState({ session: undefined, profile: undefined });
+  const [state, setState] = useState({ session: undefined, profile: undefined, error: null });
 
-  // A failed profile read resolves to null rather than hanging `loading` forever — the page then
-  // treats the user as having no profile and /welcome lets them write one, which is the safe default.
+  // A failed profile read must NEVER look like "no profile": that would send a real user to /welcome,
+  // where Continue overwrites their row. On failure keep the last known profile (the read reruns on
+  // every auth event, including token refresh) and surface `error` for pages that want to say so.
   const load = useCallback(async session => {
-    let profile = null;
-    if (session) {
-      try { profile = await getProfile(session.user.id); }
-      catch (error) { console.error("profile load failed", error); }
+    if (!session) return setState({ session, profile: null, error: null });
+    try {
+      const profile = await getProfile(session.user.id);
+      setState({ session, profile, error: null });
+    } catch (error) {
+      console.error("profile load failed", error);
+      setState(s => ({ session, profile: s.profile === undefined ? null : s.profile, error }));
+      // First load failed: `profile` is null but `error` is set, so the redirect below is skipped.
     }
-    setState({ session, profile });
   }, []);
 
   useEffect(() => {
@@ -37,7 +41,7 @@ export function useSession(require) {
   useEffect(() => {
     if (loading || !require) return;
     if (!state.session) router.replace("/login");
-    else if (require === "profile" && !state.profile) router.replace("/welcome");
+    else if (require === "profile" && !state.profile && !state.error) router.replace("/welcome");
   }, [loading, require, state, router]);
 
   const refreshProfile = useCallback(async () => {
@@ -45,5 +49,5 @@ export function useSession(require) {
     await load(data.session);
   }, [load]);
 
-  return { session: state.session, profile: state.profile, loading, refreshProfile };
+  return { session: state.session, profile: state.profile, error: state.error, loading, refreshProfile };
 }

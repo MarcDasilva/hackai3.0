@@ -13,7 +13,7 @@ const pickOf = r => r && { author_id: r.author_id, name: r.name, institution: r.
 export default function Welcome() {
   const router = useRouter();
   const edit = useSearchParams().get("edit") === "1";
-  const { session, profile, loading } = useSession("session");
+  const { session, profile, loading, error } = useSession("session");
   const [name, setName] = useState("");
   const [self, setSelf] = useState(null);
   const [anchor, setAnchor] = useState(null);
@@ -29,7 +29,7 @@ export default function Welcome() {
 
   // Prefill ONCE: a token refresh reloads the session and must not overwrite what the user has typed.
   useEffect(() => {
-    if (loading || !session || leaving || filled.current) return;
+    if (loading || !session || leaving || filled.current || error) return;
     filled.current = true;
     if (!profile) {
       setName(session.user.email?.split("@")[0] || "");
@@ -64,6 +64,7 @@ export default function Welcome() {
     }
   }
 
+  if (error && !profile) return <p className="welcome-wait" role="alert">Your profile could not be loaded, so nothing is shown here to avoid overwriting it. <a href="/welcome">Try again</a>.</p>;
   if (!ready) return <p className="welcome-wait" role="status">Loading…</p>;
 
   return (

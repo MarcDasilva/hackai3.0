@@ -7,6 +7,9 @@ import { isSaved, toggleSaved } from "../../../atlas-data";
 import { describePath, findPaths, getPerson } from "./data";
 import "./path.css";
 
+// The crawler GUESSES supervision from authorship order — the UI never shows it as a bare fact (spec anti-goal).
+const SUPERVISED_RULE = "Inferred by the crawler: two or more joint papers with one as first and the other as last author, sharing an institution, and the supervisor publishing at least five years earlier.";
+
 const TAB_NAMES = ["Most likely", "Alternative 1", "Alternative 2"];
 
 /** Whole-number percent of the product of hop probabilities; anything under 1% says so. */
@@ -26,7 +29,7 @@ function hopLabel(hop) {
 }
 
 export default function PathView({ target }) {
-  const { session, profile, loading } = useSession("profile");
+  const { session, profile, loading, error } = useSession("profile");
   const source = profile ? profile.author_id || profile.anchor_author_id : null;
   const anchored = !!profile && !profile.author_id;
   const userId = session?.user.id;
@@ -101,6 +104,7 @@ export default function PathView({ target }) {
     tabRefs.current[next]?.focus();
   }
 
+  if (!loading && !profile && error) return <section className="path-page"><p role="alert">Your profile could not be loaded. <a href={`/r/${target}/path`}>Try again</a>.</p></section>;
   if (loading || !profile) return <section className="path-page" aria-busy="true" />;
 
   const current = shown[sel];
@@ -192,7 +196,7 @@ function Chain({ view, profile, anchored }) {
                     <p className="chain-name">{profile.display_name} <span className="chain-you">you</span></p>
                     <p className="chain-meta">
                       {anchored
-                        ? <>via <a href={`/r/${node.id}`}>{node.name}</a>{node.institution && ` · ${node.institution}`}{supervises(node.id) && " · supervisor"}</>
+                        ? <>via <a href={`/r/${node.id}`}>{node.name}</a>{node.institution && ` · ${node.institution}`}{supervises(node.id) && <> · <span className="chain-inferred" title={SUPERVISED_RULE}>supervisor (inferred)</span></>}</>
                         : <>{node.institution}</>}
                     </p>
                   </>
@@ -200,7 +204,7 @@ function Chain({ view, profile, anchored }) {
                   <>
                     <p className="chain-name"><a href={`/r/${node.id}`}>{node.name}</a></p>
                     <p className="chain-meta">
-                      {[node.institution, supervises(node.id) && "supervisor", !node.expanded && "not yet expanded"].filter(Boolean).join(" · ")}
+                      {[node.institution, !node.expanded && "not yet expanded"].filter(Boolean).join(" · ")}{supervises(node.id) && <> · <span className="chain-inferred" title={SUPERVISED_RULE}>supervisor (inferred)</span></>}
                     </p>
                   </>
                 )}

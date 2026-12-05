@@ -9,7 +9,7 @@ import Orbit from "./orbit";
 
 export default function Atlas() {
   const router = useRouter();
-  const { session, profile, loading } = useSession("profile");
+  const { session, profile, loading, error } = useSession("profile");
   const userId = session?.user.id;
   const anchorId = profile && !profile.author_id ? profile.anchor_author_id : null;
   const [anchorName, setAnchorName] = useState(null);
@@ -33,6 +33,7 @@ export default function Atlas() {
   }, [userId]);
 
   // useSession is redirecting to /login or /welcome; render nothing user-specific until it settles.
+  if (!loading && !profile && error) return <p className="atlas-wait" role="alert">Your atlas could not be loaded. <a href="/atlas">Try again</a>.</p>;
   if (loading || !profile) return <p className="atlas-wait" role="status">Loading your atlas…</p>;
 
   const people = saved?.filter(s => s.kind === "researcher") ?? [];

@@ -81,3 +81,5 @@
   .chain-hop { padding-left: calc(var(--rail) + 10px); }
   .path-tabs button { font-size: 14px; }
 }
+
+.chain-inferred { border-bottom: 1px dotted var(--muted); cursor: help; }

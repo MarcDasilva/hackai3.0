@@ -11,6 +11,7 @@ import { rewind } from "./rewind";
 
 /** Rule text for each inferred field, from the crawler spec's "Where each field comes from" table. */
 const RULES = {
+  supervised: "Inferred by the crawler: two or more joint papers with one as first and the other as last author, sharing an institution, and the supervisor publishing at least five years earlier.",
   role: "Role comes from a lab or department page, and none was crawled. This guess comes from author positions over the last five years: principal investigator when the career is 8+ years and they are last author on at least 40% of multi-author papers; student or postdoc when the career is 6 years or less and they are first author on at least 40%.",
   students: "Inferred from co-authorship, not a lab page: yes when they are last author on two or more recent papers whose first author began publishing within the previous five years.",
   group_size: "Inferred from co-authorship, not a lab page: distinct co-authors who share their institution on two or more papers in the last two years.",
@@ -343,7 +344,7 @@ function Collaborators({ id, name, load }) {
                     ? `same department: ${r.department}`
                     : [r.joint_papers != null && plural(r.joint_papers, "joint paper"), r.last_joint_year && `last ${r.last_joint_year}`].filter(Boolean).join(" · ")}
                   {r.supervised && (
-                    <span className="rp-supervised" title={r.supervisor_id === id ? `${name} supervised ${r.name}` : `${r.name} supervised ${name}`}>supervised</span>
+                    <span className="rp-supervised" title={(r.supervisor_id === id ? `${name} supervised ${r.name}. ` : `${r.name} supervised ${name}. `) + RULES.supervised}>supervised (inferred)</span>
                   )}
                 </span>
               </Link>
