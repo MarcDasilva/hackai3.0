@@ -10,7 +10,7 @@ import "./orbit.css";
 const TAU = Math.PI * 2;
 const SIZE = [64, 40, 28];
 const FONT = [15, 12, 10.5];
-// Below this width ring-two names collide with each other; their tooltips and aria-labels still carry them.
+// Below this width the outer label margin is dropped and every label is set smaller.
 const NARROW = 560;
 const edgeOpacity = p => Math.min(0.9, Math.max(0.15, p ?? 0));
 const figureSrc = id => `/miis/${PERSONALITIES.some(p => p.id === id) ? id : "newcomer"}.png`;
@@ -27,15 +27,16 @@ function fitLabel(name, maxPx, fontSize) {
 }
 
 /**
- * Ring geometry for a W-pixel square. Narrow screens drop ring-two labels, which frees the outer
- * margin, and push ring one outward with a smaller centre — otherwise 12 forty-pixel figures
- * overlap each other and the centre's name lines at 390px.
+ * Ring geometry for a W-pixel square. Narrow screens set labels smaller, keep only room for a
+ * 9px ring-two name below the outer ring, and push ring one outward with a smaller centre —
+ * otherwise 12 forty-pixel figures overlap each other and the centre's name lines at 390px.
  */
 function rings(W) {
   const c = W / 2;
   const narrow = W < NARROW;
-  const r2 = c - (narrow ? SIZE[2] / 2 + 2 : SIZE[2] / 2 + FONT[2] + 10);
-  return { c, narrow, r2, r1: r2 * (narrow ? 0.67 : 0.56), centre: narrow ? 52 : SIZE[0], font1: narrow ? 11 : FONT[1] };
+  const font2 = narrow ? 9 : FONT[2];
+  const r2 = c - (SIZE[2] / 2 + font2 + (narrow ? 5 : 10));
+  return { c, narrow, r2, r1: r2 * (narrow ? 0.67 : 0.56), centre: narrow ? 52 : SIZE[0], font1: narrow ? 11 : FONT[1], font2 };
 }
 
 /**
@@ -54,7 +55,7 @@ function slotOrder(anchor, parents, rest) {
 }
 
 function layout(data, W, anchorNode, anchorName) {
-  const { c, narrow, r1, r2, font1 } = rings(W);
+  const { c, r1, r2, font1, font2 } = rings(W);
   const at = (r, a) => [c + r * Math.cos(a), c + r * Math.sin(a)];
   const parentIds = new Set(data.ring2.map(n => n.parent));
   const parents = data.ring1.filter(n => parentIds.has(n.id));
@@ -83,8 +84,8 @@ function layout(data, W, anchorNode, anchorName) {
     edges.push({ key: `1-${n.id}`, ring: 1, x1: c, y1: c, x2: x, y2: y, opacity: n.anchor ? 0.9 : edgeOpacity(n.probability) });
   });
 
-  const spread = Math.min((TAU / Math.max(parents.length, 1)) * 0.8 / 4, (14 * Math.PI) / 180);
-  const fit2 = Math.min(84, r2 * spread - 4);
+  const spread = Math.min((TAU / Math.max(parents.length, 1)) * 0.92 / 4, (15 * Math.PI) / 180);
+  const fit2 = Math.min(84, r2 * spread - 2);
   for (const parent of parents) {
     const p = byId.get(parent.id);
     const kids = data.ring2.filter(n => n.parent === parent.id);
@@ -93,7 +94,7 @@ function layout(data, W, anchorNode, anchorName) {
       const [x, y] = at(r2, angle);
       nodes.push({
         ...n, ring: 2, x, y, angle,
-        label: narrow ? null : fitLabel(n.name, fit2, FONT[2]), font: FONT[2],
+        label: fitLabel(n.name, fit2, font2), font: font2,
         tie: `${papers(n.joint_papers)} with ${p.name}`,
       });
       edges.push({ key: `2-${n.id}`, ring: 2, x1: p.x, y1: p.y, x2: x, y2: y, opacity: edgeOpacity(n.probability) });
@@ -109,6 +110,10 @@ function layout(data, W, anchorNode, anchorName) {
  * anchor is drawn as a highlighted ring-one node and every ring-one tie is the anchor's.
  */
 export default function OrbitView({ sourceId, profile }) {
+  return sourceId ? <Orbit key={sourceId} sourceId={sourceId} profile={profile} /> : null;
+}
+
+function Orbit({ sourceId, profile }) {
   const router = useRouter();
   const frame = useRef(null);
   const [W, setW] = useState(640);
@@ -131,8 +136,6 @@ export default function OrbitView({ sourceId, profile }) {
 
   useEffect(() => {
     let live = true;
-    setState({ status: "loading" });
-    setActive(null);
     loadOrbit(sourceId, anchored).then(
       data => live && setState({ status: "ready", data }),
       error => live && setState({ status: "error", error }),
@@ -148,6 +151,9 @@ export default function OrbitView({ sourceId, profile }) {
   const orbit = useMemo(() => data && layout(data, W, anchorNode, anchorName), [data, W, anchorNode, anchorName]);
 
   const { c, r1, r2, centre } = rings(W);
+  // Touch NEVER opens the tooltip: iOS treats a hover-time DOM change as the first tap and would
+  // need a second tap to follow the link.
+  const hover = id => event => { if (event.pointerType === "mouse") setActive(id); };
   const tip = orbit?.nodes.find(n => n.id === active);
   const count = orbit?.nodes.length ?? 0;
   const name = profile?.display_name || "You";
@@ -163,7 +169,7 @@ export default function OrbitView({ sourceId, profile }) {
   };
 
   return (
-    <figure className="orbit" ref={frame}>
+    <figure className="orbit-view" ref={frame}>
       <svg viewBox={`0 0 ${W} ${W}`} role="group" aria-label={`${name}'s orbit, ${count} researchers`}>
         <defs>
           <clipPath id={clipId} clipPathUnits="objectBoundingBox"><circle cx=".5" cy=".5" r=".5" /></clipPath>
@@ -174,7 +180,7 @@ export default function OrbitView({ sourceId, profile }) {
         </g>
 
         {orbit && (
-          <g key={sourceId}>
+          <g>
             {[1, 2].map(ring => (
               <g key={ring} className="orbit-ring" data-ring={ring} aria-hidden="true">
                 {orbit.edges.filter(e => e.ring === ring).map(e => (
@@ -193,18 +199,26 @@ export default function OrbitView({ sourceId, profile }) {
                       aria-label={`${n.name}, ${n.institution || "institution unknown"}`}
                       aria-describedby={active === n.id ? tipId : undefined}
                       onClick={go}
-                      onMouseEnter={() => setActive(n.id)} onMouseLeave={() => setActive(null)}
+                      onPointerEnter={hover(n.id)} onPointerLeave={() => setActive(null)}
                       onFocus={() => setActive(n.id)} onBlur={() => setActive(null)}>
                       <g className="orbit-node__body">
                         {n.anchor && <circle className="orbit-halo" r={s / 2 + 4} />}
                         <circle className="orbit-node__disc" r={s / 2} />
                         <image href={figureSrc(figureFor(n.id))} x={-s / 2} y={-s / 2} width={s} height={s} clipPath={`url(#${clipId})`} />
                         <circle className="orbit-node__rim" r={s / 2} />
-                        {n.label && <text y={s / 2 + n.font + 3} fontSize={n.font} aria-hidden="true">{n.label}</text>}
                       </g>
                     </a>
                   );
                 })}
+              </g>
+            ))}
+            {/* Names paint above EVERY figure so a tight ring never hides one under its neighbour. */}
+            {[1, 2].map(ring => (
+              <g key={ring} className="orbit-ring" data-ring={ring} aria-hidden="true">
+                {orbit.nodes.filter(n => n.ring === ring).map(n => (
+                  <text key={n.id} className="orbit-label" data-ring={ring} data-active={active === n.id ? "" : undefined}
+                    x={n.x} y={n.y + SIZE[ring] / 2 + n.font + 3} fontSize={n.font}>{n.label}</text>
+                ))}
               </g>
             ))}
           </g>
@@ -223,7 +237,7 @@ export default function OrbitView({ sourceId, profile }) {
 
       {tip && (
         <div id={tipId} className="orbit-tip" role="tooltip"
-          style={{ left: `${(tip.x / W) * 100}%`, top: `${((tip.y - SIZE[tip.ring] / 2 - 12) / W) * 100}%`, "--tx": `${(tip.x / W) * 100}%` }}>
+          style={{ left: tip.x, top: tip.y - SIZE[tip.ring] / 2 - 12, "--tx": `${(tip.x / W) * 100}%` }}>
           <strong>{tip.name}</strong>
           <span>{tip.institution || "Institution unknown"}</span>
           <span>{tip.tie}</span>

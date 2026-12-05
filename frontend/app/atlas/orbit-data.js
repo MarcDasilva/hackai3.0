@@ -18,20 +18,23 @@ const node = (n, rows) => {
 
 /**
  * Everyone drawn on the orbit, in three round trips: the source's top 12, then the first six
- * ring-one nodes' top 8 each, then ONE researchers lookup for expansion and missing institutions.
+ * ring-one nodes' neighbours, then ONE researchers lookup for expansion and missing institutions.
  * When `anchored`, the anchor itself takes a ring-one slot, so only 11 neighbours are kept and
  * ring two is grown from the neighbours, NEVER from the anchor — its next-best neighbours are
- * already ring one. A pair stored in both directions is counted once.
+ * already ring one. A pair stored in both directions is counted once, so each fetch over-asks
+ * and trims AFTER removing repeats.
  */
 export async function loadOrbit(sourceId, anchored) {
   const seen = new Set([sourceId]);
-  const first = (await getNeighbours(sourceId, RING_ONE))
+  const first = (await getNeighbours(sourceId, RING_ONE * 2))
     .filter(n => !seen.has(n.other) && seen.add(n.other))
     .slice(0, anchored ? RING_ONE - 1 : RING_ONE);
   const placed = new Set([sourceId, ...first.map(n => n.other)]);
 
   const parents = first.slice(0, PARENTS);
-  const batches = await Promise.all(parents.map(p => getNeighbours(p.other, 8)));
+  // A parent's strongest ties are mostly ring one and earlier parents' picks; asking for every
+  // id that could already be placed plus four guarantees four fresh ones whenever they exist.
+  const batches = await Promise.all(parents.map(p => getNeighbours(p.other, RING_ONE + 1 + RING_TWO + PER_PARENT)));
   // Parents claim in rank order so a shared collaborator sits under the STRONGER parent.
   const second = [];
   parents.forEach((p, i) => {
