@@ -68,7 +68,7 @@ def find_matches(sb, user_id: str, goal: str | None = None, k: int = 15, pool: i
     goal = view.goal_type if view.goal_type in GOALS else "collaboration"
     user_text = render_query(view.model_copy(update={"goal_type": goal}))
 
-    cands = sb.select("candidates", {"select": "rank,profile,path,path_p,connector", "user_id": f"eq.{user_id}",
+    cands = sb.select("candidates", {"select": "rank,author_id,profile,path,path_p,connector", "user_id": f"eq.{user_id}",
                                      "order": "rank.asc"})
     vecs = embed([user_text] + [render_stored(c["profile"]) for c in cands], embed_url)
     q, cand_vecs = vecs[0], vecs[1:]
@@ -81,14 +81,19 @@ def find_matches(sb, user_id: str, goal: str | None = None, k: int = 15, pool: i
         rows = {r["author_id"]: r for r in sb.select("researchers", {"select": FIELDS, "author_id": f"in.({ids})"})}
     out = [_card(rows.get(n["author_id"], n), "network", float(n["similarity"])) for n in near]
 
+    # De-duplicate on the OpenAlex id (graph.py's profile, else the id connect.py resolved onto the row),
+    # and on the name too: older candidate rows carry neither id.
+    norm = lambda s: " ".join(str(s or "").lower().replace("‐", "-").split())
     seen = {c["author_id"] for c in out} | me
+    seen_names = {norm(c["name"]) for c in out if c.get("name")}
     for c, v in zip(cands, cand_vecs):
         p = c["profile"]
-        aid = p.get("openalex_id")
-        if aid in seen:
+        aid = p.get("openalex_id") or c.get("author_id")
+        if (aid and aid in seen) or norm(p.get("name")) in seen_names:
             continue
         seen.add(aid)
-        card = _card(p, "new", sum(a * b for a, b in zip(q, v)))   # both normalized: dot = cosine
+        seen_names.add(norm(p.get("name")))
+        card = _card({**p, "author_id": aid}, "new", sum(a * b for a, b in zip(q, v)))   # normalized: dot = cosine
         card.update(homepage=p.get("homepage"), web_rank=c["rank"], path=c.get("path"), path_p=c.get("path_p"))
         out.append(card)
 
@@ -115,7 +120,8 @@ def main() -> None:
                        embed_url=env.get("EMBED_URL", EMBED_URL))
     print(f"goal={res['goal']}  pool={res['pool']}\n{res['user_text']}\n")
     for i, m in enumerate(res["matches"], 1):
-        print(f"{i:2}. {m['similarity']:.3f}  [{m['source']:7}] {m['institution'] or '?'} | {m['role'] or '?'} | {', '.join(m['topics'])}")
+        print(f"{i:2}. {m['similarity']:.3f}  [{m['source']:7}] {m['name']} | {m['institution'] or '?'} | "
+              f"{m['role'] or '?'} | {', '.join(m['topics'])}")
 
 
 if __name__ == "__main__":

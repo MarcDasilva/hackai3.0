@@ -63,17 +63,26 @@ def guess_stage(profile: dict, cand: dict) -> str:
     return "student" if total == 0 else "early-career" if total < 15 else "mid-career" if total < 60 else "senior"
 
 
+def merge_topics(typed: str, profile_topics: list[str], n: int = 5) -> list[str]:
+    """Up to n topics, the interests the user TYPED first (their own words, what they want next), then the
+    profile's topics (OpenAlex / read from the CV: what they did, e.g. a past internship's field) to fill.
+    Shared with pipeline/graph.py so /matches and the research run embed the same user text."""
+    out: list[str] = []
+    for t in [*re.split(r"[,;\n]", typed or ""), *(profile_topics or [])]:
+        t = t.strip()[:60]
+        if t and t.lower() not in {o.lower() for o in out}:
+            out.append(t)
+    return out[:n]
+
+
 def to_view(profile: dict, goal: str | None = None, stage: str | None = None) -> UserEmbedView:
     cand = profile.get("candidate") or {}
     answers = profile.get("onboarding") or {}
     # Same goal text as pipeline/graph.py user_query_text: the goal answer plus who they want to reach.
     goal_text = (" ".join(x for x in (_txt(answers.get("goal")), _txt(answers.get("reach"))) if x)
                  or _txt(cand.get("summary")) or "Looking for researchers who fit my interests.")
-    topics = _names(cand.get("topics"), 5)
     typed = _txt(profile.get("interests")) or _txt((profile.get("work") or {}).get("interests"))
-    for t in re.split(r"[,;\n]", typed):
-        if t.strip() and len(topics) < 5 and t.strip() not in topics:
-            topics.append(t.strip()[:60])
+    topics = merge_topics(typed, _names(cand.get("topics"), 5))
     works = [w for w in cand.get("works") or [] if _txt(w.get("title"))][:3]
     inst = (_txt((cand.get("institutions") or {}).get("current")) or _txt(profile.get("institution"))
             or _txt((profile.get("work") or {}).get("institution")))

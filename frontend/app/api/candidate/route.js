@@ -103,8 +103,10 @@ export async function POST(req) {
   ]);
 
   // ponytail: no key means the OpenAlex half still ships; the CV half and the suggestions wait for one.
-  if (!process.env.ANTHROPIC_API_KEY) {
-    if (!openalex && !github) return Response.json({ error: "ANTHROPIC_API_KEY is not set and neither OpenAlex nor GitHub matched." }, { status: 503 });
+  // Claude is reached through OpenRouter's Anthropic-compatible API with the OpenRouter key.
+  const llmKey = process.env.OPENROUTER_API_KEY || process.env.ANTHROPIC_API_KEY;
+  if (!llmKey) {
+    if (!openalex && !github) return Response.json({ error: "OPENROUTER_API_KEY is not set and neither OpenAlex nor GitHub matched." }, { status: 503 });
     const empty = { name, field: "", subfield: "", topics: [], venues: [], institutions: { current: "", past: [] }, works: [] };
     // Typed names plus any plain-text contact files, one name per line or comma; PDFs and Word files need the model.
     let listed = contacts;
@@ -139,9 +141,9 @@ export async function POST(req) {
     "Build the candidate profile.",
   ].join("\n\n") });
 
-  const client = new Anthropic();
+  const client = new Anthropic({ baseURL: "https://openrouter.ai/api", apiKey: llmKey });
   const response = await client.messages.parse({
-    model: "claude-opus-5-5",
+    model: "anthropic/claude-sonnet-5.5",
     max_tokens: 16000,
     output_config: { effort: "medium", format: zodOutputFormat(Candidate) },
     system: [

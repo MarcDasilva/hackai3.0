@@ -42,6 +42,7 @@ import httpx
 from langchain_core.runnables import RunnableLambda
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "backend"))
+from embedding.match_user import merge_topics  # noqa: E402
 from embedding.stored_profiles import render_stored  # noqa: E402
 from embedding.views import Institution, UserEmbedView, WorkRef, render_query  # noqa: E402
 from langchain_openai import ChatOpenAI
@@ -62,9 +63,10 @@ LOCAL_URL = os.environ.get("LMSTUDIO_URL", "http://192.168.150.183:41234/v1")
 LOCAL_MODEL = os.environ.get("LMSTUDIO_MODEL", "qwen/qwen3.5-4b")
 UA = {"User-Agent": "Mozilla/5.0 (Macintosh) prospect-research/1.0"}
 EMBED_MODEL = "helperfci/researcher-matcher-bge-base-v5"
-# The same model served remotely (backend's embedding endpoint, POST {"texts"} -> {"vectors"}); connect.py
-# imports this name. Unset, the model loads in this process.
-EMBED_URL = os.environ.get("EMBED_URL")
+# The same model served remotely (backend/embedding/embed_service.py, POST {"texts"} -> {"vectors"});
+# connect.py imports this name and has no local fallback, so it always has a value: the deployed endpoint
+# unless EMBED_URL overrides it. EMBED=local loads the model in this process instead.
+EMBED_URL = os.environ.get("EMBED_URL") or "https://jeremy-siu1234567890--hackai-embed-embedder-embed.us-east.modal.run"
 TARGET = int(os.environ.get("CANDIDATES", "20"))
 # Over-collect so the rank does real work; OpenAlex candidates are free, so collect generously.
 COLLECT = TARGET * 4
@@ -98,7 +100,7 @@ class Queries(BaseModel):
     queries: list[Query] = Field(description="One per agent, each aimed at a different corner of the field")
     institutions: list[str] = Field([], description="Institutions the user named wanting to reach, if any")
     # The two UserEmbedView fields a form cannot fill; the matcher model was trained with them present.
-    goal_type: str = Field("collaboration", description="'supervisor' (wants an advisor), 'collaboration', 'job', or 'feedback'")
+    goal_type: str = Field("collaboration", description="'supervisor' (wants an advisor), 'collaboration' or 'job' (a postdoc or research position)")
     stage: str = Field("student", description="'student', 'early-career', 'mid-career', 'senior' or 'industry'")
 
 
@@ -374,7 +376,8 @@ def embed(texts: list[str]) -> list[dict]:
     call loads it, about 50 s, then ~100 texts/s on the Mac GPU); EMBED=tfidf for offline or tests."""
     global _model
     if os.environ.get("EMBED", "model") != "tfidf":
-        if EMBED_URL and _model is None:
+        # Both sides kept: the warm server first unless EMBED=local, and a dead server falls back to loading the model here.
+        if os.environ.get("EMBED") != "local" and EMBED_URL and _model is None:
             try:
                 vecs = httpx.post(EMBED_URL, json={"texts": texts}, timeout=300).raise_for_status().json()["vectors"]
                 return [dict(enumerate(v)) for v in vecs]
@@ -468,9 +471,39 @@ def user_query_text(state: State) -> str:
     me = state.get("me") or {}
     return render_query(UserEmbedView(
         goal_type=state.get("goal_type") or "collaboration", goal_text=goal, stage=state.get("stage") or "student",
-        has_papers=bool(state.get("titles")), topics=(me.get("topics") or [])[:5],
+        has_papers=bool(state.get("titles")), topics=user_topics(state),
         work=[WorkRef(title=t[:200]) for t in (state.get("titles") or [])[:3]],
         institution=Institution(name=me["institution"]) if me.get("institution") else None))
+
+
+def user_topics(state: State) -> list[str]:
+    """Up to five topics: the interests the user typed at /welcome first, then the profile's (OpenAlex / CV).
+    The same rule as /matches (backend/embedding/match_user.merge_topics)."""
+    u = state["user"]
+    typed = (u.get("work") or {}).get("interests") or u.get("interests") or ""
+    return merge_topics(typed, [t for t in ((state.get("me") or {}).get("topics") or []) if t])
+
+
+GOALS = ("collaboration", "supervisor", "job")   # the matcher model was trained on exactly these three
+
+
+def explicit_goal(user: dict) -> str | None:
+    """The goal the user picked in the UI: onboarding.goal_type. It beats the model's classification of free
+    text. NOT the top-level profiles.goal_type: store_goal() writes the classification there."""
+    g = (user.get("onboarding") or {}).get("goal_type")
+    return g if g in GOALS else None
+
+
+def in_researchers(ids: list[str]) -> set[str]:
+    """The ids that already have a `researchers` row. A run without Supabase (a fake profile from a
+    file) checks nothing."""
+    if not ids or not os.environ.get("SUPABASE_URL"):
+        return set()
+    out = set()
+    for i in range(0, len(ids), 100):
+        out |= {r["author_id"] for r in sb_get("researchers", select="author_id",
+                                                 author_id=f"in.({','.join(ids[i:i + 100])})")}
+    return out
 
 
 def plan(state: State) -> State:
@@ -481,7 +514,9 @@ def plan(state: State) -> State:
         f"the user's own subfield, its adjacent methods, and the kind of work the person they want to reach "
         f"does. Also list any institutions they named wanting to reach, and classify their goal type and career stage.")
     # The embed view takes a closed vocabulary; a small model answers "networking" or "early career".
-    goal = next((g for g in ("supervisor", "collaboration", "job", "feedback") if g in q.goal_type.lower()), "collaboration")
+    # The UI's explicit choice wins; otherwise the model's guess, within the three goals the matcher knows
+    # ("feedback" was dropped from it: UserEmbedView would reject it).
+    goal = explicit_goal(state["user"]) or next((g for g in GOALS if g in q.goal_type.lower()), "collaboration")
     guess = q.stage.lower().replace(" ", "-")
     guess = next((st for st in ("student", "early-career", "mid-career", "senior", "industry") if st in guess or guess in st), "student")
     stage = state.get("stage") or guess      # the form's career stage beats the model's guess
@@ -525,8 +560,12 @@ def search(state: State) -> State:
         # Active and established: a paper in the last two years and at least ten overall. This is also
         # what drops the people old lab pages still list.
         keep = [a for a in authors["results"] if recent(a) > 0 and (a.get("works_count") or 0) >= 10]
+        # Only people NOT already in `researchers`: /matches ranks those from the map's own vectors, so
+        # finding them here lists them twice and spends a judge call on someone known.
+        known = in_researchers([short(a["id"]) for a in keep])
+        keep = [a for a in keep if short(a["id"]) not in known]
         emit(type="tool", agent=i, name="openalex.authors", input=f"{len(ids)} ids", active=len(keep),
-             dropped=len(authors["results"]) - len(keep), ms=ms)
+             dropped=len(authors["results"]) - len(keep), already_known=len(known), ms=ms)
         return sorted(keep, key=lambda a: -local[short(a["id"])]), local, len(works["results"])
 
     query_vec = embed([user_query_text(state)])[0]
@@ -693,10 +732,11 @@ def rank(state: State) -> State:
     wanted = [i.lower() for i in state.get("institutions") or []]
     scored = []
     for v, p in zip(vecs[1:], state["profiles"]):
-        s = cosine(vecs[0], v)
-        if any(i in (p.get("institution") or "").lower() for i in wanted):
-            s *= 1.25           # the "reach" answer is a boost, never the seed of the search
-        scored.append((s, p))
+        raw = cosine(vecs[0], v)
+        s = raw * 1.25 if any(i in (p.get("institution") or "").lower() for i in wanted) else raw
+        # the "reach" answer is a boost, never the seed of the search. `similarity` keeps the raw cosine:
+        # /matches re-scores against the map, and only raw scores are comparable across the two.
+        scored.append((s, {**p, "similarity": round(raw, 4)}))
     scored.sort(key=lambda s: -s[0])
     ranked = [{**p, "score": round(s, 4)} for s, p in scored[:TARGET]]
     emit(type="ranked", people=[{"name": p["name"], "openalex_id": p["openalex_id"], "institution": p.get("institution"),
