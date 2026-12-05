@@ -96,7 +96,8 @@ export const HAIR = {
   "curtains": [{ yFront: 0.22, ySide: -0.2, yBack: -0.6, dip: 0.32, thick: 0.08 }],
 };
 /** Eye half-extents [x, y, z] in head units; the stage scales from these when blinking. */
-export const EYE = [0.15, 0.235, 0.04];
+export const EYE = [0.15, 0.235, 0.05];
+export const EYE_LIFT = 0.03;
 export const FLOOR = -4.2; // world y of the torso base before g.position.y is applied
 
 export function buildFigure(person, finish = FINISHES[0]) {
@@ -113,8 +114,9 @@ export function buildFigure(person, finish = FINISHES[0]) {
   // Unlit: a lit squashed sphere shades like a pebble and stops reading as a flat oval.
   const eyeInk = new T.MeshBasicMaterial({ color: inkHex });
   for (const side of [-1, 1]) {
-    const eye = add(mesh(geo(T.SphereGeometry, 1, 48, 32), eyeInk, EYE, onHead(side * 0.33, 0.05)));
-    eye.userData.eye = true; eye.userData.eyePart = { side, dx: 0, dy: 0, out: 0, sx: EYE[0], sy: EYE[1], rz: 0 };
+    // Lifted off the surface by EYE_LIFT so the full outline clears the head's curve at every tilt.
+    const eye = add(mesh(geo(T.SphereGeometry, 1, 48, 32), eyeInk, EYE, onHead(side * 0.33, 0.05, EYE_LIFT)));
+    eye.userData.eye = true; eye.userData.eyePart = { side, dx: 0, dy: 0, out: EYE_LIFT, sx: EYE[0], sy: EYE[1], rz: 0 };
   }
 
   const F = new Set(person.features), hair = F.has("grey-hair") ? grey : ink;
