@@ -81,9 +81,9 @@ Frozen test: 380 real events, each ranked against all 4,823 stored researchers.
 
 | goal (n) | recall@15 | recall@100 |
 |---|---|---|
-| collaboration (310) | 0.48 | 0.80 |
-| supervisor (36) | 0.61 | 0.83 |
-| job (34) | 0.44 | 0.62 |
+| collaboration (310) | 0.50 | 0.80 |
+| supervisor (36) | 0.58 | 0.81 |
+| job (34) | 0.44 | 0.65 |
 
 Untuned `BAAI/bge-base-en-v1.5`: 0.27 / 0.67, 0.36 / 0.72, 0.26 / 0.53.
 Supervisor and job test sets are small (about ±12–17 points at 95%).

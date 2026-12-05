@@ -346,6 +346,45 @@ def train_run(base: str = "BAAI/bge-base-en-v1.5", epochs: float = 1.0, batch_si
     Path(f"data/results/{res['run']}.json").write_text(json.dumps(res, indent=2))
 
 
+# ---------------------------------------------------------------- try the model on one user
+
+
+@app.function(gpu="L4", volumes={"/vol": VOL}, timeout=30 * 60)
+def match(user_texts: list[str], model_path: str = "/vol/models/base-v5llm-synsup-e8/final",
+          k: int = 25, leads_group_only: bool = False, exclude: list[str] | None = None) -> list[list[dict]]:
+    """Rank every stored researcher (corpus_stored.jsonl, render_stored texts) for each user text.
+    Researcher vectors are cached on the volume per model, so repeat calls only embed the users."""
+    import numpy as np
+
+    VOL.reload()
+    docs = _read_jsonl(DATA / "corpus_stored.jsonl")
+    model = _load(model_path)
+    cache = ROOT / "cache" / (model_path.strip("/").replace("/", "__") + f"__{len(docs)}.npy")
+    if cache.exists():
+        D = np.load(cache)
+    else:
+        D = _encode(model, [d["text"] for d in docs], query=False)
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        np.save(cache, D)
+        VOL.commit()
+    Q = _encode(model, user_texts, query=True)
+    skip = set(exclude or [])
+    out = []
+    for s in Q @ D.T:
+        order = np.argsort(-s)
+        hits = []
+        for i in order:
+            d = docs[i]
+            if d["author_id"] in skip or (leads_group_only and not d.get("leads_group")):
+                continue
+            hits.append({"author_id": d["author_id"], "score": round(float(s[i]), 4),
+                         "stage": d.get("stage"), "leads_group": d.get("leads_group"), "field": d.get("field")})
+            if len(hits) >= k:
+                break
+        out.append(hits)
+    return out
+
+
 # ---------------------------------------------------------------- synthetic-data diagnosis
 
 

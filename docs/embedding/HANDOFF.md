@@ -6,13 +6,13 @@ Status as of 2026-12-05. Owner of this component: embeddings and target finder
 ## TL;DR
 
 - **Model in use:** `helperfci/researcher-matcher-bge-base-v5` on Hugging Face
-  (bge-base fine-tuned 5 epochs). How to use it: [huggingface.md](huggingface.md).
+  (bge-base fine-tuned 8 epochs). How to use it: [huggingface.md](huggingface.md).
 - **Quality (frozen test, 380 real events vs 4,823 stored researchers):**
-  collaboration recall@15 0.48 / recall@100 0.80, supervisor 0.61 / 0.83, job 0.44 / 0.62.
+  collaboration recall@15 0.50 / recall@100 0.80, supervisor 0.58 / 0.81, job 0.44 / 0.65.
   Untuned bge-base: 0.27 / 0.67, 0.36 / 0.72, 0.26 / 0.53.
-- **Still running on Modal** when this was written: bge-base 8 epochs, bge-large 5 epochs,
-  Qwen3-Embedding-4B (LoRA) on the same data. If one wins on dev and the frozen test, it gets
-  published to the same repo.
+- **Larger models tried on the same data, not better:** bge-large (5 epochs) and
+  Qwen3-Embedding-4B (LoRA) tie bge-base at ~0.80 collaboration recall@100; bge-base is 3-36x
+  smaller, so it stays. Gains now need more/better labels, not a bigger model.
 - **Next work:** embed all stored profiles into Supabase (pgvector), query endpoint
   (goal filter → top 100), LLM rerank to 15 with reasons.
 
@@ -33,7 +33,9 @@ never put in the text.
 | larger untuned models (bge-large, Qwen3 0.6B/4B, arctic-l) | ~0.68 r@100: size alone didn't help |
 | **v5: 3,653 real events** (relaxed extraction) + LLM-written user text | 0.36 / 0.75 |
 | v5 without the easy synthetic collaboration/job users, 3 epochs | 0.44 / 0.78 |
-| same, 5 epochs (**published**) | 0.48 / 0.80 |
+| same, 5 epochs | 0.48 / 0.80 |
+| same, 8 epochs (**published**) | 0.50 / 0.80 |
+| bge-large 5 epochs / Qwen3-4B LoRA, same data | 0.48 / 0.80 |
 
 Findings:
 - **Real events are what teach the model.** Synthetic users written from a researcher's topic
@@ -41,7 +43,7 @@ Findings:
   for real events). Only synthetic *supervisor* users resembled real ones; those are kept.
 - **Synthetic users lacked an institution line and were shorter** than real users;
   `modal_app.py::diagnose` measures per-row difficulty if you change the generator.
-- More epochs helped up to at least 5.
+- More epochs helped up to ~8, then flattened.
 - The model relies much less on "same institution" than the older one (no-institution
   collaboration r@100 0.76 vs 0.61).
 
@@ -89,6 +91,17 @@ uv run python -m modal run embedding/modal_publish.py --run <run> --repo <user>/
   `--train-file`, per-held-out-side metrics, `diagnose`.
 - `modal_publish.py`: Modal → Hugging Face publishing with a clean model card.
 - `views.py` / `converters.py`: feedback goal removed.
+
+## Trying it on a real app user
+
+`uv run python -m embedding.match_user --all-goals` reads the newest `profiles` row (candidate
+profile from /welcome + onboarding answers), prints the condensed user text the model embeds, and
+the top researchers per goal (Modal, same weights as the HF model). Found while testing:
+- onboarding "goal" answers describe the app, not a research goal, so they barely steer ranking;
+  `--goal` / `--stage` override the guesses.
+- `profiles.interests / career_stage / institution` are in supabase_users.sql but not in the live
+  table, so those /welcome fields are not saved yet.
+- `researchers.embedding` is declared vector(1536); this model outputs 768 dims.
 
 ## Known caveats
 
