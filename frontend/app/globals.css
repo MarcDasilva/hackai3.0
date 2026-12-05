@@ -45,6 +45,11 @@ a:focus-visible, button:focus-visible, .research-globe:focus-visible { outline: 
 .external { gap: 6px; }
 .external span { color: var(--orange); font-size: 16px; transition: transform .2s ease; }
 .external:is(:hover, :focus-visible) span { transform: translate(2px, -2px); }
+.dock-figure img { display: block; border-radius: 50%; background: #eef0ea; box-shadow: 0 0 0 1px var(--line); transition: transform .2s ease-out; }
+.dock-figure:is(:hover, :focus-visible) img { transform: translateY(-2px); box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--orange); }
+.dock-logout { padding: 7px 14px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--ink); font-size: inherit; cursor: pointer; transition: color .2s, border-color .2s; }
+.dock-logout:hover { color: var(--orange); border-color: var(--orange); }
+@media (prefers-reduced-motion: reduce) { .dock-figure img { transition: none; } }
 .atlas {
   --diameter: min(69vw, 86svh, 1280px);
   --mast-height: 84px;
@@ -137,7 +142,7 @@ html[data-intro] { --intro: 1; }
   .dock .brand span { display: none; } /* icon alone keeps the pill inside 320px */
   .dock .glass-surface__content { gap: 16px; padding: 0 4px 0 14px; }
   .masthead nav { font-size: 13px; gap: 14px; }
-  .login { padding: 6px 11px; }
+  .login, .dock-logout { padding: 6px 11px; }
   .atlas { --mast-height: 70px; }
   .title-block { padding: 40px 0 28px; }
   .summary { flex-direction: column; gap: 12px; margin-top: 22px; }

@@ -16,13 +16,14 @@ export default function LoginForm() {
     setStatus(null);
     const form = new FormData(event.currentTarget);
     const credentials = { email: form.get("email"), password: form.get("password") };
-    const { error } = mode === "login"
+    const { data, error } = mode === "login"
       ? await supabase.auth.signInWithPassword(credentials)
       : await supabase.auth.signUp(credentials);
     setBusy(false);
     if (error) return setStatus(error.message);
-    // Supabase confirms sign-ups by email before the session exists, so only a login can move on.
-    if (mode === "login") return router.push("/");
+    // /atlas sends a user with no profiles row on to /welcome. A sign-up returns a session ONLY when
+    // "Confirm email" is off in Supabase; with it on there is no session until the emailed link is used.
+    if (data.session) return router.push("/atlas");
     setStatus("Check your email to confirm your account.");
   }
 

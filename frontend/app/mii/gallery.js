@@ -72,7 +72,7 @@ export default function Gallery() {
     <main className="shell mii">
       <header className="mii-head">
         <Brand />
-        <nav aria-label="Main navigation"><a href="/">Atlas</a><a href="/mii" aria-current="page">Figures</a></nav>
+        <nav aria-label="Main navigation"><a href="/atlas">Atlas</a><a href="/mii" aria-current="page">Figures</a></nav>
       </header>
       <section className="mii-stage">
         <div className="mii-view">

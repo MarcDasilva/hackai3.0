@@ -1,0 +1,34 @@
+/* /welcome — builds on .login-card in globals.css */
+.welcome-stage { align-items: start; padding-top: clamp(24px, 6vh, 72px); }
+.welcome-card { width: min(100%, 440px); gap: 18px; }
+.welcome-card .introduction { margin-bottom: 4px; }
+.welcome-wait { color: var(--muted); font-size: 14px; }
+
+.figure-picker { margin: 0; padding: 0; border: 0; min-width: 0; }
+.figure-picker legend { padding: 0; margin-bottom: 10px; font-size: 13px; color: var(--muted); }
+.figure-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px 4px; }
+.welcome-card .figure-grid label {
+  position: relative; display: grid; justify-items: center; gap: 4px; cursor: pointer;
+  font-size: 11px; color: var(--muted);
+}
+.figure-grid input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.figure-grid img {
+  display: block; border-radius: 50%; background: #eef0ea; border: 1px solid var(--line);
+  transition: transform .2s ease-out;
+}
+.figure-grid label:hover img { transform: translateY(-3px); }
+.figure-grid label:has(input:checked) { color: var(--ink); }
+.figure-grid label:has(input:checked) img { box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--orange); }
+.figure-grid label:has(input:focus-visible) img { outline: 2px solid var(--orange); outline-offset: 5px; }
+
+/* The ONE motion on this page: the figures settle into the grid in reading order. */
+@keyframes figure-in { from { opacity: 0; transform: translateY(10px) scale(.92); } }
+.figure-grid label { animation: figure-in .36s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(var(--i) * 32ms); }
+@media (prefers-reduced-motion: reduce) {
+  .figure-grid label { animation: none; }
+  .figure-grid img { transition: none; }
+}
+
+.welcome-card .welcome-continue { justify-self: end; }
+.welcome-card .welcome-continue:disabled { cursor: not-allowed; background: var(--ink); }
+.welcome-card .welcome-continue[aria-busy="true"] { cursor: progress; }
