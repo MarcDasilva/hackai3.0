@@ -1,0 +1,292 @@
+"use client";
+
+import "./profile.css";
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { useSession } from "../../use-session";
+import { Figure, figureFor } from "../../figure";
+import { getNeighbours, getPapersFor, getResearcher, getResearchersByIds, getStub, isSaved, toggleSaved } from "../../atlas-data";
+import { getInboundEdges } from "./data";
+
+/** Rule text for each inferred field, from the crawler spec's "Where each field comes from" table. */
+const RULES = {
+  role: "Role comes from a lab or department page, and none was crawled. This guess comes from author positions over the last five years: principal investigator when the career is 8+ years and they are last author on at least 40% of multi-author papers; student or postdoc when the career is 6 years or less and they are first author on at least 40%.",
+  students: "Inferred from co-authorship, not a lab page: yes when they are last author on two or more recent papers whose first author began publishing within the previous five years.",
+  group_size: "Inferred from co-authorship, not a lab page: distinct co-authors who share their institution on two or more papers in the last two years.",
+};
+
+const n = v => Number(v).toLocaleString("en-US");
+const plural = (count, word) => `${n(count)} ${word}${count === 1 ? "" : "s"}`;
+
+function Inferred({ rule }) {
+  return <span className="rp-inferred" title={rule}>inferred</span>;
+}
+
+export default function Profile({ id }) {
+  const [state, setState] = useState({ status: "loading" });
+
+  useEffect(() => {
+    let live = true;
+    setState({ status: "loading" });
+    (async () => {
+      const person = await getResearcher(id);
+      if (person) return { status: "full", person };
+      const stub = await getStub(id);
+      return stub ? { status: "stub", person: stub } : { status: "missing" };
+    })().then(next => live && setState(next), error => live && setState({ status: "error", message: error.message }));
+    return () => { live = false; };
+  }, [id]);
+
+  useEffect(() => {
+    if (state.person?.name) document.title = `${state.person.name} — Prospect`;
+  }, [state.person]);
+
+  if (state.status === "loading") return <p className="rp-quiet" role="status">Loading…</p>;
+  if (state.status === "missing") return <p className="rp-quiet">Nobody by that id in the atlas.</p>;
+  if (state.status === "error") return <p className="rp-quiet" role="alert">Could not load this researcher: {state.message}</p>;
+  return state.status === "stub" ? <Stub person={state.person} /> : <Full person={state.person} />;
+}
+
+function Masthead({ person, children }) {
+  return (
+    <header className="rp-mast">
+      <Figure id={figureFor(person.author_id)} size={112} className="rp-figure" />
+      <div className="rp-who">
+        <h1 id="rp-name">{person.name || person.author_id}</h1>
+        {children}
+        <div className="rp-actions">
+          <Link className="rp-path" href={`/r/${person.author_id}/path`}>Find my path <span aria-hidden="true">→</span></Link>
+          <SaveButton id={person.author_id} label={person.name || person.author_id} />
+        </div>
+      </div>
+    </header>
+  );
+}
+
+/** The profile is public: no redirect. Save appears ONLY once a session is known to exist. */
+function SaveButton({ id, label }) {
+  const { session } = useSession();
+  const userId = session?.user.id;
+  const [saved, setSaved] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!userId) return;
+    let live = true;
+    isSaved(userId, "researcher", id).then(v => live && setSaved(v), () => live && setSaved(false));
+    return () => { live = false; };
+  }, [userId, id]);
+
+  if (!userId) return null;
+  async function toggle() {
+    setBusy(true);
+    try { setSaved(await toggleSaved(userId, "researcher", id, label)); } finally { setBusy(false); }
+  }
+  return (
+    <button type="button" className="rp-save" aria-pressed={!!saved} disabled={busy || saved === null} onClick={toggle}>
+      {saved ? "Saved" : "Save"}
+    </button>
+  );
+}
+
+function Stub({ person }) {
+  return (
+    <article className="rp" aria-labelledby="rp-name">
+      <Masthead person={person}>
+        {person.institution && <p className="rp-inst">{person.institution}</p>}
+        <p className="rp-note">Not yet expanded by the crawler. Paths to them still work.</p>
+      </Masthead>
+      <Collaborators id={person.author_id} name={person.name} load={() => getInboundEdges(person.author_id, 10)} />
+    </article>
+  );
+}
+
+function Full({ person: p }) {
+  const inferredRole = !(p.role && p.role !== "unknown") && p.role_inferred && p.role_inferred !== "unknown";
+  const roleText = inferredRole ? `Likely ${p.role_inferred.replace(/^likely\s+/i, "")}` : p.role !== "unknown" ? p.role : null;
+  return (
+    <article className="rp" aria-labelledby="rp-name">
+      <Masthead person={p}>
+        {(p.institution || p.department) && (
+          <p className="rp-inst">{[p.institution, p.department].filter(Boolean).join(" · ")}</p>
+        )}
+        {roleText && <p className="rp-role">{roleText}{inferredRole && <Inferred rule={RULES.role} />}</p>}
+      </Masthead>
+
+      <section className="rp-band" aria-label="Career">
+        <p className="rp-career">
+          {[
+            p.first_paper_year && `First paper ${p.first_paper_year}`,
+            p.papers != null && `${plural(p.papers, "paper")} (${n(p.papers_last_2y ?? 0)} in the last 2 years)`,
+            p.coauthors_per_paper != null && `about ${n(p.coauthors_per_paper)} co-authors per paper`,
+          ].filter(Boolean).join(" · ")}
+        </p>
+        {p.past_institutions?.length > 0 && (
+          <ul className="rp-past" aria-label="Past institutions">
+            {p.past_institutions.map(i => (
+              <li key={i.id}>{i.name} <span>{i.from === i.to ? i.from : `${i.from}–${i.to}`}</span></li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {(p.topics?.length > 0 || p.venues?.length > 0) && (
+        <section className="rp-band rp-tags">
+          <Chips title="Topics" items={p.topics} />
+          <Chips title="Venues" items={p.venues} />
+        </section>
+      )}
+
+      <section className="rp-band" aria-labelledby="rp-signals">
+        <h2 id="rp-signals">Signals</h2>
+        <dl className="rp-signals">
+          <Signal label="Students" value={p.students} rule={RULES.students} />
+          <Signal label="Openings" value={p.openings} />
+          <Signal label="Group size" value={p.group_size} rule={RULES.group_size} />
+          <Signal label="Upcoming talk" value={p.upcoming_talk} />
+        </dl>
+      </section>
+
+      <div className="rp-split">
+        <section aria-labelledby="rp-recent">
+          <h2 id="rp-recent">Recent papers</h2>
+          <PaperList papers={p.recent_papers || []} />
+          <AllPapers id={p.author_id} />
+        </section>
+        <Collaborators id={p.author_id} name={p.name} load={() => getNeighbours(p.author_id, 10)} />
+      </div>
+    </article>
+  );
+}
+
+function Chips({ title, items }) {
+  if (!items?.length) return null;
+  return (
+    <div>
+      <h2>{title}</h2>
+      <ul className="rp-chips">{items.map(t => <li key={t}>{t}</li>)}</ul>
+    </div>
+  );
+}
+
+function Signal({ label, value, rule }) {
+  const blank = value == null || value === "unknown" || value === "none";
+  const shown = blank ? "—" : typeof value === "string" ? value[0].toUpperCase() + value.slice(1) : n(value);
+  return (
+    <div>
+      <dt>{label}{rule && <Inferred rule={rule} />}</dt>
+      <dd>{blank ? <span aria-label="unknown">—</span> : shown}</dd>
+    </div>
+  );
+}
+
+function PaperList({ papers }) {
+  if (!papers.length) return <p className="rp-quiet">No papers on record.</p>;
+  return (
+    <ol className="rp-papers">
+      {papers.map(w => (
+        <li key={w.paper_id}>
+          <Link href={`/p/${w.paper_id}`}>{w.title || w.paper_id}</Link>
+          <span>{[w.year, w.venue].filter(Boolean).join(" · ")}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+const STEP = 25;
+
+function AllPapers({ id }) {
+  const [papers, setPapers] = useState(null);
+  const [done, setDone] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+
+  async function more() {
+    setBusy(true);
+    setError(null);
+    try {
+      const from = papers?.length || 0;
+      const page = await getPapersFor(id, from, from + STEP - 1);
+      // getPapersFor orders by year only, so a row can straddle two pages — keep the first copy.
+      setPapers(prev => {
+        const seen = new Set((prev || []).map(w => w.paper_id));
+        return [...(prev || []), ...page.filter(w => !seen.has(w.paper_id))];
+      });
+      if (page.length < STEP) setDone(true);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="rp-all">
+      {papers && (
+        <>
+          <h3>All papers <span>{n(papers.length)} shown</span></h3>
+          <PaperList papers={papers} />
+        </>
+      )}
+      {error && <p className="rp-quiet" role="alert">{error}</p>}
+      {!done && (
+        <button type="button" className="rp-more" onClick={more} disabled={busy}>
+          {busy ? "Loading…" : papers ? "Show 25 more" : "Show all papers"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Up to ten people linked to `id`. getNeighbours leaves institution null on rows whose far end is
+ * the edge's `a`, and cannot tell whether a `b` was expanded — ONE researchers lookup settles both.
+ */
+function Collaborators({ id, name, load }) {
+  const [rows, setRows] = useState(null);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      const edges = await load();
+      const found = await getResearchersByIds(edges.map(e => e.other));
+      const byId = new Map(found.map(r => [r.author_id, r]));
+      return edges.map(e => ({ ...e, expanded: byId.has(e.other), institution: e.institution || byId.get(e.other)?.institution || null }));
+    })().then(r => live && setRows(r), e => live && setError(e.message));
+    return () => { live = false; };
+    // `load` is a fresh closure each render; `id` is what it depends on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  return (
+    <section className="rp-collab" aria-labelledby="rp-collab">
+      <h2 id="rp-collab">Collaborators</h2>
+      {error && <p className="rp-quiet" role="alert">{error}</p>}
+      {!rows && !error && <p className="rp-quiet" role="status">Loading…</p>}
+      {rows?.length === 0 && <p className="rp-quiet">No collaborators on record.</p>}
+      {rows?.length > 0 && (
+        <ul>
+          {rows.map(r => (
+            <li key={r.other}>
+              <Link href={`/r/${r.other}`} className={r.expanded ? undefined : "rp-unexpanded"}>
+                <Figure id={figureFor(r.other)} size={40} />
+                <span className="rp-c-name">{r.name || r.other}</span>
+                <span className="rp-c-inst">{r.institution || "Institution unknown"}</span>
+                <span className="rp-c-meta">
+                  {r.type === "same_department"
+                    ? `same department: ${r.department}`
+                    : [r.joint_papers != null && plural(r.joint_papers, "joint paper"), r.last_joint_year && `last ${r.last_joint_year}`].filter(Boolean).join(" · ")}
+                  {r.supervised && (
+                    <span className="rp-supervised" title={r.supervisor_id === id ? `${name} supervised ${r.name}` : `${r.name} supervised ${name}`}>supervised</span>
+                  )}
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
