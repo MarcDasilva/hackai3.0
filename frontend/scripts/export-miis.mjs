@@ -1,7 +1,7 @@
 // Writes every personality to public/miis/<id>.glb. Run: npm run miis
 import { writeFile } from "node:fs/promises";
 import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
-import { buildFigure, PERSONALITIES } from "../app/mii/build.js";
+import { buildFigure, PERSONALITIES, SAMPLES } from "../app/mii/build.js";
 
 // ponytail: GLTFExporter wants the browser FileReader; this is the two methods it calls.
 globalThis.FileReader ??= class {
@@ -17,4 +17,4 @@ for (const p of PERSONALITIES) {
   await writeFile(`public/miis/${p.id}.glb`, Buffer.from(buf));
   console.log(p.id, (buf.byteLength / 1024).toFixed(0) + " KB");
 }
-await writeFile("public/miis/personalities.json", JSON.stringify(PERSONALITIES, null, 1));
+await writeFile("public/miis/personalities.json", JSON.stringify([...PERSONALITIES, ...SAMPLES], null, 1));

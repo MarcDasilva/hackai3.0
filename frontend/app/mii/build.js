@@ -1,5 +1,5 @@
 import * as T from "three";
-import { INK, PERSONALITIES } from "./personalities.js";
+import { INK, PERSONALITIES, SAMPLES } from "./personalities.js";
 
 // Restroom-sign figure: sphere head, slab torso, two dot eyes, ink features. Head radius is 1.
 // A FINISH decides materials, palette treatment, light rig and ground; geometry stays the same so
@@ -63,6 +63,12 @@ export function buildFigure(person, finish = FINISHES[0]) {
   }
   if (F.has("cap")) { add(shell(ink, 1.07, 0, PI * 2, 0, PI * 0.5, [1, 1, 1], [0, 0.06, 0], [-PI * 0.12, 0, 0])); add(sphere(ink, [0.72, 0.07, 0.5], [0, 0.56, 1.05], [0.12, 0, 0])); }
   if (F.has("headphones")) { add(torus(ink, 1.12, 0.06, PI, [0, 0.05, 0], [0, 0, 0])); for (const side of [-1, 1]) add(mesh(geo(T.CylinderGeometry, 0.24, 0.24, 0.14, 32), ink, [1, 1, 1], [side * 1.08, 0.0, 0], [0, 0, PI / 2])); }
+  if (F.has("bob")) { add(sphere(ink, [1.06, 1.0, 1.04], [0, 0.3, -0.2])); for (const side of [-1, 1]) add(sphere(ink, [0.3, 0.75, 0.55], [side * 0.9, -0.35, -0.1])); }
+  if (F.has("bangs")) add(sphere(ink, [0.85, 0.3, 0.4], [0, 0.56, 0.72]));
+  if (F.has("side-part")) add(sphere(ink, [0.7, 0.3, 0.42], [0.25, 0.5, 0.7], [0, 0, -0.3]));
+  if (F.has("braids")) for (const side of [-1, 1]) for (let i = 0; i < 3; i++) add(sphere(ink, [0.16, 0.19, 0.16], [side * 0.9, -0.3 - i * 0.34, -0.1]));
+  if (F.has("curls-short")) add(sphere(ink, [1.14, 1.1, 1.12], [0, 0.3, -0.22]));
+  if (F.has("beanie")) { add(shell(ink, 1.1, 0, PI * 2, 0, PI * 0.52, [1, 1, 1], [0, 0.1, 0], [-PI * 0.14, 0, 0])); add(torus(ink, 1.05, 0.12, PI * 2, [0, 0.36, 0], [PI / 2 + 0.25, 0, 0])); add(sphere(ink, [0.22, 0.22, 0.22], [0, 1.28, -0.2])); }
   if (F.has("scarf")) { add(shell(ink, 1.1, 0, PI * 2, 0, PI * 0.3, [1, 1, 1])); add(shell(ink, 1.1, PI * 0.76, PI * 1.48, PI * 0.3, PI * 0.7, [1, 1, 1])); add(sphere(ink, [1.05, 0.55, 0.75], [0, -1.35, 0])); }
 
   if (finish.pedestal) add(mesh(geo(T.CylinderGeometry, 1.9, 1.9, 0.28, 64), material("#" + c.clone().lerp(new T.Color("#000000"), 0.35).getHexString(), finish.body), [1, 1, 1], [0, FLOOR - 0.14, 0]));
@@ -72,4 +78,4 @@ export function buildFigure(person, finish = FINISHES[0]) {
   return g;
 }
 
-export { PERSONALITIES };
+export { PERSONALITIES, SAMPLES };

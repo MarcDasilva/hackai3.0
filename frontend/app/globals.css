@@ -51,7 +51,7 @@ a:focus-visible, button:focus-visible, .research-globe:focus-visible { outline: 
 .dock-logout:hover { color: var(--orange); border-color: var(--orange); }
 @media (prefers-reduced-motion: reduce) { .dock-figure img { transition: none; } }
 .atlas {
-  --diameter: min(69vw, 86svh, 1280px);
+  --diameter: min(84vw, 104svh, 1500px);
   --mast-height: 84px;
 }
 .title-block {
@@ -84,6 +84,16 @@ html[data-intro] { --intro: 1; }
 .introduction { font-size: 16px; line-height: 1.5; color: var(--muted); text-wrap: pretty; }
 .summary { display: flex; align-items: center; justify-content: center; gap: 18px; margin-top: 28px; }
 .introduction { margin: 0; }
+/* Hero sign-in: same glass recipe as the dock, centred under the summary. */
+.google-login { margin: 26px auto 0; max-width: 100%; }
+.google-login .glass-surface__content { padding: 0; }
+/* Closed it is a 56px circle around the mark; hover slides the label open. The label sits in a 0fr column so the
+   width animates without JS — fr transitions need Chrome 107+/Safari 16+, older browsers just snap open. */
+.google-login button { display: grid; grid-template-columns: 24px 0fr; align-items: center; gap: 0; height: 100%; padding: 0 16px; border: 0; border-radius: inherit; background: none; color: var(--ink); font-size: 15px; cursor: pointer; transition: grid-template-columns .35s ease, gap .35s ease, padding .35s ease; }
+.google-login button span { min-width: 0; overflow: hidden; white-space: nowrap; opacity: 0; transition: opacity .25s ease; }
+.google-login button:is(:hover, :focus-visible) { grid-template-columns: 24px 1fr; gap: 10px; padding-right: 22px; }
+.google-login button:is(:hover, :focus-visible) span { opacity: 1; transition-delay: .1s; }
+@media (prefers-reduced-motion: reduce) { .google-login button, .google-login button span { transition: none; } }
 .method-link { width: fit-content; gap: 12px; font-size: 14px; border-bottom: 1px solid var(--orange); padding: 0 0 4px; }
 .method-link span { color: var(--orange); transition: transform .18s; }
 .method-link:hover span { transform: translateY(2px); }

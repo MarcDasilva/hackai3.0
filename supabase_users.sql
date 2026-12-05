@@ -1,5 +1,11 @@
 -- Prospect users, saved items and path search. Applied after supabase_schema.sql; safe to re-apply.
 -- Design: docs/superpowers/specs/2026-12-05-atlas-user-flow-design.md ("Data model additions", "Path search").
+--
+-- find_path reads path_edges, NEVER researcher_edges. path_edges is a derived copy and goes stale
+-- on every load: after each upload_supabase.py run, call `select refresh_path_edges();` with the
+-- service key (about 75 s; give it its own statement_timeout), then, once that has committed,
+-- `vacuum analyze path_edges;` outside a transaction. Without the refresh, paths silently ignore
+-- the new edges; without the vacuum, searches fall back to heap reads until autovacuum catches up.
 
 create table if not exists profiles (
   user_id          uuid primary key references auth.users on delete cascade,
@@ -47,6 +53,69 @@ as $$
   end
 $$;
 
+/**
+ * The ONLY edges find_path may walk, with hop_probability precomputed into p: every coauthor edge,
+ * same_department edges ONLY for pairs with no coauthor edge either way, NEVER same_lab. It exists
+ * so the search's working set (the two covering indexes, 55 MB against 189 MB for researcher_edges)
+ * stays in the 224 MB of shared buffers; cold reads of researcher_edges pushed calls past the 8 s
+ * `authenticated` timeout. Rebuilt by refresh_path_edges().
+ */
+create table if not exists path_edges (
+  a                  text not null,
+  b                  text not null,
+  type               text not null,
+  p                  numeric not null,
+  joint_papers       int,
+  last_joint_year    int,
+  supervisor_id      text,
+  source             text,
+  evidence_paper_ids text[],
+  b_name             text,
+  b_institution      text
+  -- Indexes are owned by refresh_path_edges(), which drops and rebuilds them around the load.
+);
+
+alter table path_edges enable row level security;
+drop policy if exists "public read" on path_edges;
+create policy "public read" on path_edges for select using (true);
+revoke insert, update, delete, truncate on path_edges from anon, authenticated;
+
+/** Rebuilds path_edges from researcher_edges. Service role ONLY — anon could otherwise empty it. */
+create or replace function refresh_path_edges()
+returns bigint
+language plpgsql volatile security invoker
+set search_path = public
+as $$
+declare
+  n bigint;
+begin
+  -- Maintaining the indexes row by row ran past two minutes on this instance; building them after
+  -- the load takes about 75 s in all and leaves them a quarter smaller.
+  drop index if exists path_edges_a_p_idx;
+  drop index if exists path_edges_b_p_idx;
+  alter table path_edges drop constraint if exists path_edges_pkey;
+  truncate path_edges;
+  insert into path_edges (a, b, type, p, joint_papers, last_joint_year, supervisor_id, source,
+                          evidence_paper_ids, b_name, b_institution)
+  select e.a, e.b, e.type, hop_probability(e.type, e.probability, e.joint_papers), e.joint_papers,
+         e.last_joint_year, e.supervisor_id, e.source, e.evidence_paper_ids, e.b_name, e.b_institution
+  from researcher_edges e
+  where e.type = 'coauthor'
+     or (e.type = 'same_department'
+         and not exists (select 1 from researcher_edges c where c.a = e.a and c.b = e.b and c.type = 'coauthor')
+         and not exists (select 1 from researcher_edges c where c.a = e.b and c.b = e.a and c.type = 'coauthor'));
+  get diagnostics n = row_count;
+  alter table path_edges add primary key (a, b, type);
+  -- INCLUDE makes the search index-only: the frontier never touches the heap once the visibility
+  -- map is set, which is why a refresh must be followed by a vacuum.
+  create index path_edges_a_p_idx on path_edges (a, p desc) include (b, type);
+  create index path_edges_b_p_idx on path_edges (b, p desc) include (a, type);
+  analyze path_edges;
+  return n;
+end;
+$$;
+revoke execute on function refresh_path_edges() from public, anon, authenticated;
+
 -- find_path returns this row type rather than `returns table (...)`: PL/pgSQL refuses an OUT
 -- column that shares a name with an argument, and the contract needs BOTH `source` the argument
 -- and `source` the edge provenance column.
@@ -68,8 +137,9 @@ end $$;
  * edge's hop_probability (the same number the search used). No rows means no route within
  * max_hops. `exclude` drops nodes as intermediates so the UI can ask for alternatives.
  *
- * Edges: coauthor always; same_department ONLY for a pair with no coauthor edge in either
- * direction; same_lab NEVER (every one is inferred from the same papers as a coauthor edge).
+ * Edges come from path_edges: coauthor always; same_department ONLY for a pair with no coauthor
+ * edge in either direction; same_lab NEVER (every one is inferred from the same papers as a
+ * coauthor edge). The filter lives in refresh_path_edges(), not here.
  *
  * Layered relaxation run from BOTH ends: each round grows the side with the smaller frontier by one
  * layer, and the search stops at the first round where the two sides share a node. Each node is
@@ -79,7 +149,7 @@ end $$;
  * (1.5-3 s on this instance); meeting in the middle expands a few hundred.
  *
  * Knobs, in the order to reach for them if a call nears the 8 s `authenticated` timeout:
- *   1. `fanout` (argument, default 200): a frontier node expands ONLY its top `fanout` edges by hop
+ *   1. `fanout` (argument, default 1000): a frontier node expands ONLY its top `fanout` edges by hop
  *      probability, so a round costs at most frontier x fanout rows however big the hubs are. The
  *      target's own layer is uncapped, so a direct edge into the target is never lost to the cap,
  *      and so is the last round, which keeps ONLY nodes the other side already holds.
@@ -93,7 +163,7 @@ end $$;
  * round; freezing nodes at first reach removes that case. The demo does not need exact optimality.
  */
 create or replace function find_path(
-  source text, target text, max_hops int default 4, exclude text[] default '{}', fanout int default 200
+  source text, target text, max_hops int default 4, exclude text[] default '{}', fanout int default 1000
 )
 returns setof find_path_step
 language plpgsql volatile security invoker
@@ -120,7 +190,7 @@ begin
     cost   float8 not null,
     hops   int  not null,
     prev   text,            -- one layer closer to this side's endpoint
-    e_a    text,            -- edge joining node and prev (researcher_edges primary key)
+    e_a    text,            -- edge joining node and prev (path_edges primary key)
     e_b    text,
     e_type text,
     primary key (side, node)
@@ -128,7 +198,8 @@ begin
   insert into fp_best values (0, source, 0, 0, null, null, null, null);
   insert into fp_best values (1, target, 0, 0, null, null, null, null);
   -- The endpoints are never "intermediates", so excluding them would make every search fail.
-  blocked := array(select unnest(exclude) except select source except select target);
+  -- A NULL in exclude would make every `<> all(blocked)` NULL and hide every edge.
+  blocked := array(select x from unnest(exclude) x where x is not null except select source except select target);
 
   while source <> target and depth[1] + depth[2] < max_hops loop
     is_last := depth[1] + depth[2] + 1 = max_hops;
@@ -146,39 +217,18 @@ begin
     from fp_best f
     cross join lateral (
       select u.* from (
-        -- a-side, model probability: read straight off (a, probability desc), fanout rows at most.
-        (select e.b as node, e.a as e_a, e.b as e_b, e.type as e_type, e.probability as p
-         from researcher_edges e
-         where e.a = f.node and e.probability is not null and e.type = 'coauthor'
-           and (is_last or e.probability >= early_floor)
-           and e.b <> all(blocked)
-         order by e.probability desc
+        -- a-side: read straight off (a, p desc), at most fanout index entries.
+        (select e.b as node, e.a as e_a, e.b as e_b, e.type as e_type, e.p
+         from path_edges e
+         where e.a = f.node and (is_last or e.p >= early_floor) and e.b <> all(blocked)
+         order by e.p desc
          limit case when is_last or (sd = 1 and f.hops = 0) then null else fanout end)
         union all
-        -- a-side, no model probability: the null slice of the same index.
-        (select e.b, e.a, e.b, e.type, hop_probability(e.type, e.probability, e.joint_papers) as p
-         from researcher_edges e
-         where e.a = f.node and e.probability is null
-           and (e.type = 'coauthor'
-                or (e.type = 'same_department'
-                    and not exists (select 1 from researcher_edges c where c.a = e.a and c.b = e.b and c.type = 'coauthor')
-                    and not exists (select 1 from researcher_edges c where c.a = e.b and c.b = e.a and c.type = 'coauthor')))
-           and (is_last or hop_probability(e.type, e.probability, e.joint_papers) >= early_floor)
-           and e.b <> all(blocked)
-         order by 5 desc
-         limit case when is_last or (sd = 1 and f.hops = 0) then null else fanout end)
-        union all
-        -- b-side: walk the edge backwards. Separate branch so (b, probability desc) is used.
-        (select e.a, e.a, e.b, e.type, hop_probability(e.type, e.probability, e.joint_papers) as p
-         from researcher_edges e
-         where e.b = f.node
-           and (e.type = 'coauthor'
-                or (e.type = 'same_department'
-                    and not exists (select 1 from researcher_edges c where c.a = e.a and c.b = e.b and c.type = 'coauthor')
-                    and not exists (select 1 from researcher_edges c where c.a = e.b and c.b = e.a and c.type = 'coauthor')))
-           and (is_last or hop_probability(e.type, e.probability, e.joint_papers) >= early_floor)
-           and e.a <> all(blocked)
-         order by 5 desc
+        -- b-side: walk the edge backwards. Separate branch so (b, p desc) is used.
+        (select e.a, e.a, e.b, e.type, e.p
+         from path_edges e
+         where e.b = f.node and (is_last or e.p >= early_floor) and e.a <> all(blocked)
+         order by e.p desc
          limit case when is_last or (sd = 1 and f.hops = 0) then null else fanout end)
       ) u
       order by u.p desc
@@ -231,21 +281,22 @@ begin
   select
     s.step,
     s.node,
-    coalesce(r.name, case when e.b = s.node then e.b_name else e.a_name end, leaf.b_name),
+    -- Only an a-side node can be the `a` end, and every a is an expanded researcher with a row.
+    coalesce(r.name, case when e.b = s.node then e.b_name end, leaf.b_name),
     coalesce(r.institution, case when e.b = s.node then e.b_institution end, leaf.b_institution),
     e.type,
     e.joint_papers,
     e.last_joint_year,
     e.supervisor_id,
     e.source,
-    hop_probability(e.type, e.probability, e.joint_papers),
+    e.p,
     e.evidence_paper_ids
   from steps s
-  left join researcher_edges e on e.a = s.e_a and e.b = s.e_b and e.type = s.e_type
+  left join path_edges e on e.a = s.e_a and e.b = s.e_b and e.type = s.e_type
   left join researchers r on r.author_id = s.node
   -- An unexpanded source has no researchers row and no edge on its own row; borrow any edge.
   left join lateral (
-    select x.b_name, x.b_institution from researcher_edges x
+    select x.b_name, x.b_institution from path_edges x
     where x.b = s.node and r.author_id is null and s.e_a is null
     limit 1
   ) leaf on true
@@ -255,6 +306,9 @@ $$;
 
 grant execute on function hop_probability(text, numeric, int) to anon, authenticated;
 grant execute on function find_path(text, text, int, text[], int) to anon, authenticated;
+
+-- Populate on first apply; re-applying rebuilds it, which is cheap (~470k rows).
+select refresh_path_edges();
 
 -- Smoke check, two depth-0 seeds (observed 2026-12-05 against project prospect, fanout 200):
 --   select step, author_id, name, via_type, probability

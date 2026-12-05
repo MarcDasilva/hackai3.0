@@ -2,7 +2,7 @@
  {
   "id": "professor",
   "name": "The Professor",
-  "color": "#6f93b8",
+  "color": "#5b7a9a",
   "features": [
    "round-glasses",
    "side-tufts"
@@ -11,7 +11,7 @@
  {
   "id": "scholar",
   "name": "The Scholar",
-  "color": "#a86f98",
+  "color": "#8a5a7c",
   "features": [
    "hair",
    "bun"
@@ -20,7 +20,7 @@
  {
   "id": "explorer",
   "name": "The Explorer",
-  "color": "#7fa97a",
+  "color": "#6f8f6b",
   "features": [
    "cap"
   ]
@@ -28,7 +28,7 @@
  {
   "id": "thinker",
   "name": "The Thinker",
-  "color": "#d08a62",
+  "color": "#b8744f",
   "features": [
    "hair",
    "beard"
@@ -37,7 +37,7 @@
  {
   "id": "maker",
   "name": "The Maker",
-  "color": "#e0b53a",
+  "color": "#c9a227",
   "features": [
    "hair",
    "quiff",
@@ -47,7 +47,7 @@
  {
   "id": "guide",
   "name": "The Guide",
-  "color": "#5fa3a4",
+  "color": "#4f8a8b",
   "features": [
    "scarf"
   ]
@@ -55,7 +55,7 @@
  {
   "id": "analyst",
   "name": "The Analyst",
-  "color": "#4f74a0",
+  "color": "#3d5a80",
   "features": [
    "hair",
    "flat-top",
@@ -65,7 +65,7 @@
  {
   "id": "connector",
   "name": "The Connector",
-  "color": "#de8794",
+  "color": "#c26d7a",
   "features": [
    "hair",
    "ponytail"
@@ -74,7 +74,7 @@
  {
   "id": "newcomer",
   "name": "The Newcomer",
-  "color": "#98b35f",
+  "color": "#7f9a4f",
   "features": [
    "curls"
   ]
@@ -82,10 +82,201 @@
  {
   "id": "veteran",
   "name": "The Veteran",
-  "color": "#c46a4c",
+  "color": "#a8553a",
   "features": [
    "grey-hair",
    "moustache"
+  ]
+ },
+ {
+  "id": "sample-01",
+  "name": "Sample 1",
+  "color": "#5b7a9a",
+  "features": [
+   "hair"
+  ]
+ },
+ {
+  "id": "sample-02",
+  "name": "Sample 2",
+  "color": "#8a5a7c",
+  "features": [
+   "hair",
+   "bun",
+   "square-glasses",
+   "moustache"
+  ]
+ },
+ {
+  "id": "sample-03",
+  "name": "Sample 3",
+  "color": "#6f8f6b",
+  "features": [
+   "hair",
+   "ponytail",
+   "moustache"
+  ]
+ },
+ {
+  "id": "sample-04",
+  "name": "Sample 4",
+  "color": "#b8744f",
+  "features": [
+   "curls",
+   "round-glasses"
+  ]
+ },
+ {
+  "id": "sample-05",
+  "name": "Sample 5",
+  "color": "#c9a227",
+  "features": [
+   "hair",
+   "quiff",
+   "headphones",
+   "round-glasses"
+  ]
+ },
+ {
+  "id": "sample-06",
+  "name": "Sample 6",
+  "color": "#4f8a8b",
+  "features": [
+   "hair",
+   "flat-top",
+   "headphones"
+  ]
+ },
+ {
+  "id": "sample-07",
+  "name": "Sample 7",
+  "color": "#3d5a80",
+  "features": [
+   "side-tufts",
+   "square-glasses"
+  ]
+ },
+ {
+  "id": "sample-08",
+  "name": "Sample 8",
+  "color": "#c26d7a",
+  "features": [
+   "cap"
+  ]
+ },
+ {
+  "id": "sample-09",
+  "name": "Sample 9",
+  "color": "#7f9a4f",
+  "features": [
+   "scarf",
+   "round-glasses",
+   "beard"
+  ]
+ },
+ {
+  "id": "sample-10",
+  "name": "Sample 10",
+  "color": "#a8553a",
+  "features": [
+   "grey-hair",
+   "beard"
+  ]
+ },
+ {
+  "id": "sample-11",
+  "name": "Sample 11",
+  "color": "#6b6f9a",
+  "features": [
+   "bob"
+  ]
+ },
+ {
+  "id": "sample-12",
+  "name": "Sample 12",
+  "color": "#9a7f5b",
+  "features": [
+   "beanie",
+   "square-glasses",
+   "moustache"
+  ]
+ },
+ {
+  "id": "sample-13",
+  "name": "Sample 13",
+  "color": "#5b9a8a",
+  "features": [
+   "hair",
+   "braids",
+   "moustache"
+  ]
+ },
+ {
+  "id": "sample-14",
+  "name": "Sample 14",
+  "color": "#9a5b5b",
+  "features": [
+   "hair",
+   "bob",
+   "round-glasses"
+  ]
+ },
+ {
+  "id": "sample-15",
+  "name": "Sample 15",
+  "color": "#7a8a5b",
+  "features": [
+   "headphones",
+   "round-glasses"
+  ]
+ },
+ {
+  "id": "sample-16",
+  "name": "Sample 16",
+  "color": "#5b6f8a",
+  "features": [
+   "grey-hair",
+   "bun",
+   "headphones"
+  ]
+ },
+ {
+  "id": "sample-17",
+  "name": "Sample 17",
+  "color": "#b89a4f",
+  "features": [
+   "hair",
+   "side-part",
+   "square-glasses"
+  ]
+ },
+ {
+  "id": "sample-18",
+  "name": "Sample 18",
+  "color": "#8a6f9a",
+  "features": [
+   "curls-short"
+  ]
+ },
+ {
+  "id": "sample-19",
+  "name": "Sample 19",
+  "color": "#6f9a9a",
+  "features": [
+   "hair",
+   "bangs",
+   "round-glasses",
+   "beard"
+  ]
+ },
+ {
+  "id": "sample-20",
+  "name": "Sample 20",
+  "color": "#9a6f4f",
+  "features": [
+   "beanie",
+   "curls-short",
+   "beard"
   ]
  }
 ]

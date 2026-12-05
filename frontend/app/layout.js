@@ -1,6 +1,6 @@
 import localFont from "next/font/local";
 import "./globals.css";
-import DitherField from "./dither-field";
+import AsciiField from "./ascii-field";
 
 const chillax = localFont({
   src: "./fonts/Chillax-Variable.woff2",
@@ -24,7 +24,7 @@ export const metadata = {
 export default function RootLayout({ children }) {
   return (
     <html lang="en" className={chillax.variable + " " + synonym.variable}>
-      <body><DitherField />{children}</body>
+      <body><AsciiField />{children}</body>
     </html>
   );
 }

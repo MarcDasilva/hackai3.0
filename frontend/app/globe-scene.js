@@ -5,6 +5,7 @@ import { useCurrentFrame, useVideoConfig } from "remotion";
 import { geoInterpolate } from "d3-geo";
 import { hubs, routes } from "./globe-geography";
 import { createGlobeRenderer } from "./globe-renderer";
+import { globeLook } from "./globe-styles";
 
 const rad = Math.PI / 180;
 function unit([lon, lat]) {
@@ -40,8 +41,19 @@ const landmarks = cities.map(({ name }) => (
   </g>
 ));
 const movingSignals = signals.map((_, i) => <circle key={i} r="1.25" />);
+// ASCII look: cities and signals are glyphs too, so nothing round survives on the globe.
+const glyph = (text, size) => <text fontFamily="ui-monospace, Menlo, monospace" fontSize={size} fontWeight="700" textAnchor="middle" dominantBaseline="central">{text}</text>;
+const asciiLandmarks = cities.map(({ name }) => (
+  <g key={name}>
+    {glyph("@", 9)}
+    {(name === "Princeton" || name === "Nairobi") && (
+      <text x="6" y="7" fontFamily="monospace" fontSize="6" fill="#dc552b">{name.toUpperCase()}</text>
+    )}
+  </g>
+));
+const asciiSignals = signals.map((_, i) => <g key={i}>{glyph("*", 7)}</g>);
 
-export default function GlobeScene({ tour, onReady }) {
+export default function GlobeScene({ tour, onReady, atlas: atlasSrc = "/globe-atlas.webp", look = globeLook }) {
   const frame = useCurrentFrame();
   const { fps, durationInFrames } = useVideoConfig();
   const canvas = useRef(null);
@@ -128,7 +140,7 @@ export default function GlobeScene({ tour, onReady }) {
     }
     function initialize() {
       if (disposed || !atlas.naturalWidth) return;
-      renderer.current = createGlobeRenderer(surface, atlas);
+      renderer.current = createGlobeRenderer(surface, atlas, look);
       render();
       available(Boolean(renderer.current));
     }
@@ -154,7 +166,7 @@ export default function GlobeScene({ tour, onReady }) {
     draw.current = render;
     tour.current.redraw = invalidate;
     atlas.onload = initialize;
-    atlas.src = "/globe-atlas.webp";
+    atlas.src = atlasSrc;
     surface.addEventListener("webglcontextlost", lost);
     surface.addEventListener("webglcontextrestored", initialize);
     window.addEventListener("pointermove", follow, { passive: true });
@@ -174,7 +186,7 @@ export default function GlobeScene({ tour, onReady }) {
       renderer.current?.dispose();
       renderer.current = null;
     };
-  }, [fps, durationInFrames, tour, onReady]);
+  }, [fps, durationInFrames, tour, onReady, atlasSrc, look]);
 
   function rotate(dx, dy) {
     const view = camera.current;
@@ -215,10 +227,10 @@ export default function GlobeScene({ tour, onReady }) {
         }
       }}
     >
-      <canvas ref={canvas} width="896" height="896" aria-hidden="true" />
+      <canvas ref={canvas} width="1408" height="1408" aria-hidden="true" />
       <svg ref={marks} viewBox="0 0 480 480" fill="#e35a2c" aria-hidden="true">
-        {landmarks}
-        {movingSignals}
+        {look?.ascii ? asciiLandmarks : landmarks}
+        {look?.ascii ? asciiSignals : movingSignals}
       </svg>
     </div>
   );

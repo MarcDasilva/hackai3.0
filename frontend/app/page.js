@@ -1,5 +1,6 @@
 import Dock from "./dock";
 import Globe from "./globe";
+import GoogleLogin from "./google-login";
 import TorontoFooter from "./toronto-footer";
 
 export default function Home() {
@@ -13,8 +14,8 @@ export default function Home() {
             <h1 id="atlas-title"><span className="under" aria-hidden="true">prospect</span><span>prospect</span></h1>
             <div className="summary">
               <p className="introduction">Trace the people, papers and collaborations that shape the world of research.</p>
-              <a className="method-link" href="#features">Explore features <span aria-hidden="true">↓</span></a>
             </div>
+            <GoogleLogin />
           </div>
           <Globe>
             <article id="features" className="tour-stop">
