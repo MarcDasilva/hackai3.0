@@ -13,8 +13,7 @@
   "name": "The Scholar",
   "color": "#8a5a7c",
   "features": [
-   "hair",
-   "bun"
+   "bob"
   ]
  },
  {
@@ -39,8 +38,7 @@
   "name": "The Maker",
   "color": "#c9a227",
   "features": [
-   "hair",
-   "quiff",
+   "swept-back",
    "headphones"
   ]
  },
@@ -57,8 +55,7 @@
   "name": "The Analyst",
   "color": "#3d5a80",
   "features": [
-   "hair",
-   "flat-top",
+   "taper",
    "square-glasses"
   ]
  },
@@ -67,7 +64,6 @@
   "name": "The Connector",
   "color": "#c26d7a",
   "features": [
-   "hair",
    "ponytail"
   ]
  },
@@ -101,8 +97,7 @@
   "name": "Sample 2",
   "color": "#8a5a7c",
   "features": [
-   "hair",
-   "bun",
+   "bob",
    "square-glasses",
    "moustache"
   ]
@@ -112,7 +107,6 @@
   "name": "Sample 3",
   "color": "#6f8f6b",
   "features": [
-   "hair",
    "ponytail",
    "moustache"
   ]
@@ -131,8 +125,7 @@
   "name": "Sample 5",
   "color": "#c9a227",
   "features": [
-   "hair",
-   "quiff",
+   "swept-back",
    "headphones",
    "round-glasses"
   ]
@@ -142,8 +135,7 @@
   "name": "Sample 6",
   "color": "#4f8a8b",
   "features": [
-   "hair",
-   "flat-top",
+   "taper",
    "headphones"
   ]
  },
@@ -188,7 +180,7 @@
   "name": "Sample 11",
   "color": "#6b6f9a",
   "features": [
-   "bob"
+   "long"
   ]
  },
  {
@@ -206,7 +198,6 @@
   "name": "Sample 13",
   "color": "#5b9a8a",
   "features": [
-   "hair",
    "braids",
    "moustache"
   ]
@@ -216,8 +207,7 @@
   "name": "Sample 14",
   "color": "#9a5b5b",
   "features": [
-   "hair",
-   "bob",
+   "wavy-bob",
    "round-glasses"
   ]
  },
@@ -236,7 +226,7 @@
   "color": "#5b6f8a",
   "features": [
    "grey-hair",
-   "bun",
+   "space-buns",
    "headphones"
   ]
  },
@@ -245,8 +235,7 @@
   "name": "Sample 17",
   "color": "#b89a4f",
   "features": [
-   "hair",
-   "side-part",
+   "side-swept",
    "square-glasses"
   ]
  },
@@ -255,7 +244,7 @@
   "name": "Sample 18",
   "color": "#8a6f9a",
   "features": [
-   "curls-short"
+   "short-curls"
   ]
  },
  {
@@ -263,8 +252,7 @@
   "name": "Sample 19",
   "color": "#6f9a9a",
   "features": [
-   "hair",
-   "bangs",
+   "bangs-long",
    "round-glasses",
    "beard"
   ]
@@ -275,7 +263,7 @@
   "color": "#9a6f4f",
   "features": [
    "beanie",
-   "curls-short",
+   "short-curls",
    "beard"
   ]
  }

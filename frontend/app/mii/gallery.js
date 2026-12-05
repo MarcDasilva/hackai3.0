@@ -7,7 +7,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import Brand from "../brand";
-import { buildFigure, PERSONALITIES, SAMPLES, FINISHES, FLOOR } from "./build";
+import { buildFigure, PERSONALITIES, SAMPLES, FINISHES, FLOOR, CATALOG, catalogFigures } from "./build";
 
 const EVERYONE = [...PERSONALITIES, ...SAMPLES];
 
@@ -24,7 +24,7 @@ export default function Gallery() {
   const shot = query.get("shot") === "1"; // screenshot mode: canvas only, fixed pose
   const [person, setPerson] = useState(EVERYONE.find(p => p.id === query.get("who")) || PERSONALITIES[0]);
   const [finishIx, setFinishIx] = useState(Math.max(0, FINISHES.findIndex(f => f.id === query.get("finish"))));
-  const canvas = useRef(null), scene = useRef(null);
+  const canvas = useRef(null), scene = useRef(null), view = useRef(null);
 
   useEffect(() => {
     const el = canvas.current;
@@ -39,12 +39,15 @@ export default function Gallery() {
     controls.enablePan = false; controls.enableZoom = false;
     controls.autoRotate = !shot && !matchMedia("(prefers-reduced-motion: reduce)").matches;
     controls.autoRotateSpeed = 1.2;
-    const fit = () => { const w = el.clientWidth, h = el.clientHeight; renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); };
+    const fit = () => { const w = el.clientWidth, h = el.clientHeight; renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); if (shot && view.current) renderer.render(sc, view.current.cam); }; // resizing clears the buffer; shot mode has no loop to repaint
     const ro = new ResizeObserver(fit); ro.observe(el); fit();
-    renderer.setAnimationLoop(() => { controls.update(); renderer.render(sc, cam); });
+    view.current = { renderer, cam };
+    // Screenshot mode renders ONE frame per change; a loop starves the headless screenshot on a loaded machine.
+    if (!shot) renderer.setAnimationLoop(() => { controls.update(); renderer.render(sc, cam); });
     return () => { ro.disconnect(); renderer.setAnimationLoop(null); controls.dispose(); renderer.dispose(); };
   }, [shot]);
 
+  const sheet = query.get("sheet"); // "samples" | "all": grid of figures in one scene for contact sheets
   useEffect(() => {
     const sc = scene.current; if (!sc) return;
     const finish = FINISHES[finishIx], stage = new T.Group();
@@ -53,14 +56,21 @@ export default function Gallery() {
     for (const [kind, intensity] of rigs[finish.rig]) {
       if (kind === "hemi") { stage.add(new T.HemisphereLight("#ffffff", "#c9cfc4", intensity)); continue; }
       const l = new T.DirectionalLight(kind === "rim" ? "#eef3ff" : "#fff6ea", intensity); l.position.set(...lightAt[kind]);
-      if (kind === "key" && finish.shadow) { l.castShadow = true; l.shadow.mapSize.set(2048, 2048); l.shadow.radius = 8; l.shadow.blurSamples = 16; l.shadow.bias = -0.0005; Object.assign(l.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: 1, far: 30 }); }
+      if (kind === "key" && finish.shadow) { l.castShadow = true; l.shadow.mapSize.set(2048, 2048); l.shadow.radius = 8; l.shadow.blurSamples = 16; l.shadow.bias = -0.0005; Object.assign(l.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: 1, far: 30 }); l.shadow.camera.updateProjectionMatrix(); }
       stage.add(l);
     }
-    const fig = buildFigure(person, finish); fig.rotation.y = (+query.get("angle") || 0) * Math.PI / 180; stage.add(fig);
-    if (finish.shadow) { const ground = new T.Mesh(new T.PlaneGeometry(40, 40), new T.ShadowMaterial({ opacity: finish.background ? 0.5 : 0.22 })); ground.rotation.x = -Math.PI / 2; ground.position.y = FLOOR + fig.position.y - (finish.pedestal ? 0.28 : 0); ground.receiveShadow = true; stage.add(ground); }
+    const angle = (+query.get("angle") || 0) * Math.PI / 180;
+    const people = sheet === "samples" ? SAMPLES : sheet === "all" ? EVERYONE : sheet in CATALOG ? catalogFigures(sheet) : [person];
+    const cols = sheet ? (+query.get("cols") || 10) : 1, dx = 4.6, dy = 7.6, rows = Math.ceil(people.length / cols);
+    people.forEach((p, i) => { const fig = buildFigure(p, finish); fig.rotation.y = angle; fig.position.x += ((i % cols) - (cols - 1) / 2) * dx; fig.position.y += ((rows - 1) / 2 - Math.floor(i / cols)) * dy; stage.add(fig); });
+    const { renderer, cam } = view.current;
+    if (sheet) { const w = cols * dx, h = rows * dy; const o = new T.OrthographicCamera(-w / 2, w / 2, h / 2, -h / 2, 0.1, 100); o.position.set(0, 9, 30); o.lookAt(0, 0, 0); view.current.cam = o; renderer.setSize(Math.round(w * 44), Math.round(h * 44), true); } // slight elevation: a ground plane seen edge-on shows no shadow
+    if (finish.shadow) for (const fig of stage.children.filter(o => o.isGroup)) { const ground = new T.Mesh(new T.PlaneGeometry(sheet ? dx : 40, sheet ? 4 : 40), new T.ShadowMaterial({ opacity: finish.background ? 0.5 : 0.22 })); ground.rotation.x = -Math.PI / 2; ground.position.set(fig.position.x, fig.position.y + FLOOR - (finish.pedestal ? 0.28 : 0), 0); ground.receiveShadow = true; stage.add(ground); }
+    if (sheet && finish.shadow) { const key = stage.children.find(l => l.isDirectionalLight && l.castShadow); if (key) { key.position.multiplyScalar(5); Object.assign(key.shadow.camera, { left: -32, right: 32, top: 26, bottom: -26, near: 1, far: 90 }); key.shadow.camera.updateProjectionMatrix(); key.shadow.mapSize.set(2048, 2048); } } // bounds changed → projection must be rebuilt or shadows vanish
     sc.add(stage);
+    if (shot) { renderer.render(sc, view.current.cam); renderer.render(sc, view.current.cam); }
     return () => { sc.remove(stage); stage.traverse(o => o.material?.dispose?.()); };
-  }, [person, finishIx, query]);
+  }, [person, finishIx, query, sheet]);
 
   const download = () => new GLTFExporter().parse(buildFigure(person, FINISHES[finishIx]), buf => {
     const a = document.createElement("a");

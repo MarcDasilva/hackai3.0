@@ -27,14 +27,21 @@ and can be assigned from a single photo without an artist.
 
 ## How it works
 
-- `frontend/app/mii/personalities.js` lists the ten figures: id, name, colour, feature names.
-  `PHOTO_PROMPT` is the classification prompt for the photo step.
-- `frontend/app/mii/build.js` builds a figure from a personality: sphere head, lathe torso
-  scaled to a slab, two ink ovals pressed onto the head, then one mesh group per feature name.
-- `frontend/scripts/export-miis.mjs` writes `frontend/public/miis/<id>.glb` and
-  `personalities.json`. Run with `npm run miis`.
-- `frontend/app/mii/gallery.js` is the page at `/mii`: one live figure, ten thumbnails, download
-  as glb. `?who=<id>&shot=1` renders only the canvas for the screenshot script.
+- `frontend/app/mii/personalities.js` lists the ten figures (id, name, colour, feature names), the
+  parts catalog (ten accessories, two hair sets of ten), and `PHOTO_PROMPT` for the photo step.
+- `frontend/app/mii/build.js` builds a figure: sphere head, lathe torso scaled to a slab, two ink
+  ovals pressed onto the head, then one block per feature name. Hair is ONE smooth surface per
+  style: a height field over an ellipsoid whose coverage ends in a rounded lip, so hairlines,
+  fringes and cut ends are continuous curves. Long styles are a single helmet ellipsoid extended
+  downward. Accessories read the hair radius so hats, bands and headphones sit on the hair; hats
+  clip hair to below the brim and the scarf hides it.
+- `FINISHES` in the same file holds material, palette and light-rig recipes. Felt is the default
+  and the shipped one; the others remain selectable in the gallery for comparison.
+- `frontend/scripts/export-miis.mjs` writes `frontend/public/miis/<id>.glb` for the ten
+  personalities and `personalities.json`. Run with `npm run miis`.
+- `frontend/app/mii/gallery.js` is the page at `/mii`: one live figure, thumbnails, finish
+  select, download as glb. `?who=<id>&shot=1` renders only the canvas; `?sheet=<kind>&cols=<n>`
+  lays out a whole set in one scene for contact sheets.
 
 ## Photo to figure
 
