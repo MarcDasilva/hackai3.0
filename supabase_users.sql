@@ -382,13 +382,17 @@ grant execute on function find_path(text, text, int, text[], int, int) to anon, 
 -- On the candidate row: author_id (OpenAlex), nearest [{author_id, name, institution, similarity}],
 -- connector (people from the candidate to the first on-map researcher), path (find_path rows), path_p.
 create extension if not exists vector with schema extensions;
--- JEREMY FILLS THIS COLUMN with his model, one vector per researcher, over the text
--- "{name}. {institution}. {department}. {topics joined}. {venues joined}. {five recent paper titles}";
--- connect.py embeds the candidate side with the same model through EMBED_URL and compares against it.
--- 1536 is a placeholder dimension: if his model differs, alter the type and rebuild the index below
--- BEFORE loading. The HNSW index is NOT optional: embeddings live in TOAST, and a brute-force scan over
+-- Filled by backend/embedding/embed_service.py (backfill) with the researcher matcher
+-- (helperfci/researcher-matcher-bge-base-v5, 768 dims, normalized), one vector per researcher over
+-- embedding.stored_profiles.render_stored(row): the stored profile WITHOUT names, IDs or URLs.
+-- connect.py / graph.py embed the other side through EMBED_URL (same model): send researcher-shaped rows
+-- as {"researchers": [...]} and users as {"users": [...]} so the server applies the trained formats.
+-- The HNSW index is NOT optional: embeddings live in TOAST, and a brute-force scan over
 -- 5.7k of them took 86 s cold on this instance against 85 ms indexed. set_embeddings() is the bulk loader.
-alter table researchers add column if not exists embedding extensions.vector(1536);
+alter table researchers add column if not exists embedding extensions.vector(768);
+-- Migration from the 1536 placeholder (column was empty). Run once on existing DBs:
+--   drop index if exists researchers_embedding_idx;
+--   alter table researchers alter column embedding type extensions.vector(768) using null;
 create index if not exists researchers_embedding_idx on researchers using hnsw (embedding extensions.vector_cosine_ops);
 alter table candidates add column if not exists author_id text;
 alter table candidates add column if not exists nearest   jsonb;
@@ -414,11 +418,16 @@ end;
 $$;
 revoke execute on function set_embeddings(jsonb) from public, anon, authenticated;
 
+-- Loads pgvector in this session so hnsw.ef_search below is a known parameter; without it a fresh
+-- connection fails with "42501 permission denied to set parameter hnsw.ef_search".
+select '[1]'::extensions.vector;
 /** The k researchers whose embedding is closest to q (cosine), never anyone in `exclude`. */
-create or replace function nearest_researchers(q extensions.vector(1536), k int default 5, exclude text[] default '{}')
+create or replace function nearest_researchers(q extensions.vector(768), k int default 5, exclude text[] default '{}')
 returns table (author_id text, name text, institution text, similarity float8)
 language sql stable
 set search_path = public, extensions
+-- HNSW returns at most ef_search rows (default 40); /matches asks for 100 and filters by goal after.
+set hnsw.ef_search = 200
 as $$
   select r.author_id, r.name, r.institution, 1 - (r.embedding <=> q)
   from researchers r

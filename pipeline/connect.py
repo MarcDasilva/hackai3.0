@@ -21,7 +21,8 @@ import httpx
 from langchain_core.runnables import RunnableLambda
 from langgraph.graph import END, START, StateGraph
 
-from graph import sb_get, _sb
+from graph import EMBED_URL, sb_get, _sb  # also puts backend/ on sys.path
+from embedding.stored_profiles import render_stored  # noqa: E402  the format researchers.embedding was built from
 
 OA = "https://api.openalex.org"
 NEAREST = 5   # on-map researchers kept per candidate; all of them are meeting targets
@@ -77,14 +78,15 @@ def embed_dense(texts: list[str]) -> list[list[float]]:
     """Jeremy's model. Nothing else may stand in: the vectors are compared against his column."""
     if not texts:
         return []
-    url = os.environ.get("EMBED_URL") or sys.exit("EMBED_URL is not set; the candidate text must use the map's embedding model")
-    return httpx.post(url, json={"texts": texts}, timeout=300).raise_for_status().json()["vectors"]
+    return httpx.post(EMBED_URL, json={"texts": texts}, timeout=300).raise_for_status().json()["vectors"]
 
 
 # --- text --------------------------------------------------------------------------------------
 
 def candidate_text(p: dict) -> str:
-    return f"{p['name']}. {p.get('institution') or ''}. {' '.join(p.get('topics') or [])}. {p.get('summary') or ''}"
+    """A candidate profile (researchers-shaped, from graph.py) in the SAME text the map's vectors were built
+    from: render_stored, no names or IDs. Any other format lands in a different part of the vector space."""
+    return render_stored(p)
 
 
 def dot(a: list[float], b: list[float]) -> float:
@@ -145,8 +147,9 @@ def author_texts(ids: list[str]) -> dict[str, str]:
     for i in range(0, len(ids), 50):
         for a in oa_get("/authors", filter="ids.openalex:" + "|".join(ids[i:i + 50]), per_page=50,
                         select="id,display_name,topics,last_known_institutions")["results"]:
-            inst = " ".join(x["display_name"] for x in a.get("last_known_institutions") or [])
-            out[_id(a["id"])] = f"{a['display_name']}. {inst}. {' '.join(t['display_name'] for t in (a.get('topics') or [])[:8])}"
+            inst = (a.get("last_known_institutions") or [{}])[0].get("display_name")
+            out[_id(a["id"])] = render_stored({"institution": inst,
+                                               "topics": [t["display_name"] for t in (a.get("topics") or [])[:6]]})
     return out
 
 

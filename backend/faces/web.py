@@ -1,4 +1,4 @@
-"""HTTP endpoints for face links: a FastAPI app run locally, calling the face model on Modal.
+"""The local backend API: face links (calling the face model on Modal) and POST /matches (embedding/matches.py).
 
 Only the model is deployed (uv run modal deploy -m faces.modal_faces). Run this from backend/:
   uv run uvicorn faces.web:create_app --factory --port 8001 --reload
@@ -38,7 +38,7 @@ def create_app() -> FastAPI:
     # Handlers are plain `def`: FastAPI runs them in a thread pool, so the blocking Supabase and
     # Modal calls inside them never stall the event loop.
     origins = env.get("FACE_ALLOWED_ORIGINS", "http://localhost:3000").split(",")
-    api = FastAPI(title="prospect-faces")
+    api = FastAPI(title="prospect-api")
     api.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST"],
                        allow_headers=["Authorization", "Content-Type"])
 
@@ -65,6 +65,20 @@ def create_app() -> FastAPI:
             return faces_model.embed.remote(data)
         except Exception as e:  # most often PIL could not read the file
             raise HTTPException(400, f"could not read that image: {type(e).__name__}") from e
+
+    @api.post("/matches")
+    def matches(body: dict | None = None, authorization: str | None = Header(None)):
+        """The signed-in user's top researchers: the map plus their web-found candidates, ranked by the
+        matcher model (embedding/matches.py). Body (optional): {"goal": "collaboration|supervisor|job", "k": 15}."""
+        from embedding.matches import EMBED_URL, find_matches
+
+        uid = _user(authorization)
+        body = body or {}
+        try:
+            return find_matches(sb, uid, body.get("goal"), min(int(body.get("k") or 15), 50),
+                                embed_url=env.get("EMBED_URL", EMBED_URL))
+        except LookupError as e:
+            raise HTTPException(404, str(e)) from e
 
     @api.get("/health")
     def health():

@@ -1,0 +1,48 @@
+"""find_matches merges the map and the web-found candidates on one score, without calling Supabase or Modal."""
+from embedding import matches
+
+
+class FakeSB:
+    def __init__(self, profile, cands, near, rows):
+        self.p, self.c, self.n, self.r = profile, cands, near, rows
+
+    def select(self, table, params):
+        return {"profiles": [self.p], "candidates": self.c, "researchers": self.r}[table]
+
+    def rpc(self, fn, args):
+        assert fn == "nearest_researchers" and args["exclude"] == ["ME"]
+        return self.n
+
+
+PROFILE = {"user_id": "u", "author_id": "ME", "onboarding": {"goal": "find an advisor", "goal_type": "supervisor"},
+           "candidate": {"topics": ["hearing"], "works": [], "works_count": 0}}
+NEAR = [{"author_id": "A1", "name": "On map PI", "institution": "U1", "similarity": 0.70},
+        {"author_id": "A2", "name": "On map student", "institution": "U2", "similarity": 0.65}]
+ROWS = [{"author_id": "A1", "name": "On map PI", "role_inferred": "likely principal investigator", "h_index": 20},
+        {"author_id": "A2", "name": "On map student", "role_inferred": "likely student or postdoc", "h_index": 3}]
+CANDS = [{"rank": 1, "profile": {"openalex_id": "W1", "name": "Web PI", "role": "Professor", "topics": ["hearing"]}},
+         {"rank": 2, "profile": {"openalex_id": "A1", "name": "duplicate of A1", "role": "Professor"}}]
+
+
+def fake_embed(texts, url=None):
+    assert texts[0].startswith("Goal: supervisor") and len(texts) == 3   # user + both candidate profiles
+    return [[1.0, 0.0], [0.8, 0.6], [0.0, 1.0]]                       # W1 -> 0.8, the duplicate -> 0.0
+
+
+def test_merge_dedupe_and_goal_filter(monkeypatch):
+    monkeypatch.setattr(matches, "embed", fake_embed)
+    res = matches.find_matches(FakeSB(PROFILE, CANDS, NEAR, ROWS), "u")
+    assert res["goal"] == "supervisor"                                 # the explicit onboarding.goal_type
+    assert [(m["author_id"], m["source"]) for m in res["matches"]] == [("W1", "new"), ("A1", "network")]
+    assert res["matches"][0]["similarity"] == 0.8                      # raw cosine, comparable with the map's
+
+
+def test_collaboration_keeps_everyone(monkeypatch):
+    monkeypatch.setattr(matches, "embed", lambda t, url=None: [[1.0, 0.0], [0.8, 0.6], [0.0, 1.0]])
+    res = matches.find_matches(FakeSB(PROFILE, CANDS, NEAR, ROWS), "u", goal="collaboration")
+    assert [m["author_id"] for m in res["matches"]] == ["W1", "A1", "A2"]
+
+
+def test_leads_group_reads_both_shapes():
+    assert matches.leads_group({"students": "yes"}) and matches.leads_group({"role_inferred": "likely principal investigator"})
+    assert not matches.leads_group({"students": "unknown", "role_inferred": "likely student or postdoc", "h_index": 4})

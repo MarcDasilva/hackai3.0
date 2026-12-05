@@ -54,7 +54,7 @@ def guess_goal(text: str) -> str:
 
 
 def guess_stage(profile: dict, cand: dict) -> str:
-    s = _txt(profile.get("career_stage")).lower()
+    s = (_txt(profile.get("career_stage")) or _txt((profile.get("work") or {}).get("career_stage"))).lower()
     for k, v in STAGE_MAP.items():
         if k in s:
             return v
@@ -66,15 +66,19 @@ def guess_stage(profile: dict, cand: dict) -> str:
 def to_view(profile: dict, goal: str | None = None, stage: str | None = None) -> UserEmbedView:
     cand = profile.get("candidate") or {}
     answers = profile.get("onboarding") or {}
-    goal_text = _txt(answers.get("goal")) or _txt(cand.get("summary")) or "Looking for researchers who fit my interests."
+    # Same goal text as pipeline/graph.py user_query_text: the goal answer plus who they want to reach.
+    goal_text = (" ".join(x for x in (_txt(answers.get("goal")), _txt(answers.get("reach"))) if x)
+                 or _txt(cand.get("summary")) or "Looking for researchers who fit my interests.")
     topics = _names(cand.get("topics"), 5)
-    for t in re.split(r"[,;\n]", _txt(profile.get("interests"))):
+    typed = _txt(profile.get("interests")) or _txt((profile.get("work") or {}).get("interests"))
+    for t in re.split(r"[,;\n]", typed):
         if t.strip() and len(topics) < 5 and t.strip() not in topics:
             topics.append(t.strip()[:60])
     works = [w for w in cand.get("works") or [] if _txt(w.get("title"))][:3]
-    inst = _txt((cand.get("institutions") or {}).get("current")) or _txt(profile.get("institution"))
+    inst = (_txt((cand.get("institutions") or {}).get("current")) or _txt(profile.get("institution"))
+            or _txt((profile.get("work") or {}).get("institution")))
     return UserEmbedView(
-        goal_type=goal or guess_goal(goal_text),
+        goal_type=goal or answers.get("goal_type") or guess_goal(goal_text),
         goal_text=goal_text[:300],
         stage=stage or guess_stage(profile, cand),
         has_papers=bool(works),

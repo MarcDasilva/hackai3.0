@@ -27,7 +27,9 @@ def fake_oa(path, **params):
             for c, n, i in WORKS[aid]]}
     if path == "/authors" and "ids.openalex" in params["filter"]:
         names = {"X1": "Hearing Off", "X2": "Battery Off", "Z": "Nobody"}
-        return {"results": [{"id": f"https://openalex.org/{i}", "display_name": names[i], "topics": [], "last_known_institutions": []}
+        # Texts carry no names (render_stored), so each off-map author's topic is what the fake embedder reads.
+        return {"results": [{"id": f"https://openalex.org/{i}", "display_name": names[i],
+                             "topics": [{"display_name": TEXT_VEC[names[i]]}], "last_known_institutions": []}
                             for i in params["filter"].split(":")[1].split("|")]}
     raise AssertionError(path)
 
