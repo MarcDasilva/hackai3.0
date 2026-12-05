@@ -10,6 +10,11 @@ import Brand from "../brand";
 import { buildFigure, PERSONALITIES, SAMPLES, FINISHES, FLOOR, CATALOG, catalogFigures } from "./build";
 
 const EVERYONE = [...PERSONALITIES, ...SAMPLES];
+const HAIRS = ["bald", ...CATALOG["hair-f"], ...CATALOG["hair-m"]], ACCS = ["none", ...CATALOG.accessories];
+const HAIR_SET = new Set(HAIRS), ACC_SET = new Set(ACCS);
+// A figure is its base personality with ONE hair and ONE accessory swapped in; everything else (colour, beard) stays.
+const withParts = (p, hair, acc) => ({ ...p, features: [...p.features.filter(f => !HAIR_SET.has(f) && !ACC_SET.has(f) && f !== "hair"), ...(hair === "bald" ? [] : [hair]), ...(acc === "none" ? [] : [acc])] });
+const partOf = (p, list, fallback) => list.find(n => p.features.includes(n)) || fallback;
 
 // One light rig per finish. Key light direction is the SAME in every rig so the set reads as one.
 const rigs = {
@@ -23,6 +28,11 @@ export default function Gallery() {
   const query = useSearchParams();
   const shot = query.get("shot") === "1"; // screenshot mode: canvas only, fixed pose
   const [person, setPerson] = useState(EVERYONE.find(p => p.id === query.get("who")) || PERSONALITIES[0]);
+  const [hair, setHair] = useState(() => partOf(person, HAIRS, person.features.includes("hair") ? "hair" : "bald"));
+  const [acc, setAcc] = useState(() => partOf(person, ACCS, "none"));
+  const pick = (p) => { setPerson(p); setHair(partOf(p, HAIRS, p.features.includes("hair") ? "hair" : "bald")); setAcc(partOf(p, ACCS, "none")); };
+  const figure = withParts(person, hair, acc);
+  const step = (list, cur, d) => list[(list.indexOf(cur) + d + list.length) % list.length];
   const [finishIx, setFinishIx] = useState(Math.max(0, FINISHES.findIndex(f => f.id === query.get("finish"))));
   const canvas = useRef(null), scene = useRef(null), view = useRef(null);
 
@@ -60,7 +70,7 @@ export default function Gallery() {
       stage.add(l);
     }
     const angle = (+query.get("angle") || 0) * Math.PI / 180;
-    const people = sheet === "samples" ? SAMPLES : sheet === "all" ? EVERYONE : sheet in CATALOG ? catalogFigures(sheet) : [person];
+    const people = sheet === "samples" ? SAMPLES : sheet === "all" ? EVERYONE : sheet in CATALOG ? catalogFigures(sheet) : [figure];
     const cols = sheet ? (+query.get("cols") || 10) : 1, dx = 4.6, dy = 7.6, rows = Math.ceil(people.length / cols);
     people.forEach((p, i) => { const fig = buildFigure(p, finish); fig.rotation.y = angle; fig.position.x += ((i % cols) - (cols - 1) / 2) * dx; fig.position.y += ((rows - 1) / 2 - Math.floor(i / cols)) * dy; stage.add(fig); });
     const { renderer, cam } = view.current;
@@ -70,9 +80,9 @@ export default function Gallery() {
     sc.add(stage);
     if (shot) { renderer.render(sc, view.current.cam); renderer.render(sc, view.current.cam); }
     return () => { sc.remove(stage); stage.traverse(o => o.material?.dispose?.()); };
-  }, [person, finishIx, query, sheet]);
+  }, [person, hair, acc, finishIx, query, sheet]);
 
-  const download = () => new GLTFExporter().parse(buildFigure(person, FINISHES[finishIx]), buf => {
+  const download = () => new GLTFExporter().parse(buildFigure(figure, FINISHES[finishIx]), buf => {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([buf], { type: "model/gltf-binary" }));
     a.download = `${person.id}.glb`; a.click(); URL.revokeObjectURL(a.href);
@@ -89,17 +99,26 @@ export default function Gallery() {
       <section className="mii-stage">
         <div className="mii-view">
           <canvas ref={canvas} aria-label="3D figure preview, drag to rotate" tabIndex={0} />
+          <div className="mii-cycle">
+            {[["Hair", HAIRS, hair, setHair], ["Accessory", ACCS, acc, setAcc]].map(([label, list, cur, set]) => (
+              <div key={label} role="group" aria-label={label}>
+                <button type="button" aria-label={`Previous ${label.toLowerCase()}`} onClick={() => set(step(list, cur, -1))}>‹</button>
+                <span><b>{label}</b> {cur}</span>
+                <button type="button" aria-label={`Next ${label.toLowerCase()}`} onClick={() => set(step(list, cur, 1))}>›</button>
+              </div>
+            ))}
+          </div>
           <div className="mii-actions"><button type="button" onClick={download}>Download .glb</button></div>
         </div>
         <aside className="mii-panel" aria-label="Figures">
           <h1>{person.name}</h1>
-          <p className="mii-note">{person.features.join(", ")}</p>
+          <p className="mii-note">{figure.features.join(", ")}</p>
           <label className="mii-style"><span>Finish</span>
             <select value={finishIx} onChange={e => setFinishIx(+e.target.value)}>{FINISHES.map((f, i) => <option key={f.id} value={i}>{i + 1}. {f.name}</option>)}</select>
           </label>
           <div className="mii-presets" role="list" aria-label="Personalities">
             {EVERYONE.map(p => (
-              <button key={p.id} role="listitem" type="button" aria-pressed={person.id === p.id} onClick={() => setPerson(p)}>
+              <button key={p.id} role="listitem" type="button" aria-pressed={person.id === p.id} onClick={() => pick(p)}>
                 <img src={`/miis/${p.id}.png`} alt="" width="56" height="56" /><span>{p.name.replace("The ", "")}</span>
               </button>
             ))}

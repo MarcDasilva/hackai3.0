@@ -111,9 +111,8 @@ export function buildFigure(person, finish = FINISHES[0]) {
   const HELMETS = ["bob", "long", "bangs-long", "wavy-bob", "curly-bob"], helmetOn = HELMETS.some(k => F.has(k));
   const shells = Object.keys(HAIR).filter(k => F.has(k)).flatMap(k => HAIR[k]);
   if (["hair", "grey-hair", "ponytail", "braids", "space-buns"].some(k => F.has(k))) shells.push(CROWN);
-  // Hats: hair only shows below the brim. Scarf: covers the hair entirely. Both read wrong otherwise.
-  const hat = F.has("cap") || F.has("beanie");
-  if (!F.has("scarf")) for (const o of shells) add(hairShell(hair, hat ? { ...o, top: 0.3 } : o));
+  // Scarf covers the hair entirely; anything else poking out reads wrong.
+  if (!F.has("scarf")) for (const o of shells) add(hairShell(hair, o));
   const hairR = helmetOn ? 1.12 : shells.length ? 1.04 : 1.0; // where accessories meet the outer surface
   if (F.has("side-tufts")) for (const side of [-1, 1]) add(sphere(ink, [0.26, 0.24, 0.42], [side * 0.92, 0.25, -0.15]));
   if (F.has("space-buns")) for (const side of [-1, 1]) add(sphere(ink, [0.32, 0.32, 0.32], [side * 0.82, 0.95, -0.2]));
@@ -127,14 +126,15 @@ export function buildFigure(person, finish = FINISHES[0]) {
     for (const side of [-1, 1]) add(square ? torus(ink, 0.3, 0.03, PI * 2, onHead(side * 0.33, 0.05, 0.1), [0, side * 0.3, PI / 4], 4) : torus(ink, 0.27, 0.03, PI * 2, onHead(side * 0.33, 0.05, 0.1), [0, side * 0.3, 0]));
     add(mesh(geo(T.BoxGeometry, 1, 1, 1), ink, [0.14, 0.03, 0.03], onHead(0, 0.08, 0.1)));
   }
-  if (F.has("cap")) { const k = hairR * 1.03; add(shell(ink, 1.07 * k, 0, PI * 2, 0, PI * 0.5, [1, 1, 1], [0, 0.06, 0], [-PI * 0.12, 0, 0])); add(sphere(ink, [0.72, 0.07, 0.5], [0, 0.56 * k, 1.05 * k], [0.12, 0, 0])); }
   if (F.has("headphones")) { const k = helmetOn ? 1.08 : 1; add(torus(ink, 1.12 * k, 0.06, PI, [0, 0.05, 0], [0, 0, 0])); for (const side of [-1, 1]) add(mesh(geo(T.CylinderGeometry, 0.24, 0.24, 0.14, 32), ink, [1, 1, 1], [side * 1.08 * k, 0.0, 0], [0, 0, PI / 2])); }
   // Accessories.
   if (F.has("sunglasses")) { for (const side of [-1, 1]) add(sphere(ink, [0.31, 0.22, 0.05], onHead(side * 0.34, 0.05, 0.08), [0, side * 0.3, 0])); add(mesh(geo(T.BoxGeometry, 1, 1, 1), ink, [0.14, 0.04, 0.03], onHead(0, 0.08, 0.1))); }
-  if (F.has("headband")) add(torus(ink, hairR * 0.98, 0.07, PI * 2, [0, 0.46, 0], [PI / 2 + 0.14, 0, 0]));
   if (F.has("earrings")) for (const side of [-1, 1]) add(torus(ink, 0.15, 0.035, PI * 2, [side * (helmetOn ? 0.98 : 1.0), -0.42, helmetOn ? 0.5 : 0.05], [0, PI / 2, 0])); // in front of the hair when hair covers the ears
-  if (F.has("hair-bow")) { const k = hairR; for (const side of [-1, 1]) add(sphere(ink, [0.3, 0.18, 0.14], [(0.66 + side * 0.26) * k, 0.9 * k, -0.1], [0, 0, side * 0.55])); add(sphere(ink, [0.11, 0.11, 0.11], [0.66 * k, 0.9 * k, -0.02])); }
-  if (F.has("beanie")) { const k = hairR * 1.02; add(shell(ink, 1.1 * k, 0, PI * 2, 0, PI * 0.5, [1, 1, 1], [0, 0.12, 0], [-PI * 0.08, 0, 0])); add(torus(ink, 1.05 * k, 0.12, PI * 2, [0, 0.42, 0], [PI / 2 + 0.12, 0, 0])); add(sphere(ink, [0.22, 0.22, 0.22], [0, 1.28 * k, -0.2])); }
+  // Torso accessories sit on the slab front: z of the lathe profile at that height, times the 0.6 depth scale.
+  if (F.has("bow-tie")) { for (const side of [-1, 1]) add(sphere(ink, [0.2, 0.13, 0.07], [side * 0.19, -1.5, 0.74], [0, 0, side * 0.25])); add(sphere(ink, [0.07, 0.07, 0.07], [0, -1.5, 0.78])); }
+  if (F.has("necklace")) { add(torus(ink, 0.5, 0.028, PI, [0, -1.32, 0.74], [-0.18, 0, PI])); add(sphere(ink, [0.1, 0.12, 0.06], [0, -1.86, 0.82])); }
+  if (F.has("tie")) { add(sphere(ink, [0.11, 0.09, 0.06], [0, -1.46, 0.76])); add(sphere(ink, [0.15, 0.6, 0.05], [0, -2.15, 0.84], [0.05, 0, 0])); }
+  if (F.has("monocle")) { add(torus(ink, 0.3, 0.035, PI * 2, onHead(0.33, 0.05, 0.1), [0, 0.3, 0])); add(capsule(ink, 0.016, 0.5, [0.58, -0.42, 0.88], [0.1, 0, -0.3])); }
   if (F.has("scarf")) { add(shell(ink, 1.1, 0, PI * 2, 0, PI * 0.3, [1, 1, 1])); add(shell(ink, 1.1, PI * 0.76, PI * 1.48, PI * 0.3, PI * 0.7, [1, 1, 1])); add(sphere(ink, [1.05, 0.55, 0.75], [0, -1.35, 0])); }
 
   if (finish.pedestal) add(mesh(geo(T.CylinderGeometry, 1.9, 1.9, 0.28, 64), material("#" + c.clone().lerp(new T.Color("#000000"), 0.35).getHexString(), finish.body), [1, 1, 1], [0, FLOOR - 0.14, 0]));

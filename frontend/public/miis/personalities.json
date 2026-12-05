@@ -21,7 +21,8 @@
   "name": "The Explorer",
   "color": "#6f8f6b",
   "features": [
-   "cap"
+   "short-curls",
+   "sunglasses"
   ]
  },
  {
@@ -153,7 +154,8 @@
   "name": "Sample 8",
   "color": "#c26d7a",
   "features": [
-   "cap"
+   "hair",
+   "bow-tie"
   ]
  },
  {
@@ -188,7 +190,8 @@
   "name": "Sample 12",
   "color": "#9a7f5b",
   "features": [
-   "beanie",
+   "taper",
+   "tie",
    "square-glasses",
    "moustache"
   ]
@@ -262,8 +265,8 @@
   "name": "Sample 20",
   "color": "#9a6f4f",
   "features": [
-   "beanie",
    "short-curls",
+   "necklace",
    "beard"
   ]
  }

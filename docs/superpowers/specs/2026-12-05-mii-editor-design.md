@@ -40,7 +40,8 @@ and can be assigned from a single photo without an artist.
 - `frontend/scripts/export-miis.mjs` writes `frontend/public/miis/<id>.glb` for the ten
   personalities and `personalities.json`. Run with `npm run miis`.
 - `frontend/app/mii/gallery.js` is the page at `/mii`: one live figure, thumbnails, finish
-  select, download as glb. `?who=<id>&shot=1` renders only the canvas; `?sheet=<kind>&cols=<n>`
+  select, two arrow controls that cycle the figure's hair and accessory through the catalog,
+  download as glb. `?who=<id>&shot=1` renders only the canvas; `?sheet=<kind>&cols=<n>`
   lays out a whole set in one scene for contact sheets.
 
 ## Photo to figure
