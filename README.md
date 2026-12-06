@@ -6,6 +6,7 @@
   <a href="https://getprospect.vercel.app">Live demo</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="#evaluation">Evaluation</a> ·
+  <a href="https://github.com/MarcDasilva/hackai3.0/blob/main/docs/benchmarks/embedding-vs-llm-judge-report.pdf">Benchmark report (PDF)</a> ·
   <a href="#getting-started">Getting started</a>
 </p>
 
@@ -67,6 +68,8 @@ The Mermaid source of an earlier version of this diagram is in [`docs/architectu
 
 ## Evaluation
 
+We measured three things: how well the matcher finds the right researcher, whether it beats asking an LLM to judge the candidates, and how well the forecast predicts who will take on a student, hire or start a collaboration. The matcher comparison is written up in full in the [benchmark report (PDF)](https://github.com/MarcDasilva/hackai3.0/blob/main/docs/benchmarks/embedding-vs-llm-judge-report.pdf).
+
 ### Matching model
 
 The matcher is BAAI's bge-base fine-tuned on 3,653 real collaboration, supervision and hiring events, with LLM-written user descriptions. It was tested on a frozen set of 380 real events (310 collaboration, 36 supervisor, 34 job); for each event the model ranks 4,823 researchers and we check where the real person lands.
@@ -89,7 +92,7 @@ The matcher is BAAI's bge-base fine-tuned on 3,653 real collaboration, supervisi
 
 ### Matcher vs an LLM judge
 
-On 520 held-out queries with ten candidates each ([`docs/benchmarks/embedding-vs-llm-judge.md`](docs/benchmarks/embedding-vs-llm-judge.md)):
+On 520 held-out queries with ten candidates each ([raw tables](docs/benchmarks/embedding-vs-llm-judge.md)):
 
 | System | hit@1 | MRR | Cost per 1,000 queries | Latency (p50) |
 | --- | --- | --- | --- | --- |
