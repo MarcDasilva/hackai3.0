@@ -10,6 +10,7 @@ import "./prospects.css";
 const STATUSES = ["watching", "approached", "replied", "meeting", "closed"];
 const KIND_LABEL = { new_paper: "paper", new_topic: "topic", joint_with_your_side: "your side", cites_you: "cites you", student_left: "lab", moved: "moved",
   promoted_to_pi: "new group", same_venue: "venue", same_city: "city", lab_full: "lab", inactive: "quiet", opening: "opening", grant: "grant", talk: "talk",
+  student_note: "students", deadline: "deadline", lab_room: "lab", released: "code", organising: "organising", hiring_phrase: "hiring",
   status: "status", sabbatical: "leave", season: "season", attending_match: "in person", photo: "met" };
 
 const when = d => (d ? new Date(d + (d.length === 10 ? "T00:00:00" : "")).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : null);
@@ -132,6 +133,8 @@ function Card({ c, i, onStatus, onRemove }) {
           </select>
         </label>
       </div>
+      {c.forecast && <Forecast f={c.forecast} />}
+      {c.action && <Action a={c.action} />}
       {c.reasons.length ? (
         <ul className="pr-reasons">
           {c.reasons.map(s => <Signal key={s.kind + s.key} s={s} />)}
@@ -152,6 +155,38 @@ function Card({ c, i, onStatus, onRemove }) {
         {c.origin === "user" && <button type="button" className="pr-text-btn" onClick={() => onRemove(c.author_id)}>Remove</button>}
       </div>
     </li>
+  );
+}
+
+/** The one thing to do for this person, with where and when, written by prospect.py (action_for). */
+export function Action({ a, className = "pr-action" }) {
+  const where = [a.where, a.when && when(a.when)].filter(Boolean).join(" · ");
+  return (
+    <p className={className} data-kind={a.kind}>
+      <strong>{a.text}</strong>
+      {where && <span> {where}</span>}
+      {a.url && <> <a href={a.url} target="_blank" rel="noreferrer">source</a></>}
+    </p>
+  );
+}
+
+/**
+ * The backtested forecast (pipeline/backtest.py -> forecast_model.json, applied by prospect.py): the chance of the goal's
+ * outcome in the next twelve months, against the base rate, with the features that moved it. The bar is p over 2x base.
+ */
+export function Forecast({ f, className = "pr-forecast" }) {
+  if (!f) return null;
+  const pct = Math.round(f.p * 100), base = Math.round(f.base_rate * 100);
+  return (
+    <div className={className} data-lift={f.lift >= 1.5 ? "high" : f.lift <= 0.7 ? "low" : "mid"}>
+      <div className="pr-forecast-bar" role="img" aria-label={`${pct} percent, typical ${base} percent`}>
+        <i style={{ width: `${Math.min(100, pct)}%` }} /><b style={{ left: `${Math.min(100, base)}%` }} />
+      </div>
+      <p>
+        <strong>{pct}%</strong> chance they {f.label} in the next 12 months <span>· typical {base}% · {f.lift}×</span>
+        {f.drivers?.length > 0 && <small> because of {f.drivers.slice(0, 3).map(d => d.text).join(", ")}</small>}
+      </p>
+    </div>
   );
 }
 

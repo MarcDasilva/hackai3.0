@@ -7,6 +7,7 @@ import { Figure, figureFor } from "../figure";
 import { supabase } from "../supabase";
 import { useSession } from "../use-session";
 import { useRun } from "../runs";
+import { Action, Forecast } from "../prospects/prospects";
 import { addProspect, armRule, clearRule, enrollSelf, hasSelfFace, listProspects, listRules, listSignals, setStatus, uploadGroupPhoto } from "../prospects/data";
 import { goalType, seasonSignals, verdict } from "../prospects/verdict";
 import PathMap from "../r/[authorId]/path/path-map";
@@ -123,6 +124,11 @@ export default function Matches() {
   }
   const source = profile ? profile.author_id || profile.anchor_author_id : null;
   const anchored = !!profile && !profile.author_id;
+  // The anchor is a person the user named in "who do you know" when a user_links row says so: then the first hop is
+  // a real link ("you know"), not the embedding's stand-in ("via").
+  const [knownIds, setKnownIds] = useState(new Set());
+  useEffect(() => { if (!userId) return; supabase.from("user_links").select("author_id").eq("user_id", userId).eq("source", "known").then(({ data }) => setKnownIds(new Set((data || []).map(r => r.author_id)))); }, [userId]);
+  const anchorWord = source && knownIds.has(source) ? "you know" : "via";
   // The route connect.py stored draws at once; the live search then adds alternatives in grey, as the path page does.
   useEffect(() => {
     setPaths([]); setPane("reach");
@@ -257,7 +263,7 @@ export default function Matches() {
                 <section className="mt-band mt-reach">
                   {paths.some(p => p?.view) ? (
                     <>
-                      <PathMap views={views} sel={0} profile={profile} anchored={anchored} short={hopShort} Evidence={Evidence} />
+                      <PathMap views={views} sel={0} profile={profile} anchored={anchored} anchorWord={anchorWord} short={hopShort} Evidence={Evidence} />
                       <p className="mt-chance">
                         Overall chance <strong>{chance(best.hops)}</strong>
                         {views.length > 1 && <> · {views.length - 1} alternative{views.length === 2 ? "" : "s"} in grey</>}
@@ -278,6 +284,8 @@ export default function Matches() {
               ) : (
                 <section className="mt-band mt-prospecting" data-level={view?.level}>
                   <p className="mt-verdict">{LEVEL_WORD[view.level]}</p>
+                  {prospect?.forecast && <Forecast f={prospect.forecast} className="mt-forecast" />}
+                  {prospect?.action && <Action a={prospect.action} className="mt-action" />}
                   {view.reasons.length ? (
                     <ul className="mt-reasons">
                       {view.reasons.map(s => (

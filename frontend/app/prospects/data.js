@@ -4,7 +4,7 @@ import rules from "./signal-rules.json" with { type: "json" };
 const fail = ({ data, error }) => { if (error) throw new Error(error.message); return data ?? []; };
 
 export async function listProspects(userId) {
-  return fail(await supabase.from("prospects").select("author_id,label,institution,origin,path_p,status,note,added_at,checked_at").eq("user_id", userId).order("added_at", { ascending: false }));
+  return fail(await supabase.from("prospects").select("author_id,label,institution,origin,path_p,status,note,added_at,checked_at,action,forecast").eq("user_id", userId).order("added_at", { ascending: false }));
 }
 
 export async function listSignals(userId) {

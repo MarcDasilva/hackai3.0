@@ -114,7 +114,16 @@ export default function AvatarStage({ figure, state = "idle", turn = 0, far = fa
     const bead = r => { const m = new T.Mesh(new T.SphereGeometry(r, 32, 24), glass); bubble.add(m); return m; };
     bead(0.2).position.set(-0.55, -1.3, 0.1); bead(0.12).position.set(-0.85, -1.65, 0.15);
     sc.add(bubble);
-    const fit = () => { const w = el.clientWidth, h = el.clientHeight; renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); };
+    // Ancestors that clip overflow (and the viewport) bound where the bubble may sit — see the clamp below.
+    const clippers = [];
+    const fit = () => {
+      const w = el.clientWidth, h = el.clientHeight; renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix();
+      clippers.length = 0;
+      for (let a = el.parentElement; a; a = a.parentElement) {
+        const o = getComputedStyle(a);
+        if (/hidden|clip|auto|scroll/.test(o.overflow + o.overflowX + o.overflowY)) clippers.push(a);
+      }
+    };
     const ro = new ResizeObserver(fit); ro.observe(el); fit();
 
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -149,7 +158,15 @@ export default function AvatarStage({ figure, state = "idle", turn = 0, far = fa
         const q = bubble.position.clone().add(new T.Vector3(0.55 + Math.sin(t * 0.45) * 0.08 * sway, 0.12 + Math.sin(t * 0.7 + 2) * 0.1 * sway, 0)).project(cam);
         const idle = still || t - aim.movedAt > 2.5;
         const ry = idle ? Math.sin(t * 0.5) * 0.12 * sway : aim.x * 0.3, rx = idle ? Math.sin(t * 0.8 + 1) * 0.07 * sway : aim.y * 0.18;
-        label.current.style.left = `${((q.x + 1) / 2) * 100}%`; label.current.style.top = `${((1 - q.y) / 2) * 100}%`;
+        // The projected anchor can land outside the stage (a dollied camera, a short viewport, a negative
+        // margin on the stage). Clamp the box so it is NEVER cut off: inside the stage, inside every
+        // ancestor that clips overflow, and inside the viewport. The beads may then point slightly off it.
+        const box = el.getBoundingClientRect(), bw = label.current.offsetWidth, bh = label.current.offsetHeight;
+        let minX = Math.max(box.left, 0), minY = Math.max(box.top, 0), maxX = Math.min(box.right, innerWidth), maxY = Math.min(box.bottom, innerHeight);
+        for (const a of clippers) { const r = a.getBoundingClientRect(); minX = Math.max(minX, r.left); minY = Math.max(minY, r.top); maxX = Math.min(maxX, r.right); maxY = Math.min(maxY, r.bottom); }
+        const x = Math.min(Math.max(box.left + ((q.x + 1) / 2) * box.width, minX + bw / 2), maxX - bw / 2);
+        const y = Math.min(Math.max(box.top + ((1 - q.y) / 2) * box.height, minY + bh / 2), maxY - bh / 2);
+        label.current.style.left = `${x - box.left}px`; label.current.style.top = `${y - box.top}px`;
         label.current.style.transform = `translate(-50%, -50%) perspective(900px) rotateY(${ry}rad) rotateX(${rx}rad)`;
       }
       if (f) {

@@ -58,6 +58,10 @@ async function start(body) {
   const child = spawn(python, [script, "--events", file], { cwd: root, env: { ...process.env, TOKENIZERS_PARALLELISM: "false", PYTHONUNBUFFERED: "1" } });
   const run = { child, lines: [], subs: new Set(), closers: new Set(), done: false };
   const send = obj => { const line = typeof obj === "string" ? obj : JSON.stringify(obj); run.lines.push(line); for (const s of run.subs) s(line); };
+  // The ten agents exist from the first frame: python takes ~5 s to import and the plan step longer still, and a
+  // stage that fills in all at once looks staged. graph.py sends the same shape again with the real briefs.
+  send({ type: "agents", agents: Array.from({ length: 10 }, (_, i) => ({ agent: i, label: `Agent ${i + 1} · warming up`, query: "" })) });
+  for (let i = 0; i < 10; i++) send({ type: "tool", agent: i, name: "boot", input: "loading the models", ms: 0 });
   let buf = "";
   child.stdout.on("data", chunk => {
     buf += chunk;
@@ -65,14 +69,19 @@ async function start(body) {
     while ((i = buf.indexOf("\n")) >= 0) {
       const line = buf.slice(0, i).trim();
       buf = buf.slice(i + 1);
-      if (line.startsWith("{")) send(line);
+      if (line.startsWith("{")) {
+        send(line);
+        // The ten are selected at `ranked`; the candidates rows are written just before it. connect and prospect start
+        // now, alongside the homepage reads and pitches still running in graph.py.
+        if (body.user_id && !run.connected && /"type":\s*"ranked"/.test(line)) { run.connected = true; connect(body.user_id, python, root); }
+      }
     }
   });
   // stderr carries "profile failed" / "enrich failed" notes and library warnings; the page shows them muted.
   child.stderr.on("data", chunk => { for (const line of String(chunk).split("\n")) if (line.trim()) send({ type: "log", text: line.trim() }); });
   const finish = obj => { if (run.done) return; send(obj); run.done = true; for (const c of run.closers) c(); run.subs.clear(); };
   child.on("error", err => finish({ type: "error", text: err.message }));
-  child.on("close", code => { finish({ type: "exit", code }); if (code === 0 && body.user_id) connect(body.user_id, python, root); });
+  child.on("close", code => { finish({ type: "exit", code }); if (code === 0 && body.user_id && !run.connected) connect(body.user_id, python, root); });
   return run;
 }
 
@@ -84,9 +93,15 @@ async function start(body) {
 const connects = (globalThis.__connectRuns ||= new Map());
 function connect(userId, python, root) {
   if (connects.has(userId)) return;
-  const child = spawn(python, [path.join(root, "connect.py"), userId], { cwd: root, env: { ...process.env, TOKENIZERS_PARALLELISM: "false", PYTHONUNBUFFERED: "1" } });
+  // CONNECT_FACES=0: connect routes and prospects first (what the page waits for); the headshot scrape, minutes of
+  // Modal time, runs after it and nothing waits on it.
+  const env = { ...process.env, TOKENIZERS_PARALLELISM: "false", PYTHONUNBUFFERED: "1", CONNECT_FACES: "0" };
+  const child = spawn(python, [path.join(root, "connect.py"), userId], { cwd: root, env });
   connects.set(userId, child);
   child.stderr.on("data", c => process.stderr.write(`[connect ${userId.slice(0, 8)}] ${c}`));
-  child.on("close", code => { connects.delete(userId); console.log(`[connect ${userId.slice(0, 8)}] exit ${code}`); });
+  child.on("close", code => {
+    connects.delete(userId); console.log(`[connect ${userId.slice(0, 8)}] exit ${code}`);
+    if (code === 0) spawn(python, [path.join(root, "headshots.py"), userId], { cwd: root, env, stdio: "ignore", detached: true }).unref();
+  });
   child.on("error", err => { connects.delete(userId); console.error("[connect]", err.message); });
 }

@@ -70,3 +70,21 @@
 .pr-closed li { display: flex; gap: 12px; align-items: baseline; }
 
 .pr-page .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* The action line: the verdict says when, this says what. Watch-kind actions are quieter than a dated one. */
+.pr-action, .mt-action { margin: 0 0 10px; padding: 10px 12px; border-radius: 12px; background: rgb(36 41 34 / .05); font-size: 15px; line-height: 1.45; }
+.pr-action strong, .mt-action strong { font-weight: 500; }
+.pr-action span, .mt-action span { color: var(--muted); }
+.pr-action a, .mt-action a { color: var(--muted); font-size: 13px; }
+.pr-action[data-kind="watch"], .mt-action[data-kind="watch"] { background: none; padding: 0; color: var(--muted); }
+
+/* The forecast: one bar, the person's probability filled, the base rate as a tick. Colour only says above or below typical. */
+.pr-forecast, .mt-forecast { margin: 0 0 10px; }
+.pr-forecast-bar { position: relative; height: 6px; border-radius: 3px; background: rgb(36 41 34 / .08); overflow: visible; margin-bottom: 6px; }
+.pr-forecast-bar i { display: block; height: 100%; border-radius: 3px; background: var(--muted); transition: width .6s cubic-bezier(.2,.7,.2,1); }
+.pr-forecast[data-lift="high"] .pr-forecast-bar i, .mt-forecast[data-lift="high"] .pr-forecast-bar i { background: var(--orange); }
+.pr-forecast-bar b { position: absolute; top: -3px; width: 2px; height: 12px; background: rgb(36 41 34 / .55); border-radius: 1px; }
+.pr-forecast p, .mt-forecast p { margin: 0; font-size: 15px; line-height: 1.45; }
+.pr-forecast p strong, .mt-forecast p strong { font-weight: 500; font-size: 17px; }
+.pr-forecast p span, .mt-forecast p span { color: var(--muted); }
+.pr-forecast p small, .mt-forecast p small { display: block; color: var(--muted); font-size: 13px; }

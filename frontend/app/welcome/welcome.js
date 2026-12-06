@@ -166,7 +166,9 @@ export default function Welcome() {
     try {
       // Nobody is asked whether they are in the atlas: the candidate step matches them to an author by chance
       // (ORCID, name) and writes author_id then. Requires the profiles check constraint to be dropped — see supabase_users.sql.
-      await upsertProfile({ user_id: session.user.id, display_name: name.trim(), email: email.trim(), figure, ...Object.fromEntries(Object.entries(work).map(([k, v]) => [k, v.trim() || null])) });
+      // contacts: the "who do you know" text. The pipeline resolves those names against the atlas and starts the
+      // paths from the first one it finds (graph.py anchor), so it travels with the profile and with the run.
+      await upsertProfile({ user_id: session.user.id, display_name: name.trim(), email: email.trim(), figure, contacts: contacts.trim() || null, ...Object.fromEntries(Object.entries(work).map(([k, v]) => [k, v.trim() || null])) });
       setBusy(false);
       // The figure is pleased first, then backs away (far) as the chat box lands; see AvatarStage's dolly.
       setMood("happy");
@@ -182,7 +184,7 @@ export default function Welcome() {
   const payloadRef = useRef(null);
   // ?preview=1&chat=1 runs the research too, with no user id: the pipeline then prints and writes nothing.
   if (!payloadRef.current && (session || preview) && answers.goal) {
-    payloadRef.current = { user_id: session?.user.id || null, display_name: name.trim() || "there", question: answers.goal, candidate: candidate.data || null, work };
+    payloadRef.current = { user_id: session?.user.id || null, display_name: name.trim() || "there", question: answers.goal, candidate: candidate.data || null, work, contacts: contacts.trim() || null };
   }
   const researchPayload = payloadRef.current;
   const step = script.findIndex(q => !(q.key in answers));

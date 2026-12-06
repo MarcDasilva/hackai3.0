@@ -62,7 +62,12 @@ export function verdict(signals, goal, today = new Date()) {
   const g = goalType(goal);
   const scored = signals.filter(s => applies(s.kind, g)).map(s => ({ ...s, value: decayed(s, today) }));
   const hold = scored.find(s => s.kind === "status");
-  const score = scored.reduce((sum, s) => sum + s.value, 0);
+  // A kind's total is capped (rules.caps): five new papers say "active", not "five times as approachable".
+  const byKind = new Map();
+  for (const s of scored) byKind.set(s.kind, (byKind.get(s.kind) || 0) + s.value);
+  const caps = rules.caps || {};
+  let score = 0;
+  for (const [k, v] of byKind) score += k in caps && v > 0 ? Math.min(v, caps[k]) : v;
   const reasons = (hold ? [hold] : [])
     .concat(scored.filter(s => s !== hold).sort((a, b) => Math.abs(b.value) - Math.abs(a.value) || String(b.happened_on || "").localeCompare(String(a.happened_on || ""))))
     .slice(0, 3);

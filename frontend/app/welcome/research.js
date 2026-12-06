@@ -387,6 +387,7 @@ const TOOL_TEXT = {
   "web.read": ev => { try { return `${new URL(ev.input).hostname} · ${ev.chars} chars`; } catch { return ev.input; } },
   "judge": ev => `${ev.input} · ${ev.fit ? "fits" : "no"} · ${ev.why}`,
   "source": ev => ev.input,
+  "anchor": ev => `your paths will start from ${ev.input}`,
   "s2.paper.search": ev => `“${ev.input}” · ${ev.works} papers · ${ev.new_authors} authors`,
   "s2.authors": ev => `${ev.input} → ${ev.active} active, ${ev.dropped} dropped`,
   "atlas.papers.search": ev => `“${ev.input}” · ${ev.works} papers · ${ev.new_authors} authors`,

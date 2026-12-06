@@ -26,7 +26,7 @@ const pathKey = view => view.nodes.map(n => n.id).join(">");
  * click. Names and hop labels are HTML pinned to projected points every frame. Paths are added as the
  * search finds them: nothing already on the map re-enters when an alternative lands.
  */
-export default function PathMap({ views, sel, profile, anchored, short, Evidence }) {
+export default function PathMap({ views, sel, profile, anchored, short, Evidence, anchorWord = "via" }) {
   const canvas = useRef(null), wrap = useRef(null);
   const nameEls = useRef(new Map()), hopEls = useRef(new Map());
   const world = useRef(null);
@@ -196,7 +196,7 @@ export default function PathMap({ views, sel, profile, anchored, short, Evidence
           onMouseEnter={() => setHot(node.id)} onMouseLeave={() => setHot(null)} onFocus={() => setHot(node.id)} onBlur={() => setHot(null)}>
           <b>{node.id === source ? profile.display_name : node.name}</b>
           {node.id === source && <span className="chain-you">you</span>}
-          <small>{node.id === source && anchored ? `via ${node.name}` : node.institution || (node.id !== source && !node.expanded ? "not yet expanded" : "")}</small>
+          <small>{node.id === source && anchored ? `${anchorWord} ${node.name}` : node.institution || (node.id !== source && !node.expanded ? "not yet expanded" : "")}</small>
         </a>
       ))}
       {views.map(view => view.hops.map((hop, i) => {
