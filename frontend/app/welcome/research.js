@@ -21,7 +21,7 @@ const PACE = { tool: 80, finding: 260, agent_done: 250, candidates: 400, embed: 
  * the user's, each with its own trace of tool calls, and every person an agent finds flies as a dot
  * from that figure's head to the user's figure. Once the embedding has ranked, the agents step aside:
  * left shows the steps and everyone found, right shows ONE list that was there from the first find
- * and re-sorts itself into the ranked twenty. Every person links out: their homepage once it has been
+ * and re-sorts itself into the ranked finalists. Every person links out: their homepage once it has been
  * read, else their OpenAlex page.
  */
 export default function Research({ payload, onStatus }) {
@@ -133,7 +133,11 @@ export default function Research({ payload, onStatus }) {
         case "done": setPhase("done"); step({ kind: "done", text: `saved ${ev.written} · $${ev.spent_usd}` }); status.current?.("done"); break;
         case "log": if (/failed|error/i.test(ev.text)) step({ kind: "log", text: ev.text.slice(0, 160) }); break;
         case "error": setPhase("error"); step({ kind: "error", text: ev.text }); status.current?.("error"); break;
-        case "exit": if (ev.code) { setPhase(p => (p === "done" ? p : "error")); step({ kind: "error", text: `pipeline exited ${ev.code}` }); status.current?.("error"); } break;
+        case "exit":
+          // A non-zero exit AFTER the results were saved is a trailing failure worth a log line, not a
+          // "broke off" verdict on a run the user is already reading.
+          if (ev.code) { step({ kind: "error", text: `pipeline exited ${ev.code}` }); setPhase(p => { if (p !== "done") status.current?.("error"); return p === "done" ? p : "error"; }); }
+          break;
         default: break;
       }
     }

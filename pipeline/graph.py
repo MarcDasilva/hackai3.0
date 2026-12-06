@@ -67,7 +67,7 @@ EMBED_MODEL = "helperfci/researcher-matcher-bge-base-v5"
 # connect.py imports this name and has no local fallback, so it always has a value: the deployed endpoint
 # unless EMBED_URL overrides it. EMBED=local loads the model in this process instead.
 EMBED_URL = os.environ.get("EMBED_URL") or "https://jeremy-siu1234567890--hackai-embed-embedder-embed.us-east.modal.run"
-TARGET = int(os.environ.get("CANDIDATES", "20"))
+TARGET = int(os.environ.get("CANDIDATES", "30"))   # Marc: thirty finalists, not twenty
 # Over-collect so the rank does real work; OpenAlex candidates are free, so collect generously.
 COLLECT = TARGET * 4
 # Ten researcher agents, one query each: the UI shows them as five figures either side of the user's.
@@ -363,9 +363,12 @@ def sb_get(table: str, **params) -> list[dict]:
 
 
 def sb_replace(table: str, user_id: str, rows: list[dict]) -> None:
+    """Delete then upsert: a second run for the same user landing in the same second (StrictMode spawned two
+    pipelines once) must overwrite, not 409 on the (user_id, rank) key."""
     with _sb() as http:
         http.delete(f"/{table}", params={"user_id": f"eq.{user_id}"}).raise_for_status()
-        http.post(f"/{table}", json=rows, headers={"Prefer": "return=minimal"}).raise_for_status()
+        http.post(f"/{table}", json=rows, params={"on_conflict": "user_id,rank"},
+                  headers={"Prefer": "return=minimal,resolution=merge-duplicates"}).raise_for_status()
 
 
 _model = None

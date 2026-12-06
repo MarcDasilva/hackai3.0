@@ -84,7 +84,7 @@
  * The map (path-map.js). Names and hop labels are positioned every frame from projected scene points, so they
  * are absolute with left/top set inline; only the offset transform lives here.
  */
-.map-wrap { position: relative; width: 100%; aspect-ratio: 16 / 9; min-height: 380px; }
+.map-wrap { position: relative; width: 100%; aspect-ratio: 21 / 9; min-height: 340px; }
 .map-stage { display: block; width: 100%; height: 100%; }
 .map-name { position: absolute; display: grid; justify-items: center; width: 150px; text-align: center; text-decoration: none; color: var(--ink); will-change: left, top; }
 .map-name b { font: 500 15px/1.2 var(--display); letter-spacing: -.03em; text-wrap: balance; }

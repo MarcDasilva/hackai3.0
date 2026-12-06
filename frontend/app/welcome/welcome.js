@@ -369,7 +369,7 @@ export default function Welcome() {
         {chatting ? (
           <GlassSurface {...GLASS} width={researchPayload ? 520 : 660} className="welcome-chat">
             {done ? (<>
-              {candidate.status === "ready" && <CandidateCard data={candidate.data} sources={candidate.sources} />}
+              {candidate.status === "ready" && <CandidateCard data={candidate.data} sources={candidate.sources} compact={!!researchPayload} />}
               {candidate.status === "error" && <p className="candidate-note" role="alert">Profile not built: {candidate.error}</p>}
               {candidate.status === "ready" || candidate.status === "error"
                 ? (research === "done" || research === "error") && <div className="welcome-pill"><Card phase={9} {...PILL}><button type="button" className="welcome-continue" onClick={openMatches}>Meet my matches <span aria-hidden="true">→</span></button></Card></div>
@@ -452,8 +452,10 @@ export default function Welcome() {
 }
 
 /** The candidate profile, laid out like the researcher card so the two read as one kind of thing. */
-function CandidateCard({ data, sources }) {
+function CandidateCard({ data, sources, compact = false }) {
   const row = (label, value) => value ? <div className="candidate-row"><dt>{label}</dt><dd>{value}</dd></div> : null;
+  // While the agents are out the figure and the two columns own the screen: the card keeps one line.
+  if (compact) return <section className="candidate candidate--compact" aria-label="Your candidate profile"><p className="candidate-summary">{data.summary || [data.field, data.subfield].filter(Boolean).join(" · ")}</p></section>;
   return (
     <section className="candidate" aria-label="Your candidate profile">
       {data.summary && <p className="candidate-summary">{data.summary}</p>}

@@ -30,6 +30,7 @@ from graph import EMBED_URL, sb_get, _sb  # also puts backend/ on sys.path
 from embedding.stored_profiles import render_stored  # noqa: E402  the format researchers.embedding was built from
 
 OA = "https://api.openalex.org"
+MATCHES = int(os.environ.get("MATCHES", "10"))   # candidates routed per run: the ten /matches shows, two rows of five
 NEAREST = 5   # on-map researchers kept per candidate; all of them are meeting targets
 FANOUT = 5    # off-map coauthors expanded when nothing meets directly, closest to the target first
 HITS = 10     # on-map coauthors linked per candidate; find_path picks among them
@@ -211,7 +212,10 @@ def load(state: State) -> State:
     if not rows:
         raise SystemExit(f"no profiles row for {state['user_id']}")
     source = rows[0].get("author_id") or rows[0]["anchor_author_id"]
-    return {"source": source, "candidates": sorted(sb_get("candidates", user_id=state["user_id"]), key=lambda c: c["rank"])}
+    # graph.py ranks TARGET finalists for the welcome page; only the best MATCHES are routed and shown on /matches,
+    # which bounds the OpenAlex and find_path cost per run. prospect.py seeds prospects from the routed ones.
+    ranked = sorted(sb_get("candidates", user_id=state["user_id"]), key=lambda c: c["rank"])
+    return {"source": source, "candidates": ranked[:MATCHES]}
 
 
 def match(state: State) -> State:

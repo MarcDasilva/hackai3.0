@@ -11,8 +11,9 @@ import { addProspect, listProspects, listSignals, setStatus } from "../prospects
 import { goalType, seasonSignals, verdict } from "../prospects/verdict";
 import "./matches.css";
 
-const TOP = 5;
+const TOP = 10;   // the pipeline's TARGET (graph.py): the ten best fits, two rows of five
 const STATUSES = ["watching", "approached", "replied", "meeting", "closed"];
+const LEVEL_WORD = { now: "Approach now", soon: "Approach soon", wait: "Not yet", hold: "Hold off" };
 const fail = ({ data, error }) => { if (error) throw new Error(error.message); return data ?? []; };
 const first = name => (name || "").split(" ")[0];
 const pct = p => (p == null ? null : p * 100 < 1 ? "under 1%" : `${Math.round(p * 100)}%`);
@@ -26,10 +27,10 @@ function hopLabel(row) {
 }
 
 /**
- * The five best matches from the research run, as figures. Picking one slides them to the left and brings
- * them alive (the still becomes the 3D figure), while their profile, the chain of introductions and the
- * prospecting suggestion arrive on the right. Data is what the pipeline left: `candidates` (profile and
- * path from connect.py), `signals` and `prospects` (prospect.py).
+ * The ten best matches from the research run, as figures. Picking one slides it to the top of the right side beside
+ * its name and brings it alive (the still becomes the 3D figure); the user's own figure and the other nine settle into
+ * the left third. Data is what the pipeline left: `candidates` (profile and path from connect.py), `signals` and
+ * `prospects` (prospect.py).
  */
 export default function Matches() {
   const router = useRouter();
@@ -51,12 +52,15 @@ export default function Matches() {
     Promise.all([
       supabase.from("candidates").select("rank,name,author_id,profile,path,path_p").eq("user_id", userId).order("rank").limit(TOP).then(fail),
       listSignals(userId), listProspects(userId),
-    ]).then(([c, s, p]) => { if (live) { setPeople(c.filter(x => x.author_id)); setSignals(s); setProspects(p); } })
+      // connect.py fills author_id when it routes; before that the profile's OpenAlex id stands in, so the page works
+      // straight after graph.py (no path yet, but a figure, a name and a watch button).
+    ]).then(([c, s, p]) => { if (live) { setPeople(c.map(x => ({ ...x, author_id: x.author_id || x.profile?.openalex_id })).filter(x => x.author_id)); setSignals(s); setProspects(p); } })
       .catch(e => live && setError(e.message));
     return () => { live = false; };
   }, [userId]);
 
-  // FLIP: remember where every figure was, then after the layout change slide each from there to here.
+  // FLIP: remember where every figure was, then after the layout change slide each from there to here. Keyed by
+  // author id, so a figure may change parent between the row and the two columns and still slide.
   const slots = useRef(new Map()), before = useRef(new Map());
   const snapshot = () => { before.current = new Map([...slots.current].map(([id, el]) => [id, el.getBoundingClientRect()])); };
   useLayoutEffect(() => {
@@ -80,6 +84,7 @@ export default function Matches() {
 
   function pick(id) { snapshot(); setAlive(false); setPicked(p => (p === id ? null : id)); }
 
+  // graph.py stores goal_type after a run; before one, a student stage is the best guess (the capacity kinds matter to them).
   const goal = goalType(profile?.goal_type || (/undergrad|master|phd|student/i.test(profile?.career_stage || "") ? "supervisor" : null));
   const chosen = people?.find(p => p.author_id === picked) || null;
   const prospect = prospects.find(p => p.author_id === picked) || null;
@@ -105,7 +110,6 @@ export default function Matches() {
 
   if (!loading && !profile && profileError) return <section className="mt-page"><p role="alert">Your profile could not be loaded. <a href="/matches">Try again</a>.</p></section>;
   if (loading || !profile || (!people && !error)) return <section className="mt-page" aria-busy="true" />;
-
   if (error && !people) return <section className="mt-page"><p role="alert">{error}</p></section>;
   if (!people.length) {
     return (
@@ -139,14 +143,6 @@ export default function Matches() {
       <AvatarStage figure={profile.figure} state={picked ? "happy" : "idle"} far say={picked ? `Here is how you reach ${first(chosen.name)}.` : "Your matches."} />
     </div>
   );
-  const head = (
-    <header className="mt-head">
-      <h1 id="mt-title">{picked ? chosen.name : "Your matches"}</h1>
-      <p className="mt-sub">{picked
-        ? <>{chosen.profile?.institution}{chosen.path ? <> · {chosen.path.length - 1} degree{chosen.path.length === 2 ? "" : "s"} of separation</> : null}</>
-        : <>The {people.length} researchers who fit you best. Pick one to see how you reach them and when.</>}</p>
-    </header>
-  );
 
   return (
     <section className={`mt-page${picked ? " mt-picked" : ""}`} aria-labelledby="mt-title">
@@ -155,27 +151,41 @@ export default function Matches() {
       {!picked ? (
         <>
           {agent}
-          {head}
+          <header className="mt-head">
+            <h1 id="mt-title">Your matches</h1>
+            <p className="mt-sub">The {people.length} researchers who fit you best. Pick one to see how you reach them and when.</p>
+          </header>
           <ol className="mt-row" aria-label="Your matches">{people.map(slot)}</ol>
         </>
       ) : (
         <div className="mt-stage">
-          {/* Left third: the user's figure over the other four. Right: the picked figure over the heading and details. */}
+          {/* Left third: the user's figure over the other nine. */}
           <aside className="mt-left">
             {agent}
             <ol className="mt-others" aria-label="Your other matches">{people.map((p, i) => (p.author_id === picked ? null : slot(p, i)))}</ol>
           </aside>
-          <div className="mt-right">
-            <ol className="mt-top" aria-label="Picked match">{slot(chosen, 0)}</ol>
-            {head}
-            <article className="mt-detail" key={chosen.author_id}>
-              <section className="mt-band mt-profile">
-                <h2>Who they are</h2>
-                <p className="mt-summary">{chosen.profile?.summary || `${chosen.name}, ${chosen.profile?.institution || "institution unknown"}.`}</p>
-                {chosen.profile?.topics?.length > 0 && <p className="mt-topics">{chosen.profile.topics.slice(0, 4).join(" · ")}</p>}
-                <p className="mt-links"><a href={`/r/${encodeURIComponent(chosen.author_id)}`}>Full profile</a>{chosen.profile?.homepage && <> · <a href={chosen.profile.homepage} target="_blank" rel="noreferrer">Homepage ↗</a></>}</p>
-              </section>
 
+          {/* Right: the picked figure beside who they are, then the path and the verdict side by side. */}
+          <div className="mt-right">
+            <ol className="mt-top" aria-label="Picked match">
+              {slot(chosen, 0)}
+              <li>
+                <header className="mt-head">
+                  <h1 id="mt-title">{chosen.name}</h1>
+                  <p className="mt-sub">{[chosen.profile?.role, chosen.profile?.institution].filter(Boolean).join(" · ")}</p>
+                  <ul className="mt-facts">
+                    {chosen.path && <li>Degrees of separation<strong>{chosen.path.length - 1}</strong></li>}
+                    {chosen.path_p != null && <li>Chance<strong>{pct(Number(chosen.path_p))}</strong></li>}
+                    <li data-level={view.level}>When<strong>{LEVEL_WORD[view.level]}</strong></li>
+                  </ul>
+                  <p className="mt-summary">{chosen.profile?.summary || `${chosen.name}, ${chosen.profile?.institution || "institution unknown"}.`}</p>
+                  {chosen.profile?.topics?.length > 0 && <p className="mt-topics">{chosen.profile.topics.slice(0, 4).join(" · ")}</p>}
+                  <p className="mt-links"><a href={`/r/${encodeURIComponent(chosen.author_id)}`}>Full profile</a>{chosen.profile?.homepage && <> · <a href={chosen.profile.homepage} target="_blank" rel="noreferrer">Homepage ↗</a></>}</p>
+                </header>
+              </li>
+            </ol>
+
+            <article className="mt-detail" key={chosen.author_id}>
               <section className="mt-band">
                 <h2>How you reach them</h2>
                 {chosen.path ? (
@@ -203,7 +213,7 @@ export default function Matches() {
 
               <section className="mt-band mt-prospecting" data-level={view?.level}>
                 <h2>When to approach</h2>
-                <p className="mt-verdict">{{ now: "Approach now", soon: "Approach soon", wait: "Not yet", hold: "Hold off" }[view.level]}</p>
+                <p className="mt-verdict">{LEVEL_WORD[view.level]}</p>
                 {view.reasons.length ? (
                   <ul className="mt-reasons">
                     {view.reasons.map(s => (

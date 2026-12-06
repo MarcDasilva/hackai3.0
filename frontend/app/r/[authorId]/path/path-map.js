@@ -131,7 +131,7 @@ export default function PathMap({ view, profile, anchored, short, Evidence }) {
       // About 30 degrees above the ground: low enough to meet the figures' faces, high enough to see the track bend.
       const ax = (Math.sin(t * 0.13) * 0.06 + aim.x * 0.05) * sway, ay = (aim.y * 0.03) * sway;
       cam.position.set(Math.sin(ax) * d, d * (0.5 + ay), Math.cos(ax) * d * 0.87);
-      cam.lookAt(0, 0, 0.6);
+      cam.lookAt(0, 0.1, 0.2);
       figs.forEach((f, i) => {
         // Entrance: each figure springs up in turn. Then: the hovered one grows, the rest step back.
         const age = t - born - i * 0.12, h = hot.current;

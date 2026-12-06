@@ -14,40 +14,64 @@ export const maxDuration = 600;
  * question, candidate, work} — see the graph.py docstring. The run needs the pipeline venv on the
  * machine running Next, so this is a `next dev` route, not a Vercel one.
  */
+/**
+ * One pipeline per user at a time. React StrictMode mounts the panel twice in dev, and the first mount's
+ * aborted fetch does NOT reliably cancel the stream on the server, so without this two pipelines ran
+ * for one click and raced on the same `candidates` rows (409). A second POST for a run in flight
+ * attaches to it: it replays the lines so far, then follows live.
+ */
+const runs = (globalThis.__researchRuns ||= new Map());
+
 export async function POST(req) {
   const body = await req.json();
   if (!body?.display_name) return Response.json({ error: "display_name is required" }, { status: 400 });
+  const key = body.user_id || `${body.display_name}|${body.question}`;
+  let run = runs.get(key);
+  if (!run || run.done) {
+    run = await start(body);
+    runs.set(key, run);
+    run.child.on("close", () => setTimeout(() => { if (runs.get(key) === run) runs.delete(key); }, 60_000));
+  }
+  const enc = new TextEncoder();
+  const stream = new ReadableStream({
+    start(controller) {
+      const sub = line => { try { controller.enqueue(enc.encode(`data: ${line}\n\n`)); } catch {} };
+      for (const line of run.lines) sub(line);
+      if (run.done) { try { controller.close(); } catch {} return; }
+      run.subs.add(sub);
+      run.closers.add(() => { try { controller.close(); } catch {} });
+    },
+    cancel() { /* a viewer leaving does not stop the run; the next mount re-attaches */ },
+  });
+  return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", connection: "keep-alive" } });
+}
+
+async function start(body) {
   // No user_id (the /welcome preview) is allowed: graph.py then writes nothing and only streams.
   const dir = await mkdtemp(path.join(os.tmpdir(), "research-"));
   const file = path.join(dir, "user.json");
   await writeFile(file, JSON.stringify(body));
-
   const root = path.resolve(process.cwd(), "..", "pipeline");
   // RESEARCH_SCRIPT lets a recorded run be replayed when OpenAlex is out of budget.
   const python = process.env.RESEARCH_PYTHON || path.join(root, ".venv", "bin", "python");
   const script = process.env.RESEARCH_SCRIPT || path.join(root, "graph.py");
   const child = spawn(python, [script, "--events", file], { cwd: root, env: { ...process.env, TOKENIZERS_PARALLELISM: "false", PYTHONUNBUFFERED: "1" } });
-
-  const enc = new TextEncoder();
-  const stream = new ReadableStream({
-    start(controller) {
-      const send = obj => controller.enqueue(enc.encode(`data: ${typeof obj === "string" ? obj : JSON.stringify(obj)}\n\n`));
-      let buf = "";
-      child.stdout.on("data", chunk => {
-        buf += chunk;
-        let i;
-        while ((i = buf.indexOf("\n")) >= 0) {
-          const line = buf.slice(0, i).trim();
-          buf = buf.slice(i + 1);
-          if (line.startsWith("{")) send(line);
-        }
-      });
-      // stderr carries "profile failed" / "enrich failed" notes and library warnings; the page shows them muted.
-      child.stderr.on("data", chunk => { for (const line of String(chunk).split("\n")) if (line.trim()) send({ type: "log", text: line.trim() }); });
-      child.on("error", err => { send({ type: "error", text: err.message }); controller.close(); });
-      child.on("close", code => { send({ type: "exit", code }); controller.close(); });
-    },
-    cancel() { child.kill(); },
+  const run = { child, lines: [], subs: new Set(), closers: new Set(), done: false };
+  const send = obj => { const line = typeof obj === "string" ? obj : JSON.stringify(obj); run.lines.push(line); for (const s of run.subs) s(line); };
+  let buf = "";
+  child.stdout.on("data", chunk => {
+    buf += chunk;
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, i).trim();
+      buf = buf.slice(i + 1);
+      if (line.startsWith("{")) send(line);
+    }
   });
-  return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", connection: "keep-alive" } });
+  // stderr carries "profile failed" / "enrich failed" notes and library warnings; the page shows them muted.
+  child.stderr.on("data", chunk => { for (const line of String(chunk).split("\n")) if (line.trim()) send({ type: "log", text: line.trim() }); });
+  const finish = obj => { if (run.done) return; send(obj); run.done = true; for (const c of run.closers) c(); run.subs.clear(); };
+  child.on("error", err => finish({ type: "error", text: err.message }));
+  child.on("close", code => finish({ type: "exit", code }));
+  return run;
 }
