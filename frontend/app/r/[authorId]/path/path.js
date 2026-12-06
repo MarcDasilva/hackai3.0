@@ -6,6 +6,7 @@ import { useRun } from "../../../runs";
 import { Figure, figureFor } from "../../../figure";
 import { addProspect, isProspect } from "../../../prospects/data";
 import { describePath, findPaths, getPerson } from "./data";
+import PathMap from "./path-map";
 import "./path.css";
 
 // The crawler GUESSES supervision from authorship order — the UI never shows it as a bare fact (spec anti-goal).
@@ -14,6 +15,17 @@ const SUPERVISED_RULE = "Inferred by the crawler: two or more joint papers with 
 const TAB_NAMES = ["Most likely", "Alternative 1", "Alternative 2"];
 
 const probability = hops => hops.reduce((p, h) => p * h.probability, 1);
+
+/** True at 640px and up, where the route is drawn as a 3D map; narrower screens get the stacked timeline. */
+function useWide() {
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const mq = matchMedia("(min-width: 640px)");
+    const on = () => setWide(mq.matches); on();
+    mq.addEventListener("change", on); return () => mq.removeEventListener("change", on);
+  }, []);
+  return wide;
+}
 
 /** Whole-number percent of the product of hop probabilities; anything under 1% says so. */
 function chance(hops) {
@@ -52,6 +64,7 @@ export default function PathView({ target }) {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(null);
   const tabRefs = useRef([]);
+  const wide = useWide();
 
   useEffect(() => {
     let live = true;
@@ -174,7 +187,9 @@ export default function PathView({ target }) {
 
           <div id="path-panel" role="tabpanel" aria-labelledby={`path-tab-${sel}`} tabIndex={0} className="path-panel">
             {current.view
-              ? <Chain key={shown[sel].i} view={current.view} profile={profile} anchored={anchored} />
+              ? wide
+                ? <PathMap key={shown[sel].i} view={current.view} profile={profile} anchored={anchored} short={hopShort} Evidence={Evidence} />
+                : <Chain key={shown[sel].i} view={current.view} profile={profile} anchored={anchored} />
               : current.failed
                 ? <p className="path-more">Could not load the evidence for this path. Reload to try again.</p>
                 : <Searching text="Reading the evidence…" />}
@@ -264,25 +279,32 @@ function Hop({ hop }) {
     <>
       <p className="chain-label">{hopShort(hop)} <span className="chain-prob">{hop.probability.toFixed(2)}</span></p>
       <span className="chain-line" aria-hidden="true" />
-      <div className="chain-evidence">
-        <p className="chain-evidence-lead">{hopLabel(hop)}</p>
-        {hop.type === "coauthor" && hop.newest && (
-          <p>
-            <a href={`/p/${hop.newest.paper_id}`}>&ldquo;{hop.newest.title}&rdquo;</a>
-            {hop.newest.year && ` (${hop.newest.year})`}
-            {hop.more > 0 && <span className="chain-more"> · {hop.more} more</span>}
-          </p>
-        )}
-        {hop.type === "coauthor" && !hop.newest && (
-          <p>
-            {hop.unloadedId
-              ? <>Joint paper <a href={`https://openalex.org/${hop.unloadedId}`}>{hop.unloadedId}</a> on OpenAlex, not yet loaded into the atlas</>
-              : "The crawler counted these papers, but none are loaded into the atlas yet."}
-          </p>
-        )}
-        {/* The label already names the department, which IS the evidence; only say so when it is missing. */}
-        {hop.type === "same_department" && !hop.department && <p>Department not recorded on the edge.</p>}
-      </div>
+      <Evidence hop={hop} />
     </>
+  );
+}
+
+/** The card under a hop: the full sentence and the newest joint paper. Shared by the timeline and the map. */
+function Evidence({ hop }) {
+  return (
+    <div className="chain-evidence">
+      <p className="chain-evidence-lead">{hopLabel(hop)}</p>
+      {hop.type === "coauthor" && hop.newest && (
+        <p>
+          <a href={`/p/${hop.newest.paper_id}`}>&ldquo;{hop.newest.title}&rdquo;</a>
+          {hop.newest.year && ` (${hop.newest.year})`}
+          {hop.more > 0 && <span className="chain-more"> · {hop.more} more</span>}
+        </p>
+      )}
+      {hop.type === "coauthor" && !hop.newest && (
+        <p>
+          {hop.unloadedId
+            ? <>Joint paper <a href={`https://openalex.org/${hop.unloadedId}`}>{hop.unloadedId}</a> on OpenAlex, not yet loaded into the atlas</>
+            : "The crawler counted these papers, but none are loaded into the atlas yet."}
+        </p>
+      )}
+      {/* The label already names the department, which IS the evidence; only say so when it is missing. */}
+      {hop.type === "same_department" && !hop.department && <p>Department not recorded on the edge.</p>}
+    </div>
   );
 }

@@ -1,6 +1,17 @@
 /* /matches — five figures in a row; the picked one slides left, comes alive, and the detail arrives beside it.
    Orange marks ONLY the picked name, the verdict word and the watch button. */
 .mt-page { width: min(100%, 1040px); margin: 0 auto; padding: clamp(28px, 6vh, 72px) 0 96px; }
+/* The user's figure, speaking, above everything; far dollies the camera back so the bubble fits. Bubble rules mirror welcome.css. */
+.mt-agent { position: relative; width: min(100%, 360px); aspect-ratio: 1; margin: -40px auto 0; }
+.mt-agent .figure-wrap { position: absolute; inset: 0; }
+.mt-agent .figure-stage { display: block; width: 100%; height: 100%; }
+.mt-agent .figure-bubble { position: absolute; left: 50%; top: 20%; transform: translate(-50%, -50%); pointer-events: none; transform-style: preserve-3d; will-change: transform, left, top; }
+.mt-agent .figure-bubble > .glass-surface { animation: mt-bubble .5s cubic-bezier(.34, 1.56, .64, 1) both; transform-origin: 15% 115%; }
+.mt-agent .figure-bubble .glass-surface__content { padding: 14px 18px; }
+.mt-agent .figure-bubble p { margin: 0; font: 400 14px/1.4 var(--body); color: var(--ink); text-align: center; }
+@keyframes mt-bubble { from { transform: scale(0); } to { transform: none; } }
+.mt-head { text-align: center; }
+.mt-picked .mt-head { text-align: left; }
 .mt-head h1 { margin: 0 0 8px; font: 500 clamp(40px, 5.4vw, 68px)/.98 var(--display); letter-spacing: -.06em; text-wrap: balance; transition: font-size .5s cubic-bezier(.2,.7,.2,1); }
 .mt-picked .mt-head h1 { font-size: clamp(30px, 3.6vw, 44px); }
 .mt-sub { margin: 0 0 34px; font-size: 15px; color: var(--muted); line-height: 1.5; }
@@ -25,14 +36,13 @@
 .mt-figure:focus-visible { box-shadow: 0 0 0 2px var(--ink); }
 .mt-still { position: relative; width: 100%; aspect-ratio: 1; max-width: 180px; }
 .mt-still img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; transition: opacity .25s, transform .4s cubic-bezier(.2,.7,.2,1); }
-.mt-happy { opacity: 0; }
-.mt-figure:hover .mt-happy, .mt-figure[aria-pressed="true"] .mt-happy { opacity: 1; }
-.mt-figure:hover .mt-idle, .mt-figure[aria-pressed="true"] .mt-idle { opacity: 0; }
-.mt-figure:hover .mt-still img { transform: translateY(-4px); }
+.mt-figure:hover .mt-still img { transform: translateY(-6px) scale(1.04); }
 /* The still fades the moment the live figure mounts, so the swap reads as the same figure waking up. */
-.mt-figure[aria-pressed="true"] .mt-still[data-alive] img { opacity: 0; } /* outranks the pressed-state happy still above */
-/* The stage frames the whole figure on a taller canvas than the head-and-shoulders still; keep it inside the slot. */
-.mt-live { position: absolute; inset: -14% -45% -56%; pointer-events: none; } /* the stage's square shows the whole body small; overdraw so the head matches the still's size */
+.mt-still[data-alive] img { opacity: 0; }
+/* The stills were cropped from the SAME stage framing (full-stills.cjs), so the live figure lands about where the still stood. */
+.mt-live { position: absolute; inset: -8% -10% -4%; pointer-events: none; }
+.mt-live .figure-wrap { position: absolute; inset: 0; } /* without this the wrap collapses to the canvas's default 150px */
+.mt-live .figure-stage { display: block; width: 100%; height: 100%; }
 .mt-live canvas { width: 100% !important; height: 100% !important; }
 .mt-name { font: 500 16px/1.2 var(--display); letter-spacing: -.02em; }
 .mt-name b { margin-right: 4px; font-weight: 500; color: var(--muted); }

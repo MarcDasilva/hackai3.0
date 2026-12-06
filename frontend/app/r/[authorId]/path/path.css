@@ -80,6 +80,26 @@
 /* Room under the rail for one open evidence card, so it never covers the footer. */
 .path-panel .chain { padding-bottom: 72px; }
 
+/*
+ * The map (path-map.js). Names and hop labels are positioned every frame from projected scene points, so they
+ * are absolute with left/top set inline; only the offset transform lives here.
+ */
+.map-wrap { position: relative; width: 100%; aspect-ratio: 16 / 9; min-height: 380px; }
+.map-stage { display: block; width: 100%; height: 100%; }
+.map-name { position: absolute; display: grid; justify-items: center; width: 150px; text-align: center; text-decoration: none; color: var(--ink); will-change: left, top; }
+.map-name b { font: 500 15px/1.2 var(--display); letter-spacing: -.03em; text-wrap: balance; }
+.map-name .chain-you { margin: 2px 0 0; }
+.map-name small { margin-top: 2px; font-size: 12px; line-height: 1.3; color: var(--muted); }
+.map-name small:empty { display: none; }
+.map-name:hover b, .map-name:focus-visible b, .map-name.is-hot b { text-decoration: underline; text-underline-offset: 3px; }
+.map-stub b { color: var(--muted); }
+.map-hop { position: absolute; display: grid; justify-items: center; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--paper) 82%, transparent); will-change: left, top; }
+.map-hop .chain-label { position: static; font-size: 12px; }
+.map-hop .chain-evidence { top: calc(100% + 8px); width: 250px; }
+.map-hop:hover .chain-evidence, .map-hop:focus-within .chain-evidence { opacity: 1; pointer-events: auto; }
+/* An open evidence card sits above the names and the other labels. */
+.map-hop:hover, .map-hop:focus-within { z-index: 4; }
+
 /* The ONE motion moment: the timeline draws left to right as it appears, and replays on tab change. */
 @media (prefers-reduced-motion: no-preference) {
   .chain li { animation: chain-in .32s cubic-bezier(.2, .7, .25, 1) both; animation-delay: calc(var(--i) * 60ms); }

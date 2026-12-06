@@ -430,7 +430,7 @@ export default function Welcome() {
           <h2>People you know</h2>
           <label className="welcome-field">Professors and researchers you know
             <span className="welcome-attach-row">
-              <textarea name="contacts" rows={3} placeholder="Nima Maftoon (supervisor), Jimmy Lin (took his course), …" value={contacts} onChange={e => setContacts(e.target.value)} />
+              <textarea name="contacts" rows={3} placeholder="e.g. Jane Doe (supervisor), John Smith (took his course)" value={contacts} onChange={e => setContacts(e.target.value)} />
               {/* The + attaches a list or a photo of one (a screenshot, a lab page); the model reads names off images too. */}
               <span className="welcome-attach" title={contactFiles.length ? contactFiles.map(f => f.name).join(", ") : "Attach a list or an image"}>
                 <input type="file" accept="image/*,.txt,.md,.csv,.pdf,.doc,.docx" multiple aria-label="Attach a list or an image of people you know" onChange={e => setContactFiles([...contactFiles, ...e.target.files])} />

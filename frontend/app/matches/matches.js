@@ -119,6 +119,10 @@ export default function Matches() {
   const others = picked ? people.filter(p => p.author_id !== picked) : people;
   return (
     <section className={`mt-page${picked ? " mt-picked" : ""}`} aria-labelledby="mt-title">
+      {/* The user's own figure, the one that ran the search, presents the row and then the pick. */}
+      <div className="mt-agent" aria-hidden="true">
+        <AvatarStage figure={profile.figure} state={picked ? "happy" : "idle"} far say={picked ? `Here is how you reach ${first(chosen.name)}.` : "Your matches."} />
+      </div>
       <header className="mt-head">
         <h1 id="mt-title">{picked ? chosen.name : "Your matches"}</h1>
         <p className="mt-sub">{picked
@@ -137,8 +141,7 @@ export default function Matches() {
                 className={`mt-slot${isPicked ? " mt-slot--picked" : ""}`} style={{ "--i": i, order: isPicked ? -1 : i }}>
                 <button type="button" className="mt-figure" aria-pressed={isPicked} onClick={() => pick(p.author_id)}>
                   <span className="mt-still" data-alive={isPicked && alive ? "" : undefined}>
-                    <img className="mt-idle" src={`/miis/${figureFor(p.author_id)}-idle.png`} alt="" />
-                    <img className="mt-happy" src={`/miis/${figureFor(p.author_id)}-happy.png`} alt="" />
+                    <img src={`/miis/${figureFor(p.author_id)}-full.png`} alt="" />
                     {isPicked && alive && <span className="mt-live"><AvatarStage figure={figureFor(p.author_id)} state="idle" /></span>}
                   </span>
                   <span className="mt-name"><b>{p.rank}</b> {p.name}</span>

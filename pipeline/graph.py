@@ -76,7 +76,7 @@ PER_AGENT = 8             # authors each agent looks up and judges; it sends at 
 HANDFUL = 6
 # Fit is judged by the matcher model's cosine, not by the 4B: eighty 4B judgments queue on one GPU for
 # ninety seconds, the embedding scores a hundred texts in under a second. Real fits score ~0.45, noise ~0.2.
-FIT_MIN = float(os.environ.get("FIT_MIN", "0.33"))
+FIT_MIN = float(os.environ.get("FIT_MIN", "0.45"))   # live: real fits 0.5-0.83, fracture-mechanics noise 0.39-0.41
 SINCE = dt.date.today().year - 5          # works older than this do not count toward discovery
 BUDGET_USD = float(os.environ.get("BUDGET_USD", "3"))
 OA = "https://api.openalex.org"
