@@ -93,9 +93,12 @@ export async function getJointPaper(a, b) {
  * Rows from find_path: step 0 is the source, step n the node reached at hop n plus the edge that
  * reached it (via_type, joint_papers, last_joint_year, supervisor_id, source, probability,
  * evidence_paper_ids). Empty array = no route within max_hops.
+ * Same depth as the pipeline (6 hops, one layer past the first meeting point, so a longer chain of
+ * strong ties can beat a short weak one). A cold call can take ~10 s, which is why the authenticated
+ * role's statement timeout is 30 s (supabase_users.sql).
  */
 export async function findPath(source, target, exclude = []) {
-  return fail(await supabase.rpc("find_path", { source, target, max_hops: 4, exclude }));
+  return fail(await supabase.rpc("find_path", { source, target, max_hops: 6, look_further: 1, exclude }));
 }
 
 export async function getProfile(userId) {

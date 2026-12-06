@@ -100,8 +100,65 @@ def find_matches(sb, user_id: str, goal: str | None = None, k: int = 15, pool: i
     if goal in ("supervisor", "job"):
         out = [c for c in out if c["leads_group"]]
     out.sort(key=lambda c: -c["similarity"])
+    out = out[:k]
+
+    # Routes for the top ROUTED, from the user's own author id, else the researcher they said they know.
+    source = profile.get("author_id") or profile.get("anchor_author_id")
+    anchor = None if profile.get("author_id") else source
+    _attach_routes(sb, source, anchor, out[:ROUTED])
     return {"goal": goal, "user_text": user_text, "pool": {"network": len(near), "new": len(cands)},
-            "matches": out[:k]}
+            "source": source, "anchored": bool(anchor), "matches": out}
+
+
+ROUTED = 5
+
+
+def _route(sb, source: str, target: str, anchored: bool) -> dict | None:
+    """find_path from source to target as {p, hops, steps}. With an anchor, step 0 is "You" and the
+    anchor is reached by a `known` hop the user vouched for (p 1): the user is not on the graph."""
+    # Interactive settings: fewest hops, no extra round. look_further 1 (connect.py's background setting)
+    # took 2-10 s per target on this instance; this is ~0.1-0.6 s warm and prefers the shorter ask.
+    rows = sorted(sb.rpc("find_path", {"source": source, "target": target, "max_hops": 5, "look_further": 0}) or [],
+                  key=lambda r: r["step"])
+    if not rows:
+        return None
+    steps = [{k: r.get(k) for k in ("author_id", "name", "institution", "via_type", "probability",
+                                      "joint_papers", "last_joint_year", "evidence_paper_ids")} for r in rows]
+    for s in steps:
+        s["probability"] = float(s["probability"]) if s["probability"] is not None else None
+    if anchored:
+        steps = [{"author_id": None, "name": "You", "via_type": None, "probability": None},
+                 {**steps[0], "via_type": "known", "probability": 1.0}, *steps[1:]]
+    p = 1.0
+    for s in steps[1:]:
+        p *= s["probability"] if s["probability"] is not None else 1.0
+    return {"p": round(p, 6), "hops": len(steps) - 1, "steps": steps}
+
+
+def _attach_routes(sb, source: str | None, anchor: str | None, top: list[dict]) -> None:
+    """Fills `route` on each card in place. A web find that connect.py already routed keeps that path;
+    the rest are searched one at a time: parallel calls only queue on this small instance (25 s for five
+    against 1.3 s in sequence)."""
+    if not source:
+        for c in top:
+            c["route"], c["route_status"] = None, "no_start"   # neither an author id nor a known researcher
+        return
+    todo = []
+    for c in top:
+        if c["author_id"] == source:
+            c["route"], c["route_status"] = None, "is_anchor"
+        elif c.get("path") and not anchor:
+            c["route"], c["route_status"] = {"p": c.get("path_p"), "hops": len(c["path"]) - 1, "steps": c["path"]}, "ok"
+        elif c["author_id"]:
+            todo.append(c)
+        else:
+            c["route"], c["route_status"] = None, "no_author_id"
+    for c in todo:
+        try:
+            c["route"] = _route(sb, source, c["author_id"], bool(anchor))
+            c["route_status"] = "ok" if c["route"] else "no_route"
+        except Exception as e:  # a slow or failed search never fails the whole list
+            c["route"], c["route_status"] = None, f"error: {type(e).__name__}"
 
 
 def main() -> None:
@@ -122,6 +179,10 @@ def main() -> None:
     for i, m in enumerate(res["matches"], 1):
         print(f"{i:2}. {m['similarity']:.3f}  [{m['source']:7}] {m['name']} | {m['institution'] or '?'} | "
               f"{m['role'] or '?'} | {', '.join(m['topics'])}")
+        if "route_status" in m:
+            r = m["route"]
+            print(f"      route: {' -> '.join(s['name'] or s['author_id'] for s in r['steps'])}  (p={r['p']:.3f}, {r['hops']} hops)"
+                  if r else f"      route: {m['route_status']}")
 
 
 if __name__ == "__main__":
