@@ -28,11 +28,15 @@ import httpx
 from pydantic import BaseModel, Field
 
 from graph import BudgetExceeded, _call, _sb, llm_enrich, oa, sb_get
+import goal_plans
+import forecast as fc
 
 RULES = json.load(open(Path(__file__).resolve().parent.parent / "frontend" / "app" / "prospects" / "signal-rules.json"))
 W = RULES["weights"]
 STALE_HOURS = 20
-KEEP_KINDS = ("opening", "talk", "status")   # survive a refresh that no longer sees them
+MATCHES = int(os.environ.get("MATCHES", "10"))   # the ten /matches shows (matches.js TOP): the ONLY people the pipeline prospects
+# Scraped evidence survives a refresh that no longer sees it: a search that misses a page one night does not unsay it.
+KEEP_KINDS = ("opening", "talk", "status", "organising", "student_note", "grant", "deadline", "hiring_phrase")
 HOLD = ("left_academia", "retired", "deceased")
 
 
@@ -175,8 +179,11 @@ def openalex_signals(author_id: str, my_author_id: str | None) -> tuple[list[dic
         return out, history
     since = (today() - dt.timedelta(days=90)).isoformat()
     try:
-        works = oa("/works", filter=f"authorships.author.id:{author_id},from_publication_date:{since}", per_page=25,
+        works = oa("/works", filter=f"authorships.author.id:{author_id},from_publication_date:{since},type:article|preprint|review", per_page=25,
                    sort="publication_date:desc", select="id,display_name,publication_date,primary_location,doi")["results"]
+        # Deposits are not papers: Zenodo and Code Ocean DOIs, and titles that announce code or a replication package.
+        deposit = lambda w: re.search(r"10\.5281/|10\.24433/", w.get("doi") or "") or re.match(r"(code|replication|reproducib|data(set)?\b|supplementary)", (w.get("display_name") or "").lower())
+        works = [w for w in works if not deposit(w)][:3]
         ids = [w["id"].rsplit("/", 1)[-1] for w in works]
         known = {p["paper_id"] for p in sb_get("papers", select="paper_id", paper_id=f"in.({','.join(ids)})")} if ids else set()
         for w in works:
@@ -204,9 +211,256 @@ def openalex_signals(author_id: str, my_author_id: str | None) -> tuple[list[dic
     return out, history
 
 
+# --- goal-driven signals (goal_plans.py) and the action item ------------------------------------------
+
+SOCIAL = ("linkedin.com", "bsky.app", "x.com", "twitter.com")
+
+
+def deep_signals(goal: str, p: dict, cand: dict | None, profile: dict) -> list[dict]:
+    """The goal's fetch plan for one prospect, read once, as signal rows. Design:
+    docs/superpowers/specs/2026-12-05-goal-signals-design.md. A failure here costs this prospect's deep rows only."""
+    prof = (cand or {}).get("profile") or {}
+    person = {"name": p["label"], "institution": p.get("institution") or prof.get("institution"), "homepage": prof.get("homepage")}
+    aid = p["author_id"]
+    found = goal_plans.plan(goal, person)
+    out = []
+    seen_grants = set()
+    for g in (found.get("nih") or []) + (found.get("nsf") or []):
+        if not g.get("start"):
+            continue
+        sig = (g.get("funder"), (g.get("title") or "")[:60].lower(), g["start"][:7])   # NIH lists one award once per fiscal year
+        if sig in seen_grants:
+            continue
+        seen_grants.add(sig)
+        months = (today() - dt.date.fromisoformat(g["start"])).days / 30.44
+        amt = f" · ${int(g['amount']):,}" if g.get("amount") else ""
+        out.append(row("grant", g["url"], f"{g['funder']} funding started {g['start'][:7]}: {(g.get('title') or '')[:90]}", W["grant"] + (1 if -3 <= months <= 6 else 0),
+                       g["start"], f"{g.get('org') or ''}{amt}. New money is when a group hires.", g["url"]))
+    for a in found.get("arxiv") or []:
+        out.append(row("new_paper", a["url"].rsplit("/", 1)[-1], "New preprint: " + a["title"][:120], W["new_preprint"], a["date"], a.get("abstract"), a["url"]))
+    try:
+        r = goal_plans.read(goal, person, found)
+    except BudgetExceeded as ex:
+        print("deep read skipped:", ex, file=sys.stderr); r = None
+    except Exception as ex:
+        print(f"deep read failed for {p['label']}:", ex, file=sys.stderr); r = None
+    if not r:
+        return out
+    src = r.source_url or f"https://openalex.org/{aid}"
+    snippet_only = any(d in (r.source_url or "") for d in SOCIAL)
+    hit_text = " ".join(f"{h.get('title', '')} {h.get('snippet', '')}" for h in (found.get("hits") or []) if h.get("url") == r.source_url)
+    hit_date = next((iso(h.get("date")) for h in (found.get("hits") or []) if h.get("url") == r.source_url and h.get("date")), None)   # Brave and Exa date their results
+    page_text = " ".join(pg.get("text", "")[:1500] for pg in (found.get("pages") or []) if pg.get("url") == r.source_url)
+    stale = lambda d: d and (today() - dt.date.fromisoformat(d)).days > goal_plans.STALE_DAYS
+    if goal == "job":
+        if r.opening:
+            when = iso(r.opening_date) or hit_date or goal_plans.date_hint(src, r.opening, hit_text, page_text)
+            if stale(when):
+                print(f"stale opening skipped for {p['label']}: {when} {src}", file=sys.stderr)
+                out.append({"_stale_url": src})
+            else:
+                out.append(row("opening", goal_plans.evidence_key(src), f"Hiring: {r.opening_role or 'position'}" + (f", closes {r.closing_date}" if r.closing_date else ""),
+                               W["opening"], when, r.opening + (f" (closes {r.closing_date})" if r.closing_date else "") + ("" if when else " · undated"), src, inferred=snippet_only or not when))
+        if r.hiring_phrase and not r.opening:
+            when = hit_date or goal_plans.date_hint(src, r.hiring_phrase, hit_text, page_text)
+            if stale(when):
+                out.append({"_stale_url": src})
+            else:
+                out.append(row("hiring_phrase", goal_plans.evidence_key(src), "Their page says they are hiring", W["hiring_phrase"], when, r.hiring_phrase, src, inferred=snippet_only or not when))
+    elif goal == "supervisor":
+        if r.taking == "yes" or (r.note and r.taking != "no"):
+            out.append(row("student_note", "current", "Taking students" if r.taking == "yes" else "Guidance for prospective students", W["student_note"], None,
+                           (r.note or "") + (f" How to apply: {r.how_to_apply}" if r.how_to_apply else ""), src))
+        elif r.taking == "no":
+            out.append(row("student_note", "current", "Not taking students", W["student_note_closed"], None, r.note, src))
+        if d := iso(r.deadline):
+            days = (dt.date.fromisoformat(d) - today()).days
+            if days >= -7:
+                out.append(row("deadline", d, f"Application deadline {d}", W["deadline"] if days <= 60 else 0.5, d, r.how_to_apply, src))
+        was = prof.get("group_size")
+        if r.people_listed and was and r.people_listed <= was - 2:
+            out.append(row("lab_room", "current", f"Group shrank from {was} to {r.people_listed}", W["lab_room"], None, "Counted on their people page against the last run.", src, inferred=True))
+    else:
+        talk_date = iso(r.talk_date) or hit_date or goal_plans.date_hint(src, r.talk, hit_text, page_text)
+        if r.talk and stale(talk_date):
+            r.talk = None   # a seminar from two years ago is not upcoming
+        out += web_signals({"upcoming_talk": r.talk or "none", "talk_date": talk_date, "talk_venue": r.talk_venue, "talk_city": r.talk_city}, aid, profile.get("city"), [src])
+        if r.organising:
+            out.append(row("organising", iso(r.organising_date) or "current", "Organising: " + r.organising[:100], W["organising"], r.organising_date, r.organising, src))
+    return out
+
+
+# --- the forecast: backtest.py's model on this person's live papers --------------------------------------
+
+_prior_cache: dict[str, dict[int, int]] = {}
+
+
+def live_papers(author_id: str, since_year: int) -> list[dict]:
+    """The person's recent papers in forecast.py's shape: the atlas first (the SAME rows the model was fit on), else OpenAlex."""
+    rows = sb_get("papers", select="paper_id,year,primary_topic,author_ids,authorships", author_ids=f"cs.{{{author_id}}}", year=f"gte.{since_year}")
+    out = []
+    for r in rows:
+        if not r.get("year"):
+            continue
+        pos = {((a.get("author") or {}).get("id") or "").rsplit("/", 1)[-1]: a for a in (r.get("authorships") or [])}
+        first = next((aid for aid, a in pos.items() if a.get("author_position") == "first"), None)
+        last = next((aid for aid, a in pos.items() if a.get("author_position") == "last"), None)
+        li = ((pos.get(last) or {}).get("institutions") or [{}])[0].get("id") if last else None
+        out.append({"year": r["year"], "topic": r.get("primary_topic") or "", "first": first, "last": last, "authors": r.get("author_ids") or [],
+                    "last_inst": (li or "").rsplit("/", 1)[-1] or None})
+    if len(out) >= 10:   # a web find has a handful of atlas papers at most; its real record is on OpenAlex
+        return out
+    out = []
+    try:
+        works = oa("/works", filter=f"authorships.author.id:{author_id},from_publication_date:{since_year}-01-01,type:article|preprint|review",
+                   per_page=200, select="id,publication_year,primary_topic,authorships")["results"]
+    except Exception as ex:
+        print(f"forecast papers failed for {author_id}:", ex, file=sys.stderr)
+        return out
+    for w in works:
+        auths = w.get("authorships") or []
+        ids = [((a.get("author") or {}).get("id") or "").rsplit("/", 1)[-1] for a in auths]
+        first = next((i for i, a in zip(ids, auths) if a.get("author_position") == "first"), None)
+        last = next((i for i, a in zip(ids, auths) if a.get("author_position") == "last"), None)
+        la = next((a for a in auths if a.get("author_position") == "last"), {})
+        li = ((la.get("institutions") or [{}])[0].get("id") or "").rsplit("/", 1)[-1] or None
+        out.append({"year": w.get("publication_year"), "topic": ((w.get("primary_topic") or {}).get("display_name") or ""), "first": first, "last": last,
+                    "authors": [i for i in ids if i], "last_inst": li})
+    return out
+
+
+def atlas_counts(author_id: str) -> dict[int, int]:
+    """Papers per year from the atlas for one author: the fallback when OpenAlex is out of credit (it was, the whole
+    demo day). Rows are year only, so even a prolific author is a few KB."""
+    try:
+        rows = sb_get("papers", select="year", author_ids=f"cs.{{{author_id}}}", year="gte.2010", limit="2000")
+    except Exception:
+        return {}
+    out: dict[int, int] = {}
+    for r in rows:
+        if r.get("year"):
+            out[r["year"]] = out.get(r["year"], 0) + 1
+    return out
+
+
+def prefetch_priors(ids: list[str]) -> None:
+    """counts_by_year for many authors in batches of 50: one request instead of one per coauthor (46 for one prolific
+    group). When OpenAlex refuses (429: credit spent), the atlas answers per author, ten at a time."""
+    todo = [i for i in dict.fromkeys(ids) if i and i not in _prior_cache]
+    missing = []
+    for i in range(0, len(todo), 50):
+        chunk = todo[i:i + 50]
+        try:
+            rows = oa("/authors", filter="ids.openalex:" + "|".join(chunk), per_page=50, select="id,counts_by_year")["results"]
+        except Exception as ex:
+            print("prior prefetch via OpenAlex failed, using the atlas:", str(ex)[:80], file=sys.stderr)
+            missing += chunk
+            continue
+        for r in rows:
+            _prior_cache[r["id"].rsplit("/", 1)[-1]] = {c["year"]: c["works_count"] for c in r.get("counts_by_year") or []}
+        for a in chunk:
+            _prior_cache.setdefault(a, {})   # unknown to OpenAlex: no prior papers
+    if missing:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=10) as pool:
+            for a, c in zip(missing, pool.map(atlas_counts, missing)):
+                _prior_cache[a] = c
+
+
+def prior_papers(author_id: str, before_year: int) -> int:
+    """An author's papers before a year, from OpenAlex counts_by_year (one request per author, cached for the run),
+    else from the atlas."""
+    if author_id not in _prior_cache:
+        try:
+            cby = oa(f"/authors/{author_id}", select="counts_by_year").get("counts_by_year") or []
+            _prior_cache[author_id] = {c["year"]: c["works_count"] for c in cby}
+        except Exception:
+            _prior_cache[author_id] = atlas_counts(author_id)
+    return sum(n for y, n in _prior_cache[author_id].items() if y < before_year)
+
+
+def forecast_for(goal: str, author_id: str) -> dict | None:
+    y = today().year
+    try:
+        papers = [p for p in live_papers(author_id, y - 4) if p.get("year")]
+        prefetch_priors([author_id] + [a for p in papers for a in p["authors"] if a != author_id])
+        cby = _prior_cache.get(author_id) or {}
+        start = min((yy for yy in cby if yy >= 2010), default=None)
+        total = sum(n for yy, n in cby.items() if 2010 <= yy <= y) or None
+        return fc.forecast_for(goal, author_id, papers, prior_papers, year=y, career_start=start, total_papers=total)
+    except Exception as ex:   # ponytail: no forecast is a missing line on the card, never a failed refresh
+        print(f"forecast failed for {author_id}:", ex, file=sys.stderr)
+        return None
+
+
+def forecast_text(f: dict | None) -> str:
+    if not f:
+        return ""
+    drivers = ", ".join(d["text"] for d in f["drivers"][:2])
+    return f" {int(round(f['p'] * 100))}% chance they {f['label']} in the next 12 months ({f['lift']}× typical)" + (f": {drivers}." if drivers else ".")
+
+
+def action_for(goal: str, signals: list[dict], p: dict, cand: dict | None, day: dt.date, f: dict | None = None) -> dict:
+    """ONE thing to do, with where and when, or what to watch for. The monitor (approach_rules + --stale) watches
+    `watch`; the page shows `text`. Reads the stored rows, so it is the same after a graph-only pass."""
+    by = lambda k: sorted((s for s in signals if s["kind"] == k), key=lambda s: s.get("happened_on") or "9", reverse=False)
+    path = (cand or {}).get("path") or []
+    # The source is someone the user knows (user_links 'known'): they are the one to ask. Otherwise the source is the
+    # embedding's stand-in and the first real hop is.
+    first_known = bool(path) and path[0].get("author_id") in known_links
+    hop = path[0] if first_known and len(path) > 1 else (path[1] if len(path) > 2 else None)
+    via = f" Ask {hop['name']} for the introduction." if hop and hop.get("name") else ""
+    soon = lambda s: s.get("happened_on") and day.isoformat() <= s["happened_on"][:10] <= (day + dt.timedelta(days=90)).isoformat()
+    talks = [s for s in by("talk") if soon(s)]
+    if talks:
+        t = talks[0]
+        return {"kind": "talk", "text": f"Go to their talk and introduce yourself afterwards.{via}", "when": t["happened_on"], "where": t["title"].replace("Talk at ", ""), "url": t.get("source_url"), "watch": "talk"}
+    if goal == "job":
+        if op := by("opening"):
+            o = op[0]
+            close = (o.get("detail") or "")
+            m = re.search(r"closes (\d{4}-\d{2}-\d{2})", close)
+            return {"kind": "opening", "text": f"Apply: {o['title'].replace('Hiring: ', '')}.{via}", "when": m.group(1) if m else (o.get("happened_on") or None), "where": p.get("institution"), "url": o.get("source_url"), "watch": "opening"}
+        if hp := by("hiring_phrase"):
+            return {"kind": "hiring", "text": f"Email now: their page says '{(hp[0].get('detail') or '')[:90]}'.{via}", "when": None, "where": p.get("institution"), "url": hp[0].get("source_url"), "watch": "opening"}
+        if gr := [s for s in by("grant") if s.get("happened_on") and (day - dt.date.fromisoformat(s["happened_on"][:10])).days < 400]:
+            g = gr[-1]
+            return {"kind": "grant", "text": f"Write within the month: {g['title'].split(':')[0]}. Groups hire in the first months of a grant.{via}", "when": None, "where": p.get("institution"), "url": g.get("source_url"), "watch": "opening"}
+        return {"kind": "watch", "text": (f"No posting yet.{forecast_text(f)}" if f else "Nothing posted yet.") + f" Watching for an opening, new funding and a change in the forecast.{via}", "when": None, "where": None, "url": None, "watch": "forecast" if f else "opening"}
+    if goal == "supervisor":
+        sn = by("student_note")
+        if sn and float(sn[0]["weight"]) < 0:
+            return {"kind": "hold", "text": "Not taking students right now. Watching for that to change.", "when": None, "where": None, "url": sn[0].get("source_url"), "watch": "opening"}
+        dl = [s for s in by("deadline") if s.get("happened_on") and s["happened_on"][:10] >= day.isoformat()]
+        if sn:
+            return {"kind": "students", "text": f"Email them the way they ask: {(sn[0].get('detail') or '')[:120]}{via}", "when": dl[0]["happened_on"] if dl else None, "where": p.get("institution"), "url": sn[0].get("source_url"), "watch": "opening"}
+        if dl:
+            return {"kind": "deadline", "text": f"Apply before the deadline; write to them two weeks ahead.{via}", "when": dl[0]["happened_on"], "where": p.get("institution"), "url": dl[0].get("source_url"), "watch": "opening"}
+        if gr := by("grant"):
+            return {"kind": "grant", "text": f"Write now: new funding ({gr[-1]['title'].split(':')[0]}) funds students.{via}", "when": None, "where": p.get("institution"), "url": gr[-1].get("source_url"), "watch": "opening"}
+        return {"kind": "watch", "text": (f"No intake note yet.{forecast_text(f)}" if f else "No intake note yet.") + f" Watching for openings, funding and a change in the forecast.{via}", "when": None, "where": None, "url": None, "watch": "forecast" if f else "opening"}
+    # collaboration
+    if cy := by("cites_you"):
+        return {"kind": "cites_you", "text": f"They cited you: reply about {cy[-1]['title'].replace('Cited your work: ', '')[:80]}.{via}", "when": cy[-1].get("happened_on"), "where": None, "url": cy[-1].get("source_url"), "watch": "new_paper"}
+    if org := by("organising"):
+        return {"kind": "organising", "text": f"Submit or offer to help: {org[0]['title'].replace('Organising: ', '')[:90]}.", "when": org[0].get("happened_on"), "where": None, "url": org[0].get("source_url"), "watch": "talk"}
+    if np_ := sorted(by("new_paper"), key=lambda s: s.get("happened_on") or "", reverse=True):
+        n = np_[0]
+        return {"kind": "paper", "text": f"Write with one specific question about '{n['title'].split(': ', 1)[-1][:80]}'.{via}", "when": n.get("happened_on"), "where": None, "url": n.get("source_url"), "watch": "new_paper"}
+    return {"kind": "watch", "text": (f"No live thread yet.{forecast_text(f)}" if f else "No live thread yet.") + f" Watching for their next paper, talk, citation and a change in the forecast.{via}", "when": None, "where": None, "url": None, "watch": "forecast" if f else "new_paper"}
+
+
+def arm_watch(user_id: str, author_id: str, watch: str, p: float | None = None) -> None:
+    """The monitor watches what the action named, unless the user already set a rule of their own. A forecast watch
+    remembers the probability it was armed at, so 'the outlook changed' has a number behind it."""
+    _sb().post("/approach_rules", json=[{"user_id": user_id, "author_id": author_id, "trigger": watch, "draft": True, "armed_p": p}],
+               headers={"Prefer": "return=minimal,resolution=ignore-duplicates"}).raise_for_status()
+
+
 # --- the verdict, as the page computes it (frontend/app/prospects/verdict.js) ------------------------
 
 GOALS, NO_DECAY, HALF_LIFE, TH, SEASON = RULES["goals"], RULES["no_decay"], RULES["half_life_months"], RULES["thresholds"], RULES["season"]
+CAPS = RULES.get("caps", {})
 
 
 def goal_type(g: str | None) -> str:
@@ -236,7 +490,11 @@ def verdict(signals: list[dict], goal: str, day: dt.date) -> tuple[str, float, l
     g = goal_type(goal)
     scored = [{**x, "value": decayed(x, day)} for x in signals if not GOALS.get(x["kind"]) or g in GOALS[x["kind"]]]
     hold = next((x for x in scored if x["kind"] == "status"), None)
-    score = sum(x["value"] for x in scored)
+    # A kind's total is capped: five new papers say "active", not "five times as approachable".
+    by_kind: dict[str, float] = {}
+    for x in scored:
+        by_kind[x["kind"]] = by_kind.get(x["kind"], 0.0) + x["value"]
+    score = sum(min(v, CAPS[k]) if k in CAPS and v > 0 else v for k, v in by_kind.items())
     reasons = ([hold] if hold else []) + sorted((x for x in scored if x is not hold), key=lambda x: -abs(x["value"]))[:3]
     level = "hold" if hold or score < TH["wait"] else "now" if score >= TH["now"] else "soon" if score >= TH["soon"] else "wait"
     return level, score, reasons[:3]
@@ -257,7 +515,9 @@ TRIGGER_TEXT = {"approach_now": "the verdict turned to approach now", "opening":
 def fires(rule: dict, signals: list[dict], level: str, day: dt.date) -> str | None:
     """The reason a rule fires today, or None. Signal rows are the prospect's current ones."""
     since = rule["created_at"][:10]
-    newer = lambda kind: [x for x in signals if x["kind"] == kind and ((x.get("happened_on") or "") >= since or (x.get("created_at") or "") >= rule["created_at"])]
+    # A dated row is new when its DATE is after the rule; created_at decides only for undated rows. A refresh that rewrote
+    # a row must not make an old paper look new.
+    newer = lambda kind: [x for x in signals if x["kind"] == kind and ((x["happened_on"] >= since) if x.get("happened_on") else (x.get("created_at") or "") >= rule["created_at"])]
     t = rule["trigger"]
     if t == "approach_now":
         return "The verdict is approach now." if level == "now" else None
@@ -272,6 +532,15 @@ def fires(rule: dict, signals: list[dict], level: str, day: dt.date) -> str | No
         return hit[0]["title"] if hit else None
     if t == "date":
         return "The date you chose arrived." if rule.get("on_date") and day.isoformat() >= rule["on_date"] else None
+    if t == "forecast":
+        for kind, word in (("opening", "Opening posted"), ("talk", "Talk announced"), ("grant", "New funding"), ("student_note", "Intake note")):
+            hit = newer(kind)
+            if hit:
+                return f"{word}: {hit[0].get('detail') or hit[0]['title']}"
+        f = forecast_now.get(rule["author_id"])
+        armed = float(rule.get("armed_p") or 0)
+        if f and (f["p"] >= max(2 * f["base_rate"], armed + 0.15)):
+            return f"The forecast rose to {int(round(f['p'] * 100))}% (from {int(round(armed * 100))}%): " + ", ".join(d["text"] for d in f["drivers"][:2])
     return None
 
 
@@ -303,6 +572,10 @@ def draft_message(profile: dict, prospect: dict, cand: dict | None, reason: str)
                           f"I work on {profile.get('interests') or 'related questions'} at {profile.get('institution') or 'my institution'}.\n\nThanks,\n{profile.get('display_name')}")
 
 
+forecast_now: dict[str, dict] = {}   # author_id -> this run's forecast, read by fires() for the forecast trigger
+known_links: set[str] = set()         # author ids the user says they know (user_links source 'known'), loaded by run()
+
+
 def automations(user_id: str, profile: dict, prospects: dict[str, dict], candidates: dict[str, dict]) -> int:
     """Fire every unfired rule whose moment has come. Returns how many fired."""
     r = _sb().get("/approach_rules", params={"user_id": f"eq.{user_id}", "fired_at": "is.null"})
@@ -330,12 +603,31 @@ def automations(user_id: str, profile: dict, prospects: dict[str, dict], candida
 
 # --- the stage ---------------------------------------------------------------------------------
 
+def selected(candidates: list[dict]) -> list[dict]:
+    """The ten the user sees on /matches: the best MATCHES by rank, each with an author id (connect.py's when it routed,
+    else the OpenAlex id from the profile, which is how the page itself falls back)."""
+    out = []
+    for c in sorted(candidates, key=lambda c: c.get("rank") or 0)[:MATCHES]:
+        aid = c.get("author_id") or (c.get("profile") or {}).get("openalex_id")
+        if aid:
+            out.append({**c, "author_id": aid})
+    return out
+
+
 def seed(user_id: str, candidates: list[dict], existing: dict[str, dict]) -> dict[str, dict]:
-    """Every routed candidate is a prospect. New ones are inserted; known ones get label, institution and
-    path_p refreshed and NOTHING else — status, note and added_at are the user's."""
-    for c in candidates:
-        if not c.get("path") or not c.get("author_id"):
-            continue             # unreachable today: no card, the list would fill with dead ends
+    """The selected ten are prospects, routed or not (an on-map match has no connect.py path; the page searches live).
+    New ones are inserted; known ones get label, institution and path_p refreshed and NOTHING else — status, note and
+    added_at are the user's. Prospects from earlier runs stay as they are and are not refreshed."""
+    keep = {c["author_id"] for c in selected(candidates)}
+    # A new run picks a new ten: pipeline prospects the user never touched leave with their signals and watch, so the
+    # page shows the ten, not every ten there ever was. Anything the user added or changed status on stays.
+    for aid, p in list(existing.items()):
+        if p.get("origin") == "pipeline" and p.get("status") == "watching" and aid not in keep:
+            db_delete("signals", user_id=f"eq.{user_id}", author_id=f"eq.{aid}")
+            db_delete("approach_rules", user_id=f"eq.{user_id}", author_id=f"eq.{aid}")
+            db_delete("prospects", user_id=f"eq.{user_id}", author_id=f"eq.{aid}")
+            del existing[aid]
+    for c in selected(candidates):
         core = {"label": c["name"], "institution": (c.get("profile") or {}).get("institution"), "path_p": c.get("path_p")}
         if c["author_id"] in existing:
             db_patch("prospects", core, user_id=user_id, author_id=c["author_id"])
@@ -379,31 +671,73 @@ def refresh(user_id: str, p: dict, cand: dict | None, profile: dict, force: bool
         history = history or hist
         if m := moved_signal(history, aid):
             rows.append(m)
+        goal = goal_type(profile.get("goal") or profile.get("goal_type"))
+        try:
+            deep = deep_signals(goal, p, cand, profile)
+            # Evidence re-read and found stale (a 2021 "we are hiring" post): its earlier keep-kind row goes too.
+            for u in {d["_stale_url"] for d in deep if "_stale_url" in d}:
+                db_delete("signals", user_id=f"eq.{user_id}", author_id=f"eq.{aid}", source_url=f"eq.{u}")
+            rows += [d for d in deep if "_stale_url" not in d]
+        except Exception as ex:   # ponytail: the deep search is best effort; the graph and OpenAlex rows still land
+            print(f"deep signals failed for {p['label']}:", ex, file=sys.stderr)
+    if any(r["kind"] == "new_paper" for r in rows):
+        rows = [r for r in rows if r["kind"] != "inactive"]   # the atlas lacks their papers; OpenAlex has this quarter's
     # Dedupe on the primary key, newest first wins; keep-kinds from earlier runs stay in the table.
     seen, out = set(), []
     for r in rows:
         if (r["kind"], r["key"]) not in seen:
             seen.add((r["kind"], r["key"]))
             out.append({"user_id": user_id, "author_id": aid, **r})
-    # A full refresh (web + OpenAlex ran) replaces every recomputed kind. A graph-only pass must NOT: it would wipe the
-    # OpenAlex new_paper and cites_you rows it cannot rebuild, so it only upserts over what is there.
+    # A full refresh (web + OpenAlex ran) replaces every recomputed kind: rows it no longer produces go, rows it still
+    # produces are UPSERTED so created_at survives (a re-inserted paper is not a new paper to the rules). A graph-only pass
+    # must not delete: it would wipe the OpenAlex new_paper and cites_you rows it cannot rebuild.
     if fresh or stale:
-        db_delete("signals", user_id=f"eq.{user_id}", author_id=f"eq.{aid}", kind=f"not.in.({','.join(KEEP_KINDS)})")
+        have = sb_get("signals", user_id=user_id, author_id=aid, select="kind,key")
+        keep = {(r["kind"], r["key"]) for r in out}
+        for r in have:
+            if r["kind"] not in KEEP_KINDS and (r["kind"], r["key"]) not in keep:
+                db_delete("signals", user_id=f"eq.{user_id}", author_id=f"eq.{aid}", kind=f"eq.{r['kind']}", key=f"eq.{r['key']}")
     db_post("signals", out, merge=True)
+    # The action item reads the stored rows (keep-kinds from earlier runs included), so a graph-only pass refreshes it too.
+    goal = goal_type(profile.get("goal") or profile.get("goal_type"))
+    stored = sb_get("signals", user_id=user_id, author_id=aid)
+    f = forecast_for(goal, aid) if (fresh or stale) else (p.get("forecast") or None)
+    if f:
+        forecast_now[aid] = f
+    act = action_for(goal, stored, p, cand, today(), f)
+    patch = {"action": act, "forecast": f}
     if fresh or stale:
-        db_patch("prospects", {"checked_at": dt.datetime.now(dt.timezone.utc).isoformat()}, user_id=user_id, author_id=aid)
+        patch["checked_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
+    db_patch("prospects", patch, user_id=user_id, author_id=aid)
+    try:
+        arm_watch(user_id, aid, act["watch"], f["p"] if f else None)
+    except Exception as ex:
+        print("arm_watch failed:", ex, file=sys.stderr)
     return len(out)
 
 
-def run(user_id: str, force: bool = False) -> dict:
+def run(user_id: str, force: bool = False, goal: str | None = None, only: str | None = None) -> dict:
     profiles = sb_get("profiles", user_id=user_id)
     if not profiles:
         raise SystemExit(f"no profiles row for {user_id}")
     profile = profiles[0]
-    candidates = {c["author_id"]: c for c in sb_get("candidates", user_id=user_id) if c.get("author_id")}
+    # The goal the user typed in the UI beats the model's reading of their message, which beats the CLI default.
+    profile["goal"] = goal or (profile.get("onboarding") or {}).get("goal_type") or profile.get("goal_type")
+    try:
+        known_links.update(l["author_id"] for l in sb_get("user_links", user_id=user_id, source="known", select="author_id"))
+    except Exception:
+        pass
+    rows = sb_get("candidates", user_id=user_id)
+    candidates = {c["author_id"]: c for c in selected(rows)}
     existing = {p["author_id"]: p for p in sb_get("prospects", user_id=user_id)}
-    prospects = seed(user_id, list(candidates.values()), existing)
-    written = {aid: refresh(user_id, p, candidates.get(aid), profile, force) for aid, p in prospects.items() if p.get("status") != "closed"}
+    prospects = seed(user_id, rows, existing)
+    # Only the selected ten and the people the user added by hand are refreshed: the deep search and the forecast cost
+    # network time per person, and the page shows exactly these.
+    todo = {aid: p for aid, p in prospects.items() if p.get("status") != "closed" and (aid in candidates or p.get("origin") == "user") and (not only or aid == only)}
+    # Every prospect at once: the deep search is network-bound and the reads go through the model pools.
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(10, max(1, len(todo)))) as ex:
+        written = dict(zip(todo, ex.map(lambda item: refresh(user_id, item[1], candidates.get(item[0]), profile, force), todo.items())))
     fired = automations(user_id, profile, prospects, candidates)
     summary = {"user_id": user_id, "prospects": len(prospects), "signals": sum(written.values()), "fired": fired}
     print(json.dumps(summary))
@@ -423,4 +757,5 @@ if __name__ == "__main__":
     if "--stale" in sys.argv:
         stale()
     else:
-        run(sys.argv[1], force="--force" in sys.argv)
+        arg = lambda k: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else None
+        run(sys.argv[1], force="--force" in sys.argv, goal=arg("--goal"), only=arg("--only"))

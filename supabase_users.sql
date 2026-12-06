@@ -799,3 +799,12 @@ create table if not exists approach_rules (
 alter table approach_rules enable row level security;
 drop policy if exists "own rules" on approach_rules;
 create policy "own rules" on approach_rules for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+-- 2026-12-06: prospecting forecast and the who-do-you-know anchor (applied live through the pooler).
+alter table prospects add column if not exists action   jsonb;   -- prospect.py action_for: what to do, where, when, what to watch
+alter table prospects add column if not exists forecast jsonb;   -- forecast.py: p of the goal's outcome in 12 months, base rate, drivers
+alter table approach_rules drop constraint if exists approach_rules_trigger_check;
+alter table approach_rules add constraint approach_rules_trigger_check
+  check (trigger in ('approach_now', 'opening', 'talk', 'new_paper', 'date', 'forecast'));
+alter table approach_rules add column if not exists armed_p numeric;   -- the forecast p when a 'forecast' watch was armed
+alter table profiles add column if not exists contacts text;           -- the "who do you know" text; graph.py resolves it to the anchor

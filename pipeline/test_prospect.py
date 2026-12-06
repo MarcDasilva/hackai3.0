@@ -109,7 +109,7 @@ prospect.sb_get, prospect.rpc, prospect.db_post, prospect.db_patch, prospect.db_
 prospect.llm_enrich = lambda prompt: (_ for _ in ()).throw(AssertionError("fresh candidates must not be read twice"))
 
 out = prospect.run("u1")
-assert out["prospects"] == 2, out                                        # P2 has no route: not a prospect
+assert out["prospects"] == 3, out                                        # P2 has no route yet but is among the selected ten: still a prospect (Marc, 2026-12-06)
 p1, p3 = db["prospects"][("u1", "P1")], db["prospects"][("u1", "P3")]
 assert p1["status"] == "approached" and p1["note"] == "sent" and p1["label"] == "Anna Levin" and p1["path_p"] == 0.3
 assert p3["origin"] == "pipeline" and p3["status"] == "watching"

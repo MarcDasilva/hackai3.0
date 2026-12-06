@@ -64,6 +64,7 @@ graph.sb_get = lambda table, **eq: [{"user_id": eq.get("user_id"), "display_name
                                     ] if table == "profiles" else []
 written = {}
 graph.sb_replace = lambda table, user_id, rows: written.update(table=table, rows=rows)
+graph.sb_upsert = lambda table, rows: written.update(table=table, rows=rows)   # write() merges over rank()'s rows
 graph.store_goal = lambda *a: None
 
 events = []

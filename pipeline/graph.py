@@ -471,6 +471,14 @@ def sb_get(table: str, **params) -> list[dict]:
     return r.json()
 
 
+def sb_upsert(table: str, rows: list[dict]) -> None:
+    """Merge on (user_id, rank), touching ONLY the columns given: connect.py's author_id, path and nearest, and
+    prospect.py's rows, written in the meantime, must survive graph.py's final write."""
+    if rows:
+        _sb().post(f"/{table}", json=rows, params={"on_conflict": "user_id,rank"},
+                   headers={"Prefer": "return=minimal,resolution=merge-duplicates"}).raise_for_status()
+
+
 def sb_replace(table: str, user_id: str, rows: list[dict]) -> None:
     """Delete then upsert: a second run for the same user landing in the same second (StrictMode spawned two
     pipelines once) must overwrite, not 409 on the (user_id, rank) key."""
@@ -972,10 +980,27 @@ def rank(state: State) -> State:
         # /matches re-scores against the map, and only raw scores are comparable across the two.
         scored.append((s, {**p, "similarity": round(raw, 4)}))
     scored.sort(key=lambda s: -s[0])
-    ranked = [{**p, "score": round(s, 4)} for s, p in scored[:TARGET]]
+    ranked = [{**p, "score": round(s, 4), "_rank": i + 1} for i, (s, p) in enumerate(scored[:TARGET])]
+    # The ten are selected HERE. The rows go to `candidates` now, so the research route can start connect.py and
+    # prospect.py on the `ranked` event, in parallel with the homepage reads and pitches that follow. write() later
+    # merges the enriched profiles over these rows by rank without touching what those two wrote.
+    if state.get("user_id"):
+        try:
+            sb_replace("candidates", state["user_id"], candidate_rows(state["user_id"], ranked))
+            store_goal(state["user_id"], state.get("goal_type") or "collaboration", state.get("stage") or "student")
+            anchor(state["user_id"], state)
+        except Exception as ex:
+            print("early write failed:", ex, file=sys.stderr)
     emit(type="ranked", people=[{"name": p["name"], "openalex_id": p["openalex_id"], "institution": p.get("institution"),
                                  "score": p["score"], "role": p.get("role_inferred"), "topics": p["topics"][:3], "url": p.get("url")} for p in ranked])
     return {"ranked": ranked}
+
+
+def candidate_rows(user_id: str, people: list[dict]) -> list[dict]:
+    return [{"user_id": user_id, "rank": p.get("_rank") or i + 1, "name": p["name"], "score": p["score"],
+             "profile": {k: v for k, v in p.items() if k not in ("score", "source_urls", "_text", "_rank")},
+             "source_urls": p.get("source_urls") or []}
+            for i, p in enumerate(people)]
 
 
 def enrich(state: State) -> State:
@@ -1037,16 +1062,89 @@ def store_goal(user_id: str, goal_type: str, stage: str) -> None:
                 json={"goal_type": goal_type, "stage": stage}).raise_for_status()
 
 
+def resolve_known(text: str | None, institution: str | None) -> list[dict]:
+    """The "who do you know" entries ("T Willett (took his course)") matched to atlas researchers: same surname, the
+    first name or initial agreeing when given, the user's own institution first, then the larger record. One query
+    per name. Nothing is invented: a name with no atlas match is simply not a link."""
+    out = []
+    inst_words = {w for w in re.findall(r"[a-z]{4,}", (institution or "").lower()) if w not in ("university", "institute", "college", "school")}
+    for entry in re.split(r"[\n,;]+", text or ""):
+        m = re.match(r"^\s*(.*?)\s*(?:\((.*?)\))?\s*$", entry)
+        if not m or not m.group(1).strip():
+            continue
+        name, relation = m.group(1).strip(), (m.group(2) or "").strip()
+        parts = [t for t in re.findall(r"[A-Za-z][A-Za-z'\-]*", name) if t.lower() not in ("dr", "prof", "professor")]
+        if not parts:
+            continue
+        surname, first = parts[-1], parts[0] if len(parts) > 1 else ""
+        try:
+            rows = sb_get("researchers", select="author_id,name,institution,papers", name=f"ilike.*{surname}*", limit="25")
+        except Exception:
+            rows = []
+        hits = []
+        for r in rows:
+            toks = re.findall(r"[A-Za-z][A-Za-z'\-]*", r.get("name") or "")
+            if not toks or toks[-1].lower() != surname.lower():
+                continue
+            if first and toks[0][0].lower() != first[0].lower():
+                continue
+            if len(first) > 1 and toks[0].lower() not in (first.lower(), first[0].lower()) and not toks[0].lower().startswith(first.lower()):
+                continue
+            same = bool(inst_words and inst_words & set(re.findall(r"[a-z]{4,}", (r.get("institution") or "").lower())))
+            hits.append((same, r.get("papers") or 0, r))
+        if hits:
+            hits.sort(key=lambda h: (not h[0], -h[1]))
+            best = hits[0][2]
+            out.append({"author_id": best["author_id"], "name": best["name"], "institution": best.get("institution"), "relation": relation, "typed": name, "same_institution": hits[0][0]})
+    return out
+
+
+def anchor(user_id: str, state: State) -> None:
+    """Where paths START for a user who is not in the atlas: connect.py, /matches and /graph read
+    coalesce(author_id, anchor_author_id). FIRST the people the user says they know (profiles.contacts, the
+    "who do you know" box), resolved against the atlas and remembered as user_links rows (source 'known'); the
+    first of them at the user's institution, else the first found, is the anchor. Only when none resolves does the
+    nearest on-map researcher by the matcher model stand in, set ONCE so later runs do not move everyone's paths."""
+    if state["user"].get("author_id"):
+        return
+    me = state.get("me") or {}
+    known = resolve_known(state["user"].get("contacts"), me.get("institution"))
+    if known:
+        _sb().post("/user_links", json=[{"user_id": user_id, "author_id": k["author_id"], "source": "known", "strength": 1.0} for k in known],
+                   headers={"Prefer": "return=minimal,resolution=merge-duplicates"}).raise_for_status()
+        pick = next((k for k in known if k["same_institution"]), known[0])
+        _sb().patch("/profiles", params={"user_id": f"eq.{user_id}"}, headers={"Prefer": "return=minimal"},
+                    json={"anchor_author_id": pick["author_id"]}).raise_for_status()
+        emit(type="tool", name="anchor", input=f"{pick['name']} · {pick.get('institution') or ''} · you know them" + (f" ({pick['relation']})" if pick.get("relation") else ""), ms=0)
+        return
+    row = (sb_get("profiles", user_id=user_id, select="anchor_author_id") or [{}])[0]
+    if row.get("anchor_author_id"):
+        return
+    vec = embed([user_query_text(state)])[0]
+    near = _sb().post("/rpc/nearest_researchers", json={"q": json.dumps([float(x) for x in vec]), "k": 50, "exclude": []}).json() or []
+    # Someone down the hall beats someone closer in topic: an introduction has to start where the user can walk.
+    inst = ((state.get("me") or {}).get("institution") or "").lower()
+    words = [w for w in re.findall(r"[a-z]{4,}", inst) if w not in ("university", "institute", "college", "school", "hospital")]
+    local = [n for n in near if words and all(w in (n.get("institution") or "").lower() for w in words)]
+    pick = (local or near)[:1]
+    if pick and pick[0].get("author_id"):
+        _sb().patch("/profiles", params={"user_id": f"eq.{user_id}"}, headers={"Prefer": "return=minimal"},
+                    json={"anchor_author_id": pick[0]["author_id"]}).raise_for_status()
+        emit(type="tool", name="anchor", input=f"{pick[0].get('name')} · {pick[0].get('institution')}", ms=0)
+
+
 def write(state: State) -> State:
-    rows = [{"user_id": state.get("user_id"), "rank": i + 1, "name": p["name"], "score": p["score"],
-             "profile": {k: v for k, v in p.items() if k not in ("score", "source_urls", "_text")},
-             "source_urls": p["source_urls"]}
-            for i, p in enumerate(state["ranked"])]
+    rows = candidate_rows(state.get("user_id"), state["ranked"])
     if not state.get("user_id"):
         json.dump(rows, open("ranked.json", "w"), indent=1)   # fake run: keep the profiles on disk
     else:
-        sb_replace("candidates", state["user_id"], rows)
-        store_goal(state["user_id"], state.get("goal_type") or "collaboration", state.get("stage") or "student")
+        # Merge over the rows rank() wrote (same ranks: enrich keeps _rank), and delete the ranks enrich dropped
+        # (retired, deceased, left academia) so they do not linger as candidates.
+        sb_upsert("candidates", rows)
+        kept = {r["rank"] for r in rows}
+        gone = [str(r) for r in range(1, TARGET + 1) if r not in kept]
+        if gone:
+            _sb().delete("/candidates", params={"user_id": f"eq.{state['user_id']}", "rank": f"in.({','.join(gone)})"}).raise_for_status()
     emit(type="done", written=len(rows), spent_usd=round(spent, 3))
     return {}
 

@@ -452,7 +452,10 @@ def load(state: State) -> State:
     top = rank_matches(_SB(), state["user_id"], k=MATCHES, embed_url=EMBED_URL)["matches"]
     keep = {m["web_rank"] for m in top if m["source"] == "new"}
     print(f"top {len(top)}: {len(top) - len(keep)} from the map, {len(keep)} web finds", file=sys.stderr)
-    ranked = sorted((c for c in sb_get("candidates", user_id=state["user_id"]) if c["rank"] in keep), key=lambda c: c["rank"])
+    # The ten /matches shows are candidates ranks 1..MATCHES (matches.js TOP, prospect.selected): every one of them is
+    # joined and routed, plus any web find the merged list ranks. On 2026-12-06 the merged rule alone routed 1 of 10 and
+    # the page showed nine people with no path (Marc).
+    ranked = sorted((c for c in sb_get("candidates", user_id=state["user_id"]) if c["rank"] in keep or c["rank"] <= MATCHES), key=lambda c: c["rank"])
     return {"source": source, "candidates": ranked}
 
 
@@ -505,7 +508,7 @@ def connect_one(cand: dict, source: str | None = None, user_id: str | None = Non
 
 def connect(state: State) -> State:
     results = RunnableLambda(lambda c: connect_one(c, state.get("source"), state["user_id"])).batch(
-        state["matched"], config={"max_concurrency": 1}, return_exceptions=True)
+        state["matched"], config={"max_concurrency": PARALLEL}, return_exceptions=True)
     out = []
     for c, r in zip(state["matched"], results):
         if isinstance(r, Exception):
@@ -532,8 +535,10 @@ def route_one(source: str | None, cand: dict) -> dict:
 
 
 def route(state: State) -> State:
-    # Sequential: each find_path is database time; parallel calls just queue.
-    return {"routed": [route_one(state.get("source"), c) for c in state["connected"]]}
+    # In parallel: find_path answers in about a second on the upgraded database (it queued for a minute on Nano).
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=PARALLEL) as pool:
+        return {"routed": list(pool.map(lambda c: route_one(state.get("source"), c), state["connected"]))}
 
 
 FACES_PER_RUN = 20   # candidates plus connector hops scraped per run; the rest wait for the next run or `headshots.py <user>`
@@ -580,7 +585,9 @@ def write(state: State) -> State:
 def build():
     g = StateGraph(State)
     # write BEFORE faces: /matches polls for the stored paths, and the headshot scrape is minutes of Modal time.
-    steps = [("load", load), ("match", match), ("connect", connect), ("route", route), ("write", write), ("faces", faces)]
+    steps = [("load", load), ("match", match), ("connect", connect), ("route", route), ("write", write)]
+    if os.environ.get("CONNECT_FACES", "1") != "0":   # CONNECT_FACES=0: the research route runs headshots.py separately afterwards
+        steps.append(("faces", faces))
     for name, fn in steps:
         g.add_node(name, fn)
     g.add_edge(START, steps[0][0])
@@ -591,6 +598,12 @@ def build():
 
 
 if __name__ == "__main__":
+    # Prospecting (scraped signals, forecast) does not depend on the routes: it runs alongside the join, then a cheap
+    # second pass writes the introduction hop into each action once the paths exist.
+    import threading
+    import prospect
+    side = threading.Thread(target=lambda: prospect.run(sys.argv[1]), daemon=True)
+    side.start()
     final = build().invoke({"user_id": sys.argv[1]})
     for c in final["routed"]:
         near = f"{c['nearest'][0]['name']} {c['nearest'][0]['similarity']:.2f}" if c["nearest"] else "-"
@@ -602,6 +615,5 @@ if __name__ == "__main__":
     print(json.dumps({"candidates": len(final["candidates"]),
                       "connected": sum(1 for c in final["routed"] if c["connector"] is not None),
                       "routed": sum(1 for c in final["routed"] if c["path"])}))
-    # The pipeline ends with prospects: every routed candidate gets a verdict (prospect.py).
-    import prospect
-    prospect.run(sys.argv[1])
+    side.join()
+    prospect.run(sys.argv[1])   # graph-only pass: actions pick up the hop names from the paths just written

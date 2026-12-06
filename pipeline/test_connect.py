@@ -94,6 +94,7 @@ inserted = []
 STORED = {"M1", "M2", "M3"}   # researchers rows already (the crawler's)
 connect.FANOUT = 1
 connect.PARALLEL = 1
+connect.MATCHES = 5    # ranks 1-5 are "the page's ten" here; 7 and 8 enter through the merged list, 6 through neither
 connect.is_openalex = lambda i: not i.startswith("judge-")   # the fakes' ids are short
 connect.db_neighbours = lambda aid: {k: dict(v) for k, v in DB_NB.get(aid, {}).items()}
 connect.stored = lambda aid: aid in STORED
