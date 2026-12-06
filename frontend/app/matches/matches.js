@@ -14,6 +14,7 @@ import { goalType, seasonSignals, verdict } from "../prospects/verdict";
 import PathMap from "../r/[authorId]/path/path-map";
 import { Evidence, hopShort } from "../r/[authorId]/path/path";
 import { describePath, findPaths } from "../r/[authorId]/path/data";
+import { talkingPoints } from "./talking-points";
 import "../r/[authorId]/path/path.css";
 import "./matches.css";
 
@@ -156,6 +157,24 @@ export default function Matches() {
   const views = useMemo(() => paths.filter(p => p?.view).map(p => p.view).sort((a, b) => a.hops.reduce((x, h) => x * h.probability, 1) < b.hops.reduce((x, h) => x * h.probability, 1) ? 1 : -1), [paths]);
   const best = views[0] || null;
 
+  // Talking points for the selected route: one per person after the first, shown when their figure is hovered.
+  // Fetched once per route (talking-points.js caches it); until they land the card says they are on the way.
+  const [talks, setTalks] = useState({});   // route key -> { author_id: point } | "loading" | "failed"
+  const shownView = views[Math.min(sel, views.length - 1)] || null;
+  const shownKey = shownView ? shownView.nodes.map(n => n.id).join(">") : null;
+  useEffect(() => {
+    if (!shownView || !profile || !chosen || talks[shownKey]) return;
+    setTalks(t => ({ ...t, [shownKey]: "loading" }));
+    talkingPoints(shownView, profile, chosen)
+      .then(points => setTalks(t => ({ ...t, [shownKey]: points })))
+      .catch(e => { console.error(e); setTalks(t => ({ ...t, [shownKey]: "failed" })); });
+  }, [shownKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shownTalks = useMemo(() => {
+    const t = talks[shownKey];
+    if (!t || t === "failed" || !shownView) return null;
+    return t === "loading" ? Object.fromEntries(shownView.nodes.slice(1).map(n => [n.id, false])) : t;
+  }, [talks, shownKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const view = useMemo(() => {
     if (!chosen) return null;
     const own = signals.filter(s => s.author_id === chosen.author_id).concat(seasonSignals(goal));
@@ -230,7 +249,7 @@ export default function Matches() {
           {expanded && views.length > 0 && (
             <PathModal title={`How you reach ${chosen.name}`} onClose={() => setExpanded(false)}>
               <PathBar views={views} sel={Math.min(sel, views.length - 1)} onSel={setSel} searching={searching} />
-              <PathMap views={views} sel={Math.min(sel, views.length - 1)} profile={profile} anchored={anchored} anchorWord={anchorWord} short={hopShort} Evidence={Evidence} spacious onSelect={setSel} />
+              <PathMap talks={shownTalks} views={views} sel={Math.min(sel, views.length - 1)} profile={profile} anchored={anchored} anchorWord={anchorWord} short={hopShort} Evidence={Evidence} spacious onSelect={setSel} />
             </PathModal>
           )}
           {/* Left third: the user's figure over the other nine. */}
@@ -271,7 +290,7 @@ export default function Matches() {
                     <>
                       <PathBar views={views} sel={Math.min(sel, views.length - 1)} onSel={setSel} searching={searching} onExpand={() => setExpanded(true)} />
                       {/* The inline map yields to the expanded one: two WebGL maps of the same route, and its labels bled past the backdrop. */}
-                      {!expanded && <PathMap views={views} sel={Math.min(sel, views.length - 1)} profile={profile} anchored={anchored} anchorWord={anchorWord} short={hopShort} Evidence={Evidence} onSelect={setSel} />}
+                      {!expanded && <PathMap talks={shownTalks} views={views} sel={Math.min(sel, views.length - 1)} profile={profile} anchored={anchored} anchorWord={anchorWord} short={hopShort} Evidence={Evidence} onSelect={setSel} />}
                     </>
                   ) : !chosen.routed ? (
                     <p className="mt-quiet" role="status">Connecting them to your network and finding a route…</p>

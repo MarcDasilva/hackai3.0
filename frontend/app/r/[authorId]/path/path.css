@@ -157,3 +157,14 @@
 
 /* Zoomed far out (path-map.js sets data-far): the alternatives' hop labels go, the lines stay. */
 .map-wrap[data-far] .map-hop.map-alt { opacity: 0; pointer-events: none; }
+/* The talking point for the hovered person on the route (matches page). Placed by path-map.js each frame. */
+.map-talk {
+  position: absolute; top: 0; left: 0; z-index: 6; width: 260px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--paper); box-shadow: 0 8px 22px rgba(20, 18, 14, .1); font-size: 13px; line-height: 1.45; color: var(--ink);
+  pointer-events: none; animation: map-talk-in .18s ease-out;
+}
+.map-talk p { margin: 0; }
+.map-talk-kicker { margin-bottom: 4px !important; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.map-talk-wait { color: var(--muted); font-style: italic; }
+@keyframes map-talk-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .map-talk { animation: none; } }
