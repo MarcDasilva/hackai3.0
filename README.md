@@ -74,21 +74,13 @@ We measured three things: how well the matcher finds the right researcher, wheth
 
 The matcher is BAAI's bge-base fine-tuned on 3,653 real collaboration, supervision and hiring events, with LLM-written user descriptions. It was tested on a frozen set of 380 real events (310 collaboration, 36 supervisor, 34 job); for each event the model ranks 4,823 researchers and we check where the real person lands.
 
-| Model | Size | Collab recall@15 | Collab recall@100 | Collab MRR | Collab median rank | Supervisor recall@15 / @100 | Job recall@15 / @100 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| bge-base, untuned (starting point) | 110M | 0.27 | 0.67 | 0.086 | 44.5 | 0.36 / 0.72 | 0.26 / 0.53 |
-| bge-large, untuned | 335M | 0.31 | 0.69 | 0.098 | 36.5 | 0.33 / 0.72 | 0.26 / 0.47 |
-| arctic-embed-l v2, untuned | 568M | 0.28 | 0.69 | 0.098 | 35.0 | 0.31 / 0.78 | 0.24 / 0.53 |
-| Qwen3-Embedding-0.6B, untuned | 0.6B | 0.27 | 0.68 | 0.098 | 38.5 | 0.39 / 0.81 | 0.29 / 0.56 |
-| Qwen3-Embedding-4B, untuned | 4B | 0.30 | 0.68 | 0.087 | 36.0 | 0.44 / 0.78 | 0.26 / 0.56 |
-| Qwen3-0.6B, fine-tuned | 0.6B | 0.36 | 0.75 | 0.146 | 26.0 | 0.56 / 0.86 | 0.38 / 0.56 |
-| bge-large, fine-tuned | 335M | 0.48 | 0.80 | 0.157 | 19.0 | 0.58 / 0.86 | 0.35 / 0.74 |
-| Qwen3-4B, LoRA fine-tuned | 4B | 0.48 | 0.80 | 0.186 | 17.5 | 0.61 / 0.86 | 0.41 / 0.65 |
-| **v5: bge-base, fine-tuned (ours)** | **110M** | **0.50** | **0.80** | **0.188** | **15.0** | 0.58 / 0.81 | **0.44** / 0.65 |
+<p align="center">
+  <img src="assets/prospect_v5_eval_table.png" alt="Matcher comparison: v5 (bge-base fine-tuned, 110M) reaches 51% top-15, 69% top-50 and 79% top-100 accuracy at 11.3 ms per query, against 28% / 53% / 66% untuned; fine-tuned bge-large and Qwen3-4B tie on top-100 but are 1.7 to 8.6 times slower" width="900" />
+</p>
 
-- Fine-tuning nearly doubles collaboration recall@15 (0.27 to 0.50) and moves the real person's median position from 44.5th to 15th of 4,823.
-- Larger untuned models gain almost nothing. Larger fine-tuned models tie v5 while being 3 to 36 times bigger, so the published model is the small one.
-- The supervisor and job sets are small (about ±12 to 17 points at 95%). Details: [`docs/embedding/HANDOFF.md`](docs/embedding/HANDOFF.md).
+- Fine-tuning nearly doubles top-15 accuracy (28% to 51%): half the time, the real person is in the first 15 of 4,823 researchers.
+- Larger untuned models gain almost nothing. Larger fine-tuned models tie v5 on top-100 while being 3 to 36 times bigger and 1.7 to 8.6 times slower per query, so the published model is the small one.
+- v5 answers a query in about 11 ms on a T4, embeds all 20,000 researchers in 74 seconds and costs about $0.002 per 1,000 queries. Per-goal recall, MRR and median rank are in [`docs/embedding/HANDOFF.md`](docs/embedding/HANDOFF.md).
 
 ### Matcher vs an LLM judge
 
