@@ -1,7 +1,5 @@
-<h1 align="center">Prospect</h1>
-
 <p align="center">
-  <img src="assets/thumbnail.webp" alt="Prospect" width="720" />
+  <img src="assets/thumbnail.webp" alt="Prospect" width="530" />
 </p>
 
 <p align="center">
