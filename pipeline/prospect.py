@@ -313,13 +313,15 @@ def live_papers(author_id: str, since_year: int) -> list[dict]:
                     "last_inst": (li or "").rsplit("/", 1)[-1] or None, "venue": r.get("venue")})
     if len(out) >= 10:   # a web find has a handful of atlas papers at most; its real record is on OpenAlex
         return out
-    out = []
+    # KEEP the atlas rows: OpenAlex runs out of credit most days and a few papers still forecast, while an empty
+    # list drops the forecast off the card entirely. The SAME last resort as atlas_counts() below.
+    atlas, out = out, []
     try:
         works = oa("/works", filter=f"authorships.author.id:{author_id},from_publication_date:{since_year}-01-01,type:article|preprint|review",
                    per_page=200, select="id,publication_year,primary_topic,authorships,primary_location")["results"]
     except Exception as ex:
-        print(f"forecast papers failed for {author_id}:", ex, file=sys.stderr)
-        return out
+        print(f"forecast papers failed for {author_id}, using the atlas:", str(ex)[:80], file=sys.stderr)
+        return atlas
     for w in works:
         auths = w.get("authorships") or []
         ids = [((a.get("author") or {}).get("id") or "").rsplit("/", 1)[-1] for a in auths]
@@ -329,7 +331,7 @@ def live_papers(author_id: str, since_year: int) -> list[dict]:
         li = ((la.get("institutions") or [{}])[0].get("id") or "").rsplit("/", 1)[-1] or None
         out.append({"year": w.get("publication_year"), "topic": ((w.get("primary_topic") or {}).get("display_name") or ""), "first": first, "last": last,
                     "authors": [i for i in ids if i], "last_inst": li, "venue": ((w.get("primary_location") or {}).get("source") or {}).get("display_name")})
-    return out
+    return out or atlas
 
 
 def atlas_counts(author_id: str) -> dict[int, int]:
@@ -390,10 +392,22 @@ def forecast_for(goal: str, author_id: str, papers: list[dict] | None = None) ->
         cby = _prior_cache.get(author_id) or {}
         start = min((yy for yy in cby if yy >= 2010), default=None)
         total = sum(n for yy, n in cby.items() if 2010 <= yy <= y) or None
-        return fc.forecast_for(goal, author_id, papers, prior_papers, year=y, career_start=start, total_papers=total)
+        out = fc.forecast_for(goal, author_id, papers, prior_papers, year=y, career_start=start, total_papers=total)
+        if out:
+            out["n_papers"] = len(papers)   # how much record it saw: refresh() keeps the fuller of two forecasts
+        return out
     except Exception as ex:   # ponytail: no forecast is a missing line on the card, never a failed refresh
         print(f"forecast failed for {author_id}:", ex, file=sys.stderr)
         return None
+
+
+def pick_forecast(new: dict | None, stored: dict | None) -> dict | None:
+    """The forecast built on more papers wins. When OpenAlex is out of credit live_papers() falls back to the handful of
+    atlas rows, and a thin record reads as a quiet group: taking it would halve every number for a day and re-arm the
+    monitor's forecast watch at the wrong level, so it would fire the moment credit came back (see arm_watch)."""
+    if new and (stored or {}).get("n_papers", 0) > new.get("n_papers", 0):
+        return stored
+    return new
 
 
 def forecast_text(f: dict | None) -> str:
@@ -856,6 +870,7 @@ def refresh(user_id: str, p: dict, cand: dict | None, profile: dict, force: bool
     stored = sb_get("signals", user_id=user_id, author_id=aid)
     papers = live_papers(aid, today().year - 4) if (fresh or stale) else None
     f = forecast_for(goal, aid, papers) if (fresh or stale) else (p.get("forecast") or None)
+    f = pick_forecast(f, p.get("forecast"))
     if f:
         forecast_now[aid] = f
     # In person: talks, the meetings they publish at, the user's own events, the same city. Recomputed on a full refresh;

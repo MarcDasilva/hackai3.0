@@ -140,4 +140,23 @@ assert prospect.verdict([sig("opening", 4, "2026-11-14"), sig("moved", 2, "2025-
 assert prospect.verdict([sig("opening", 4), sig("status", 0)], "supervisor", TODAY)[0] == "hold"
 assert prospect.season_rows("supervisor", TODAY)[0]["key"] == "open" and prospect.season_rows("collaboration", TODAY) == []
 assert prospect.iso("Nov 2026") is None and prospect.iso("2026-11") == "2026-11-01" and prospect.iso("2026-02-30") is None
+# The forecast MUST survive OpenAlex being out of credit, which it is most afternoons: live_papers keeps the few
+# atlas rows it already read, because returning nothing drops the forecast line off the card (prospect.forecast_for).
+atlas_rows = [{"paper_id": f"W{i}", "year": 2025, "primary_topic": "t", "author_ids": ["P9", "C1"], "venue": "v",
+               "authorships": [{"author": {"id": "https://openalex.org/C1"}, "author_position": "first"},
+                               {"author": {"id": "https://openalex.org/P9"}, "author_position": "last",
+                                "institutions": [{"id": "https://openalex.org/I1"}]}]} for i in range(6)]
+prospect.sb_get = lambda table, **p: atlas_rows if table == "papers" else []
+prospect.oa = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("429 Too Many Requests"))
+assert len(prospect.live_papers("P9", 2022)) == 6, "atlas rows dropped when OpenAlex refuses"
+prospect.oa = lambda *a, **k: {"results": []}     # answered, but nothing in the window: still fall back
+assert len(prospect.live_papers("P9", 2022)) == 6, "atlas rows dropped on an empty OpenAlex answer"
+# ... and a forecast built on that thin record MUST NOT replace one built on the full OpenAlex record: the numbers
+# would halve for a day and re-arm the monitor at the wrong level.
+assert prospect.forecast_for("collaboration", "P9")["n_papers"] == 6
+keep = {"p": 0.71, "n_papers": 180}
+assert prospect.pick_forecast({"p": 0.11, "n_papers": 6}, keep) is keep
+assert prospect.pick_forecast({"p": 0.11, "n_papers": 200}, keep)["n_papers"] == 200
+assert prospect.pick_forecast(None, keep) is None            # no forecast at all stays no forecast
+
 print("ok")
