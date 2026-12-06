@@ -8,7 +8,7 @@ Three sources, one row shape (table `signals`, see supabase_users.sql):
   graph   prospect_graph_signals() in SQL over papers and path_edges already loaded — free, also what the
           browser calls when the user adds a prospect by hand;
   web     the homepage read graph.py already did for this run's candidates (candidates.profile carries the
-          dated Enrichment fields); a prospect added by hand or unchecked for 20 h gets one llm_enrich call;
+          dated Enrichment fields); a prospect added by hand has no read behind it and relies on the scraper lanes;
   openalex works from the last 90 days not yet in `papers`, citations of the user's own work, and the
           author's affiliation history for `moved`.
 Weights come from frontend/app/prospects/signal-rules.json, the SAME file the verdict reads. A refresh
@@ -27,7 +27,7 @@ import httpx
 
 from pydantic import BaseModel, Field
 
-from graph import BudgetExceeded, _call, _sb, llm_enrich, oa, sb_get
+from graph import BudgetExceeded, _call, _sb, oa, sb_get
 import goal_plans
 import forecast as fc
 import irl
@@ -130,7 +130,7 @@ def photo_signals(author_id: str, user_id: str) -> list[dict]:
 
 
 def web_signals(e: dict, author_id: str, user_city: str | None, urls: list[str]) -> list[dict]:
-    """Enrichment fields (from candidates.profile or a fresh llm_enrich) to signal rows."""
+    """Enrichment fields (from candidates.profile, written by graph.py) to signal rows."""
     src = (urls or [None])[-1] or f"https://openalex.org/{author_id}"
     out = []
     now = today()
@@ -808,8 +808,9 @@ def refresh(user_id: str, p: dict, cand: dict | None, profile: dict, force: bool
     aid = p["author_id"]
     rows = graph_signals(aid, user_id)
     checked = ts(p.get("checked_at"))
-    # graph.py's profiles always carry `status` (build_profiles sets it, enrich refines it); a row seeded any other
-    # way has no homepage read behind it and takes the llm_enrich branch below instead.
+    # graph.py's profiles always carry `status` (build_profiles sets it, enrich refines it). A row seeded any other
+    # way has no read behind it: its openings and talks come from the goal scraper's lanes alone (graph.py dropped
+    # the web search on 2026-12-06 when DuckDuckGo stopped answering).
     fresh = bool(cand and cand.get("run_at") and "status" in (cand.get("profile") or {}) and (not checked or ts(cand["run_at"]) > checked))
     stale = force or not checked or checked < dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=STALE_HOURS)
     history = None
@@ -817,18 +818,6 @@ def refresh(user_id: str, p: dict, cand: dict | None, profile: dict, force: bool
         prof = cand.get("profile") or {}
         rows += web_signals(prof, aid, profile.get("city"), cand.get("source_urls") or [])
         history = prof.get("past_institutions")
-    elif stale:
-        try:
-            e = llm_enrich(f"Find the current homepage or lab page of {p['label']}, {p.get('institution') or ''}. Report any "
-                           f"open-position note quoted verbatim with its date, any announced upcoming talk with its date, venue and "
-                           f"city, any grant or award named in the last year with its date, any leave or sabbatical note with dates, "
-                           f"the city they are in, and whether they are active, retired or deceased. Only what the pages state; no "
-                           f"date unless written.")
-            rows += web_signals(e.model_dump(), aid, profile.get("city"), e.source_urls)
-        except BudgetExceeded as ex:
-            print("web read skipped:", ex, file=sys.stderr)
-        except Exception as ex:
-            print(f"web read failed for {p['label']}:", ex, file=sys.stderr)
     if fresh or stale:
         more, hist = openalex_signals(aid, profile.get("author_id"))
         rows += more

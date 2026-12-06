@@ -37,7 +37,6 @@ import sys
 import threading
 import time
 from collections import Counter, defaultdict
-from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from html.parser import HTMLParser
 from typing import TypedDict
@@ -292,8 +291,8 @@ def llm_pitch(prompt: str) -> Pitches:
 
 
 def web_search(q: str, n: int = 3) -> list[str]:
-    """Top result URLs from DuckDuckGo's HTML endpoint: no key, no budget. ponytail: a regex over the
-    results page; switch to a search API if DuckDuckGo starts blocking the Mac's address."""
+    """Top result URLs from DuckDuckGo's HTML endpoint: no key, no budget. NOT used by the run any more
+    (DuckDuckGo stopped answering this Mac on 2026-12-06); headshots.py still calls it."""
     try:
         html = httpx.get("https://html.duckduckgo.com/html/", params={"q": q}, headers=UA, timeout=15, follow_redirects=True).text
     except Exception:
@@ -337,44 +336,6 @@ def read_page(url: str, limit: int = 4000) -> str:
     t = _Text()
     t.feed(r.text[:400_000])
     return re.sub(r"\s+", " ", " ".join(t.parts))[:limit]
-
-
-def fetch_pages(person: dict, n: int = 2) -> list[str]:
-    """Search and fetch a person's pages: the network half of a read, done AHEAD of the model so the
-    4B's queue never waits on a slow site. Each page is a '[url]\\ntext' block."""
-    pages = []
-    for url in web_search(f"{person['name']} {person.get('institution') or ''}".strip(), n=n):
-        t0 = time.monotonic()
-        try:
-            text = read_page(url)
-        except Exception:
-            continue
-        emit(type="tool", agent=person.get("_agent"), name="web.read", input=url, chars=len(text), ms=int((time.monotonic() - t0) * 1000))
-        if text:
-            pages.append(f"[{url}]\n{text}")
-    return pages
-
-
-def llm_enrich(prompt: str, person: dict | None = None, pages: list[str] | None = None, remote: bool = False) -> Enrichment:
-    """The pages (prefetched, or fetched here) go to a model as text: the desktop 4B, or Sonnet when
-    `remote` (the main agent lending a hand so the reads never queue). LLM=openrouter without pages
-    uses the Exa plugin server-side."""
-    if LLM != "local" and not remote:
-        return _call(prompt, Enrichment, web=True)
-    if pages is None:
-        pages = fetch_pages(person) if person else []
-    pages_text = "\n\n".join(pages) or "No page could be read."
-    out = _call([("system", "You extract facts about ONE researcher from web page text. Fill the JSON from the pages only. "
-                            "role = their job title exactly as the page states it (for example 'Associate Professor of Otolaryngology'); "
-                            "department = department or lab name; homepage = the URL of the page that is theirs; students = 'yes' if "
-                            "the pages mention students, a lab or trainees they supervise, else 'unknown'; openings = the quoted "
-                            "open-position text or 'unknown'; status = 'active' when they hold a research post. Lowercase the "
-                            "yes/no/unknown words. Leave anything not stated at its default."),
-                 ("human", f"{prompt}\n\nPAGES:\n{pages_text}")], Enrichment, main=remote)
-    out.students = out.students.lower() if out.students else "unknown"
-    out.status = out.status.lower() if out.status else "unknown"
-    out.source_urls = [u for u in (out.source_urls or []) if u.startswith("http")] or [p.split("]")[0][1:] for p in pages]
-    return out
 
 
 # Without a key OpenAlex shares a budget of about 100 requests a day across the whole IP, and free keys
@@ -590,59 +551,54 @@ def venue(w):
     return ((w.get("primary_location") or {}).get("source") or {}).get("display_name")
 
 
-# --- homepage reads, started the moment an agent sends someone -------------------------------
-# Pages are fetched ten at a time. Two kinds of reader pull from ONE send-ordered list: the desktop
-# model, one at a time (LM Studio interleaves anything more), and Sonnet, up to six in parallel, so
-# nobody queues behind the desktop. Whoever claims a person reads them; the result waits in a Future
-# that enrich() collects in rank order. People the ranking drops are removed before anyone claims them.
-_fetch_pool = ThreadPoolExecutor(max_workers=10)
-_local_pool = ThreadPoolExecutor(max_workers=1)
-_remote_pool = ThreadPoolExecutor(max_workers=6)
-_todo: deque = deque()
-_todo_lock = threading.Lock()
+# --- profile reads (ORCID), started the moment an agent sends someone --------------------------
+# The run used to web-search each person and hand the pages to a model. DuckDuckGo stopped answering this
+# Mac on 2026-12-06 and every read then sat on its 15 s timeout (a 38 s run became 109 s), so no search
+# is left in the run. ORCID's public record carries the role title and department the person wrote
+# themselves and sometimes a homepage, answers in well under a second, and needs no key. People without
+# an ORCID keep the authorship-position guess from build_profiles. Openings and talks are goal_plans.py's
+# job (the goal scraper), not this stage's.
+_read_pool = ThreadPoolExecutor(max_workers=10)
 _reads: dict[str, Future] = {}
+ORCID = "https://pub.orcid.org/v3.0"
 
 
-def enrich_prompt(p: dict) -> str:
-    return (f"Find the current homepage or lab page of {p['name']}, {p.get('institution') or ''} "
-            f"(works on: {'; '.join((p.get('topics') or [])[:3])}). Report their stated title, department, whether they "
-            f"supervise students, how many people a lab page lists, any open-position note quoted verbatim with "
-            f"its date, any announced upcoming talk with its date, venue and city, any grant or award named in "
-            f"the last year with its date, any leave or sabbatical note with dates, the city they are in, and "
-            f"whether they are active, retired or deceased. Only what the pages state; no date unless written.")
+def orcid_record(orcid: str) -> dict:
+    """role, department, homepage and status from the person's own ORCID record; {} when it says nothing."""
+    r = httpx.get(f"{ORCID}/{orcid}/record", headers={"Accept": "application/json", **UA}, timeout=10)
+    if r.status_code == 404:
+        return {}
+    r.raise_for_status()
+    rec = r.json()
+    groups = ((rec.get("activities-summary") or {}).get("employments") or {}).get("affiliation-group") or []
+    jobs = [x["employment-summary"] for g in groups for x in g.get("summaries") or []]
+    current = [j for j in jobs if not j.get("end-date")]
+    job = (current or jobs or [None])[0]
+    urls = ((rec.get("person") or {}).get("researcher-urls") or {}).get("researcher-url") or []
+    out = {"homepage": ((urls[0].get("url") or {}).get("value") if urls else None)}
+    if job:
+        out.update(role=job.get("role-title"), department=job.get("department-name"), status="active" if current else None)
+    return {k: v for k, v in out.items() if v}
+
+
+def _read(person: dict) -> dict:
+    t0 = time.monotonic()
+    upd = {}
+    if person.get("orcid"):
+        try:
+            upd = orcid_record(short(person["orcid"]))
+        except Exception as ex:
+            print("orcid read failed:", person["name"], ex, file=sys.stderr)
+    upd["source_urls"] = person.get("source_urls", []) + ([f"https://orcid.org/{short(person['orcid'])}"] if person.get("orcid") else [])
+    emit(type="enriched", agent=person.get("_agent"), via="orcid", openalex_id=person["openalex_id"], name=person["name"],
+         role=upd.get("role"), status=upd.get("status"), homepage=upd.get("homepage"), ms=int((time.monotonic() - t0) * 1000))
+    return upd
 
 
 def enqueue_read(person: dict) -> None:
-    """Called by an agent as it sends someone: fetch their pages now, and offer them to both readers."""
+    """Called by an agent as it sends someone: the ORCID record is fetched now, so it is in by rank time."""
     # A fresh context copy per thread: one Context object cannot be entered by two threads at once.
-    person["_pages"] = _fetch_pool.submit(contextvars.copy_context().run, fetch_pages, person)
-    _reads[person["openalex_id"]] = Future()
-    with _todo_lock:
-        _todo.append(person)
-    _local_pool.submit(contextvars.copy_context().run, _claim_and_read, "local")
-    if MAIN == "openrouter":
-        _remote_pool.submit(contextvars.copy_context().run, _claim_and_read, "sonnet")
-
-
-def _claim_and_read(via: str) -> None:
-    with _todo_lock:
-        person = _todo.popleft() if _todo else None
-    if person is None:
-        return
-    fut = _reads[person["openalex_id"]]
-    t0 = time.monotonic()
-    try:
-        pages = person["_pages"].result()
-        e = llm_enrich(enrich_prompt(person), person=person, pages=pages, remote=(via == "sonnet"))
-        upd = {k: v for k, v in e.model_dump().items() if v not in (None, [], "unknown", "none")}
-        upd["source_urls"] = person.get("source_urls", []) + e.source_urls
-        emit(type="enriched", agent=person.get("_agent"), via=via, openalex_id=person["openalex_id"], name=person["name"],
-             role=upd.get("role"), openings=upd.get("openings"), upcoming_talk=upd.get("upcoming_talk"), talk_date=upd.get("talk_date"),
-             status=upd.get("status"), homepage=upd.get("homepage"), ms=int((time.monotonic() - t0) * 1000))
-        fut.set_result(upd)
-    except Exception as ex:
-        print("read failed:", person["name"], via, ex, file=sys.stderr)
-        fut.set_result({})
+    _reads[person["openalex_id"]] = _read_pool.submit(contextvars.copy_context().run, _read, person)
 
 
 # --- nodes -------------------------------------------------------------------------------------
@@ -897,7 +853,7 @@ def search(state: State) -> State:
                     by_inst[inst] += 1
                     url = a.get("profile_url") or f"https://openalex.org/{aid}"
                     emit(type="finding", agent=i, why=j.why, person={"name": a["display_name"], "openalex_id": aid, "institution": inst, "url": url})
-                    enqueue_read({"name": a["display_name"], "openalex_id": aid, "institution": inst, "_agent": i,
+                    enqueue_read({"name": a["display_name"], "openalex_id": aid, "institution": inst, "_agent": i, "orcid": a.get("orcid"),
                                   "topics": [t["display_name"] for t in (a.get("topics") or [])[:3]], "source_urls": [url]})
             if good >= 2 or attempt:
                 break
@@ -1051,15 +1007,8 @@ def candidate_rows(user_id: str, people: list[dict]) -> list[dict]:
 
 
 def enrich(state: State) -> State:
-    """Collects the homepage reads the agents started at send time, in rank order, and asks the main
-    agent for pitches five at a time as soon as those five are in. Nobody the ranking dropped gets read."""
-    ranked_ids = {p["openalex_id"] for p in state["ranked"]}
-    with _todo_lock:
-        dropped = [p for p in _todo if p["openalex_id"] not in ranked_ids]
-        for p in dropped:
-            _todo.remove(p)
-            _reads[p["openalex_id"]].set_result({})
-
+    """Collects the ORCID reads the agents started at send time, in rank order, and asks the main
+    agent for pitches five at a time as soon as those five are in."""
     def one(p: dict) -> dict:
         fut = _reads.get(p["openalex_id"])
         if fut is None:          # a profile the agents never sent (nothing today; kept for safety)
@@ -1082,13 +1031,13 @@ def enrich(state: State) -> State:
 
 def pitch_batch(user_text: str, batch: list[dict]) -> dict:
     """The main agent writes the words the user reads: for each researcher, who they are, why they fit
-    (from the finder's reason, the profile and the homepage) and the warmest way in. A failed batch
+    (from the finder's reason, the profile and the ORCID record) and the warmest way in. A failed batch
     leaves those rows with the finder's reason alone."""
     if not batch:
         return {}
     cards = "\n\n".join(
         f"openalex_id: {p['openalex_id']}\nFinder's reason: {' | '.join(p.get('why') or []) or 'none'}\n"
-        f"Homepage facts: role={p.get('role')}, openings={p.get('openings')}, talk={p.get('upcoming_talk')}, status={p.get('status')}\n{p['_text']}"
+        f"ORCID facts: role={p.get('role')}, department={p.get('department')}, status={p.get('status')}\n{p['_text']}"
         for p in batch)
     try:
         res, ms = timed(llm_pitch, f"The user:\n{user_text}\n\nFor EACH researcher below write who, why and way_in, in plain words, "

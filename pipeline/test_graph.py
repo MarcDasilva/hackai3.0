@@ -28,7 +28,7 @@ def oa(path, **params):
         ]}
     if path == "/authors":
         def author(aid, name, inst, recent):
-            return {"id": f"https://openalex.org/{aid}", "display_name": name, "orcid": None, "works_count": 40,
+            return {"id": f"https://openalex.org/{aid}", "display_name": name, "orcid": f"https://orcid.org/0000-{aid}", "works_count": 40,
                     "cited_by_count": 500, "summary_stats": {"h_index": 9, "i10_index": 8},
                     "last_known_institutions": [{"id": "https://openalex.org/I1", "display_name": inst}],
                     "affiliations": [{"institution": {"display_name": "Old Place"}, "years": [2010, 2012]}],
@@ -48,14 +48,14 @@ def oa(path, **params):
 graph.oa = oa
 
 
-def enrich(prompt, person=None, pages=None, remote=False):
-    if "Grace" in prompt:
-        raise RuntimeError("page unreachable")
-    return Enrichment(role="Countess", students="yes", openings="We are hiring", source_urls=["https://ada"])
+# ORCID answers for Ada, fails for Grace: a failed read must keep the OpenAlex profile, never kill the run.
+def orcid_record(orcid):
+    if orcid == "0000-A2":
+        raise RuntimeError("orcid unreachable")
+    return {"role": "Countess", "department": "Analytical Engines", "homepage": "https://ada", "status": "active"}
 
 
-graph.llm_enrich = enrich
-graph.fetch_pages = lambda person, n=2: []
+graph.orcid_record = orcid_record
 graph.llm_refine = lambda prompt: graph.Query(label="Engines", query="difference engines")
 graph.llm_pitch = lambda prompt: graph.Pitches(items=[graph.Pitch(openalex_id=i, who="w", why="y", way_in="shared venue") for i in __import__("re").findall(r"openalex_id: (\S+)", prompt)])
 graph.sb_get = lambda table, **eq: [{"user_id": eq.get("user_id"), "display_name": "Marc", "author_id": "ME",
@@ -91,10 +91,11 @@ assert [c["display_name"] for c in out["candidates"]] == ["Ada Lovelace", "Grace
 assert [p["name"] for p in out["ranked"]] == ["Ada Lovelace", "Grace Hopper"]
 ada, grace = out["ranked"]
 assert ada["pitch"]["way_in"] == "shared venue" and ada["why"], "the consolidator's pitch and the finder's reason reach the row"
-assert ada["role"] == "Countess" and ada["openings"] == "We are hiring" and ada["students"] == "yes"
+assert ada["role"] == "Countess" and ada["department"] == "Analytical Engines" and ada["homepage"] == "https://ada"
+assert "https://orcid.org/0000-A1" in ada["source_urls"], "the ORCID record is cited as the source of the role"
 assert grace["role"] is None and grace["openings"] == "unknown", "a failed enrich keeps the OpenAlex profile"
 assert ada["recent_papers"][0]["venue"] == "Proc. Engines" and ada["past_institutions"][0]["name"] == "Old Place"
-assert ada["source_urls"] == ["https://openalex.org/A1", "https://ada"]
+assert ada["source_urls"] == ["https://openalex.org/A1", "https://orcid.org/0000-A1"]
 row = written["rows"][0]
 assert written["table"] == "candidates" and set(row) == {"user_id", "rank", "name", "score", "profile", "source_urls"}
 assert "_text" not in row["profile"] and row["profile"]["openalex_id"] == "A1"

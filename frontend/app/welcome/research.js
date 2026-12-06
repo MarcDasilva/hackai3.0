@@ -47,7 +47,7 @@ export default function Research({ payload, onStatus }) {
   const [kept, setKept] = useState(null);     // openalex ids the shortlist embedding kept
   const [ranked, setRanked] = useState(null); // openalex id -> {rank, score, role, openings, homepage, ...}
   const [phase, setPhase] = useState("searching"); // searching | embedding | reading | done | error
-  const [stats, setStats] = useState({ queries: 0, searches: 0, papers: 0, judged: 0, fit: 0, sent: 0, readLocal: 0, readSonnet: 0, pitched: 0, pages: 0, source: "OpenAlex", spent: null, saved: null });
+  const [stats, setStats] = useState({ queries: 0, searches: 0, papers: 0, judged: 0, fit: 0, sent: 0, reads: 0, titled: 0, pitched: 0, source: "OpenAlex", spent: null, saved: null });
   const [elapsed, setElapsed] = useState(0);
   const started = useRef(false);
   const queue = useRef([]);                   // events waiting to be shown; see PACE
@@ -124,7 +124,6 @@ export default function Research({ payload, onStatus }) {
           step({ kind: "tool", tool: ev.name, text });
           if (/\.(works\.search|paper\.search|papers\.search)$/.test(ev.name)) bump({ searches: 1, papers: ev.works || 0 });
           if (ev.name === "judge") bump({ judged: 1, fit: ev.fit ? 1 : 0 });
-          if (ev.name === "web.read") bump({ pages: 1 });
           if (ev.name === "source") bump({ source: ev.input.split(" (")[0] });
           if (ev.agent != null) {
             trace(ev.agent, { tool: ev.name.split(".").pop(), text, ms: ev.ms, kind: "tool" });
@@ -153,8 +152,8 @@ export default function Research({ payload, onStatus }) {
         case "enriched":
           // Reads now start before the ranking exists: keep the facts keyed by person and merge at rank time.
           setRanked(r => ({ ...(r || {}), [ev.openalex_id]: { ...(r?.[ev.openalex_id] || {}), ...ev, role: ev.role || r?.[ev.openalex_id]?.role } }));
-          step({ kind: "tool", tool: ev.via === "sonnet" ? "sonnet.read" : "desktop.read", text: `${ev.name}${ev.role ? ` · ${ev.role}` : ""}${ev.openings ? " · hiring" : ""}` });
-          bump(ev.via === "sonnet" ? { readSonnet: 1 } : { readLocal: 1 });
+          step({ kind: "tool", tool: "orcid.read", text: `${ev.name}${ev.role ? ` · ${ev.role}` : " · no ORCID title"}` });
+          bump({ reads: 1, titled: ev.role ? 1 : 0 });
           if (ev.agent != null) trace(ev.agent, { tool: "read", text: `${ev.name}${ev.role ? ` · ${ev.role}` : ""}`, ms: ev.ms, kind: "tool" });
           break;
         case "done": setPhase("done"); step({ kind: "done", text: `saved ${ev.written} · $${ev.spent_usd}` }); bump({ spent: ev.spent_usd, saved: ev.written }); status.current?.("done"); break;
@@ -249,7 +248,6 @@ function Steps({ steps, running }) {
 function Stats({ stats, elapsed, found, ranked, people = [], sent, agents, running }) {
   // Four more tiles read off the ranked list itself, so the grid fills the panel without new pipeline events.
   const institutions = new Set(people.map(p => p.institution).filter(Boolean)).size || null;
-  const hiring = people.filter(p => p.openings).length;
   const professors = people.filter(p => /prof/i.test(p.role || "")).length;
   const topicCounts = {};
   for (const p of people) for (const t of p.topics || []) topicCounts[t] = (topicCounts[t] || 0) + 1;
@@ -269,10 +267,9 @@ function Stats({ stats, elapsed, found, ranked, people = [], sent, agents, runni
         {tile("papers searched", stats.papers, `${stats.searches} searches`)}
         {tile("sent by agents", stats.sent, [found ? `${found} after merge` : null, fitPct != null ? `${fitPct}% judged a fit` : null].filter(Boolean).join(" · ") || null)}
         {tile("ranked", ranked || null, ranked ? "by the matcher model" : null)}
-        {tile("homepages read", stats.readLocal + stats.readSonnet || null, `${stats.pages} pages`)}
+        {tile("ORCID records", stats.reads || null, stats.reads ? `${stats.titled} with a title` : null)}
         {tile("institutions", institutions, institutions ? "among the ranked" : null)}
         {tile("professors", people.length ? professors : null, people.length ? `${people.length - professors} other roles` : null)}
-        {tile("hiring now", people.length ? hiring : null, hiring ? "openings found on their pages" : people.length ? "no openings posted" : null)}
         {tile("top topic", topN ? topN : null, topTopic ? `${topTopic}` : null)}
       </div>
       {running && agents.some(a => a.label) && (
@@ -406,7 +403,6 @@ const TOOL_TEXT = {
   "openalex.works.search": ev => `“${ev.input}” · ${ev.works} papers · ${ev.new_authors} authors`,
   "openalex.authors": ev => `${ev.input} → ${ev.active} active, ${ev.dropped} dropped`,
   "openalex.works.author": ev => `${ev.input} · ${ev.papers} recent papers${ev.role ? ` · ${ev.role}` : ""}`,
-  "web.read": ev => { try { return `${new URL(ev.input).hostname} · ${ev.chars} chars`; } catch { return ev.input; } },
   "judge": ev => `${ev.input} · ${ev.fit ? "fits" : "no"} · ${ev.why}`,
   "source": ev => ev.input,
   "anchor": ev => `your paths will start from ${ev.input}`,
