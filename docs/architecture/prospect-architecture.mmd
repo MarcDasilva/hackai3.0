@@ -1,27 +1,39 @@
-%% Prospect, as one flow. Lucidchart: File > Import > Mermaid.
-flowchart LR
+%% Prospect. Lucidchart: File > Import > Mermaid.
+%% Top: the scrapers that run all the time and build the map. Bottom: what runs when a user signs up.
+flowchart TB
 
-  A["<b>1 · You</b><br/>profile, CV, a photo,<br/>three questions"]
-  B["<b>2 · Find people</b><br/>search agents over OpenAlex<br/>+ LLM reads their homepages"]
-  C["<b>3 · Rank</b><br/>fine-tuned embedding model<br/>scores fit to your goal · top 10"]
-  D["<b>4 · Connect</b><br/>embedding places them on the map,<br/>co-author search finds the real hops,<br/>bidirectional path search routes to you"]
-  E["<b>5 · Faces</b><br/>scrape each person's headshot<br/>so a photo of you with them<br/>becomes a direct link"]
-  F["<b>6 · When to approach</b><br/>signals: new papers, openings, talks,<br/>students leaving, season → a verdict"]
-  G["<b>7 · Act</b><br/>automation fires at the right moment<br/>and drafts your first message"]
+  subgraph BACK["ALWAYS RUNNING · scrapers backfilling the research map"]
+    direction LR
+    S1["<b>Research graph crawler</b><br/>from seed researchers outward, two hops:<br/>every paper, every co-author,<br/>department colleagues, lab groups,<br/>who supervised whom (inferred from authorship)"]
+    S2["<b>Homepage reader</b><br/>finds each person's page and reads it:<br/>title, lab, students, open positions,<br/>upcoming talks, still active or not"]
+    S3["<b>Headshot scraper</b><br/>faculty pages → portrait → face model<br/>one clear face per person,<br/>falls back to page search and Wikidata"]
+    S4["<b>Embedding backfill</b><br/>every researcher embedded once<br/>by the fine-tuned matcher model,<br/>so a new person can be placed in a second"]
+  end
 
-  A --> B --> C --> D --> E --> F --> G
+  MAP[("<b>THE MAP</b> — Postgres + pgvector<br/>2.7k researchers · 345k papers · 1.9M links<br/>co-author · same department · same lab · supervised<br/>each link with a probability the intro holds<br/>+ faces · embeddings · openings · talks")]
 
-  MAP[("<b>The map</b><br/>2.7k researchers · 345k papers · 1.9M links<br/>crawled from OpenAlex, kept in Supabase")]
-  MODELS["<b>Models</b><br/>embedding + face recognition<br/>on Modal · Claude / local LLM"]
+  S1 --> MAP
+  S2 --> MAP
+  S3 --> MAP
+  S4 --> MAP
 
-  MAP --- D
-  MAP --- F
-  MODELS --- C
-  MODELS --- E
+  subgraph PIPE["WHEN YOU SIGN UP · the pipeline, one run per user"]
+    direction LR
+    P1["<b>1 · You</b><br/>profile, CV, a photo,<br/>three questions"]
+    P2["<b>2 · Find people</b><br/>search agents comb publication<br/>records for your field;<br/>the LLM reads the finalists' pages"]
+    P3["<b>3 · Rank</b><br/>the matcher model scores<br/>fit to your goal · top 10"]
+    P4["<b>4 · Connect</b><br/>place them on the map by embedding,<br/>find their real co-author hops,<br/>route from you to them"]
+    P5["<b>5 · Faces</b><br/>their headshots join the map;<br/>a photo of you together<br/>becomes a direct link"]
+    P6["<b>6 · When to approach</b><br/>new papers, openings, talks,<br/>students leaving, season<br/>→ a verdict"]
+    P7["<b>7 · Act</b><br/>automation fires at the moment<br/>and drafts your first message"]
+    P1 --> P2 --> P3 --> P4 --> P5 --> P6 --> P7
+  end
 
+  MAP ==> PIPE
+
+  classDef scr fill:#e9ede4,stroke:#242922,color:#242922
+  classDef map fill:#dfe5da,stroke:#242922,color:#242922
   classDef step fill:#fdfdf9,stroke:#242922,color:#242922
-  classDef data fill:#e9ede4,stroke:#242922,color:#242922
-  classDef model fill:#fbe9e1,stroke:#dc552b,color:#242922
-  class A,B,C,D,E,F,G step
-  class MAP data
-  class MODELS model
+  class S1,S2,S3,S4 scr
+  class MAP map
+  class P1,P2,P3,P4,P5,P6,P7 step

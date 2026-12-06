@@ -1,17 +1,21 @@
 # Prospect: system diagram
 
-`prospect-architecture.mmd` is the project as one flow, in Mermaid, so it imports straight into Lucidchart
-(File > Import > Mermaid, or paste into a Mermaid shape). Seven steps left to right, plus the two things every
-step leans on: the map (crawled from OpenAlex, kept in Supabase) and the models (embedding and face recognition
-on Modal, Claude or a local LLM).
+`prospect-architecture.mmd` imports straight into Lucidchart (File > Import > Mermaid, or paste into a Mermaid
+shape). Two halves.
 
-1. **You** give a profile, a CV, a photo and three answers.
-2. **Find people**: search agents over OpenAlex, and the LLM reads the finalists' homepages.
-3. **Rank**: a fine-tuned embedding model scores fit to your goal and keeps the ten best.
-4. **Connect**: the embedding places each person on the map, a co-author search finds the real hops, and a
-   bidirectional path search routes from you to them.
-5. **Faces**: each person's headshot is scraped, so a photo of you with them becomes a direct link.
-6. **When to approach**: signals (new papers, openings, talks, students leaving, the season) become a verdict.
-7. **Act**: an automation fires at the right moment and drafts your first message.
+**Always running: the scrapers that backfill the research map.** The graph crawler walks outward from seed
+researchers two hops, collecting every paper and co-author, department colleagues, lab groups, and who supervised
+whom (inferred from authorship). The homepage reader finds each person's page and reads title, lab, students,
+open positions, upcoming talks and whether they are still active. The headshot scraper takes one clear face per
+person from faculty pages, falling back to page search and Wikidata. The embedding backfill embeds every
+researcher once with the fine-tuned matcher model. All of it lands in the map: Postgres with pgvector, every
+link carrying a probability that an introduction through it holds.
+
+**When you sign up: the pipeline, one run per user.** You give a profile, a CV, a photo and three answers. Search
+agents comb publication records for your field and the LLM reads the finalists' pages. The matcher model ranks
+fit to your goal and keeps ten. Each is placed on the map by embedding, their real co-author hops are found, and
+a route from you to them is searched. Their headshots join the map, so a photo of you together becomes a direct
+link. Signals, new papers, openings, talks, students leaving, the season, become a verdict on when to approach,
+and an automation fires at that moment and drafts your first message.
 
 A rendered preview is in the workspace's `.context/architecture.png`.
