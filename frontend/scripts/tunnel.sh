@@ -25,6 +25,9 @@ trap 'kill $CF' EXIT INT TERM
 echo "tunnel: $URL"
 printf '%s' "$URL" | vercel env add NEXT_PUBLIC_API_ORIGIN production --force >/dev/null
 printf '%s' "$URL/faces" | vercel env add NEXT_PUBLIC_FACES_URL production --force >/dev/null
-# A failed build must not take the tunnel down with it: the env vars are already set, so a later deploy picks them up.
-vercel deploy --prod --yes || echo "deploy failed; fix the build and run: vercel deploy --prod --yes"
+# Rebuild the current production deployment so the new hostname is baked in. A redeploy (not `vercel deploy`)
+# because the project's Root Directory is frontend/ and the git integration owns the uploads now. A failed build
+# must not take the tunnel down with it: the env vars are already set, so the next push to main picks them up.
+LATEST=$(vercel ls --prod 2>/dev/null | grep -m1 -o 'https://prospect-[a-z0-9-]*\.vercel\.app')
+vercel redeploy "$LATEST" || echo "redeploy failed; the next push to main picks up the new hostname"
 wait
