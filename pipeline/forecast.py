@@ -91,6 +91,12 @@ def predict(model: dict, feats: dict, outcome: str) -> dict:
         contrib[k] = c * v
         z += c * v
     p = 1 / (1 + math.exp(-z))
+    # The rate for groups this size (quartile of total output on the test year): the fairer "typical" for a prolific group.
+    sb = m.get("size_bands") or {}
+    size_base = None
+    if sb.get("cuts"):
+        k = sum(1 for c in sb["cuts"] if float(feats.get("log_papers_total", 0)) > c)
+        size_base = sb["rates"][min(k, len(sb["rates"]) - 1)]
     # Each driver's share: its contribution against the population-mean contribution is not stored, so rank by |contribution|
     # among features whose value is non-zero. ponytail: good enough to name what moved the number; SHAP later if asked.
     drivers = [{"feature": k, "value": round(float(feats.get(k, 0)), 2), "effect": round(contrib[k], 3), "text": DRIVER_TEXT.get(k, k)}
@@ -101,6 +107,8 @@ def predict(model: dict, feats: dict, outcome: str) -> dict:
     return {"outcome": outcome, "label": LABEL[outcome], "p": round(p, 3), "base_rate": round(m["base_rate"], 3),
             "lift": round(p / max(m["base_rate"], 1e-9), 2), "auc": round(m["auc"], 3), "horizon_months": 12, "drivers": drivers,
             "terms": terms, "intercept": round(m["intercept"], 3), "logit": round(z, 3),
+            "size_base": round(size_base, 3) if size_base is not None else None, "size_lift": round(p / size_base, 2) if size_base else None,
+            "size_quartile": (sum(1 for c in (sb.get("cuts") or []) if float(feats.get("log_papers_total", 0)) > c) + 1) if sb.get("cuts") else None,
             "model": {"kind": "logistic regression", "train_years": model.get("train_years"), "test_year": model.get("test_year"),
                       "n_train": m.get("n_train"), "n_test": m.get("n_test"), "top_decile": round((m.get("deciles") or [{}])[0].get("rate", 0), 3)},
             "as_of": dt.date.today().isoformat()}

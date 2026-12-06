@@ -188,8 +188,15 @@ def main(path: str):
         for n, l in sorted(lifts.items(), key=lambda kv: -kv[1]["lift"]):
             print(f"   {n:<16} on {l['on']:.3f}  off {l['off']:.3f}  lift {l['lift']:.2f}x  (n_on {l['n_on']})")
         print("   coef:", {k: round(v, 3) for k, v in sorted(coef.items(), key=lambda kv: -abs(kv[1]))[:6]})
+        # Size bands: the outcome rate by quartile of total output on the test year. Size is most of the signal (size-only
+        # AUC 0.71 against 0.72 for everything, hire), so the page also shows the rate for groups THIS size, not just the
+        # overall base rate, or every prolific group reads as "high".
+        col = X[test][:, FEATURES.index("log_papers_total")]
+        cuts = np.quantile(col, [0.25, 0.5, 0.75]).tolist()
+        band = np.digitize(col, cuts)
+        rates = [float(y[test][band == k].mean()) if (band == k).any() else base for k in range(4)]
         model["outcomes"][o] = {"base_rate": base, "auc": a, "intercept": intercept, "coef": coef, "deciles": dec, "lift": lifts,
-                                "n_train": int(train.sum()), "n_test": int(test.sum())}
+                                "n_train": int(train.sum()), "n_test": int(test.sum()), "size_bands": {"cuts": cuts, "rates": rates}}
     Path(__file__).with_name("forecast_model.json").write_text(json.dumps(model, indent=1))
     print("\nwrote forecast_model.json")
 

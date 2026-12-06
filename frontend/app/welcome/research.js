@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import GlassSurface from "../glass/GlassSurface";
 import { figureFor } from "../figure";
 import { PERSONALITIES } from "../mii/personalities";
+import AgentHeads from "./agent-heads";
 
 // The SAME glass as the welcome cards and the chat box, sized to its column.
 const PANEL = { width: "100%", height: "auto", borderRadius: 22, brightness: 70, opacity: 0.9, blur: 9, displace: 0.4, distortionScale: -110 };
@@ -52,7 +53,7 @@ export default function Research({ payload, onStatus }) {
   const queue = useRef([]);                   // events waiting to be shown; see PACE
   const draining = useRef(false);
   const seq = useRef(0);                      // stable keys: a row keyed by its position remounts, and re-fades, on every event
-  const heads = useRef({});                   // agent -> its figure <img>, the dots' launch pads
+  const heads = useRef({});                   // agent -> its head anchor (<span>), the dots' launch pads and the live heads' frames
   const status = useRef(onStatus);
   status.current = onStatus;
 
@@ -194,7 +195,9 @@ export default function Research({ payload, onStatus }) {
       headRef={el => { if (el) heads.current[a.agent] = el; else delete heads.current[a.agent]; }} />
   );
 
+  const orderOf = n => (n % half) * 2 + (n < half ? 0 : 1); // top to bottom, alternating sides
   return (<>
+    {showAgents && <AgentHeads agents={agents} moods={mood} anchors={heads} orderOf={orderOf} />}
     <aside className={`research research--left${showAgents ? " research--agents" : " research--split"}`} aria-label="Research" data-phase={phase}>
       {showAgents ? agents.slice(0, half).map(panel) : (<>
         <Steps steps={steps} running={running} />
@@ -288,8 +291,8 @@ function Stats({ stats, elapsed, found, ranked, people = [], sent, agents, runni
  * One researcher agent: its corner of the field, what it has sent, its last tool calls. The figure's head
  * stands OUTSIDE the glass on the edge facing the user's figure, and changes face with the work:
  * thinking while it searches, happy at a find, idle in a quiet spell; never surprised or sad
- * empty, idle once done. The heads are pre-rendered stills of the same 3D figure in each AvatarStage
- * state (public/miis/<id>-<state>.png); ten live stages would be ten WebGL contexts.
+ * empty, idle once done. The head itself is LIVE, drawn by AgentHeads (one WebGL context for all ten) into
+ * the empty .agent-face-wrap anchor here; the anchor is also where a find's dot takes off from.
  */
 function AgentPanel({ agent, lines, sent, summary, mood, side, headRef }) {
   const who = PERSONALITIES[agent.agent % PERSONALITIES.length];
@@ -298,8 +301,8 @@ function AgentPanel({ agent, lines, sent, summary, mood, side, headRef }) {
   return (
     // --order staggers the arrival: faces pop in one by one, top to bottom, alternating sides; the glass follows
     // once the last face is in (welcome.css, .agent-face-wrap / .agent .panel).
-    <div className={`agent agent--${side}`} data-mood={mood} style={{ "--order": (agent.agent % 5) * 2 + (side === "right" ? 1 : 0) }}>
-      <span className="agent-face-wrap"><img key={mood} ref={headRef} src={`/miis/${who.id}-${mood}.png`} alt={`${who.name}, ${mood}`} width={88} height={88} className="agent-face" /></span>
+    <div className={`agent agent--${side}`} data-mood={mood}>
+      <span className="agent-face-wrap" ref={headRef} role="img" aria-label={`${who.name}, ${mood}`} />
       <GlassSurface {...PANEL} className="research-glass agent-glass">
         <div className="agent-body" data-done={!!summary}>
           <header className="agent-head">

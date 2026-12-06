@@ -12,7 +12,9 @@ import Orbit from "./orbit";
 
 export default function Atlas() {
   const router = useRouter();
-  const { session, profile, loading, error } = useSession("profile");
+  // No `require`: the atlas is open to visitors (Marc, 2026-12-06). The search and any researcher page work without an
+  // account; the orbit, run history and saved lists need a session, and the orbit needs a profile with an anchor.
+  const { session, profile, loading, error } = useSession();
   const userId = session?.user.id;
   const { run, checkpoint } = useRun(session);
   useEffect(() => { if (run && run.checkpoint !== "atlas") checkpoint("atlas", "/atlas"); }, [run?.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -40,12 +42,12 @@ export default function Atlas() {
     return () => { live = false; };
   }, [userId]);
 
-  // useSession is redirecting to /login or /welcome; render nothing user-specific until it settles.
-  if (!loading && !profile && error) return <p className="atlas-wait" role="alert">Your atlas could not be loaded. <a href="/atlas">Try again</a>.</p>;
-  if (loading || !profile) return <p className="atlas-wait" role="status">Loading your atlas…</p>;
+  if (loading) return <p className="atlas-wait" role="status">Loading the atlas…</p>;
+  if (session && !profile && error) return <p className="atlas-wait" role="alert">Your atlas could not be loaded. <a href="/atlas">Try again</a>.</p>;
 
   const people = saved?.filter(s => s.kind === "researcher") ?? [];
   const prospects = saved?.filter(s => s.kind === "prospect") ?? [];
+  const sourceId = profile ? profile.author_id || profile.anchor_author_id : null;
 
   return (
     <div className="atlas-page">
@@ -55,12 +57,15 @@ export default function Atlas() {
           placeholder="Search a researcher" onPick={r => router.push(`/r/${encodeURIComponent(r.author_id)}`)}
         />
         {anchorId && anchorName && <p className="atlas-via">via {anchorName}</p>}
-        <RunHistory session={session} name={profile.display_name} />
+        {session
+          ? <RunHistory session={session} name={profile?.display_name} />
+          : <p className="atlas-empty"><a href="/login">Log in</a> to see your own orbit, saved people and prospects. Searching needs no account.</p>}
+        {session && !profile && <p className="atlas-empty"><a href="/welcome">Finish your profile</a> to see your orbit.</p>}
       </section>
 
-      <Orbit sourceId={profile.author_id || profile.anchor_author_id} profile={profile} />
+      {sourceId && <Orbit sourceId={sourceId} profile={profile} />}
 
-      <section className="atlas-saved" aria-labelledby="atlas-saved-title">
+      {session && <section className="atlas-saved" aria-labelledby="atlas-saved-title">
         <h2 id="atlas-saved-title">Saved</h2>
         {savedError ? <p className="atlas-empty" role="status">{savedError}</p>
           : !saved ? <p className="atlas-empty" role="status">Loading…</p>
@@ -71,7 +76,7 @@ export default function Atlas() {
               <SavedList title="Prospects" rows={prospects} href={s => `/r/${encodeURIComponent(s.author_id)}/path`} more={<a href="/prospects">All prospects and signals</a>} />
             </div>
           )}
-      </section>
+      </section>}
     </div>
   );
 }

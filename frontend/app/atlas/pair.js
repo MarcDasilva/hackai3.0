@@ -20,11 +20,12 @@ const probability = hops => hops.reduce((p, h) => p * h.probability, 1);
 /**
  * /atlas: pick any two researchers and see the path between them. Two grey figures flank a die until both
  * are chosen; the search then rolls the die, and the figures take the two people's looks while the SAME 3D
- * map as the profile's connection view draws the route between them. A session is needed: the anonymous
- * role's 3 s statement timeout is too short for find_path.
+ * map as the profile's connection view draws the route between them. Open to visitors (Marc, 2026-12-06): the
+ * anonymous role's statement timeout was raised to 30 s in the database so find_path completes without a session;
+ * a session only adds the run history checkpoint.
  */
 export default function Pair() {
-  const { session } = useSession("session");
+  const { session } = useSession();
   const { run, checkpoint } = useRun(session);
   useEffect(() => { if (run && run.checkpoint !== "atlas") checkpoint("atlas", "/atlas"); }, [run?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const [a, setA] = useState(null), [b, setB] = useState(null);   // {author_id, name, institution}
@@ -34,7 +35,7 @@ export default function Pair() {
   const [tab, setTab] = useState(0);
 
   useEffect(() => {
-    if (!a || !b || !session) return;
+    if (!a || !b) return;
     if (a.author_id === b.author_id) { setPaths([]); setState("error"); setNote("Pick two different people."); return; }
     let live = true;
     const put = (i, entry) => live && setPaths(prev => { const next = prev.slice(); next[i] = entry; return next; });
@@ -53,7 +54,7 @@ export default function Pair() {
       setState("error");
     });
     return () => { live = false; };
-  }, [a, b, session]);
+  }, [a, b]);
 
   const kept = paths.map((p, i) => ({ p, i })).filter(({ p, i }) => i === 0 || !p.failed);
   const shown = state === "done" && kept.every(({ p }) => p.view) ? kept.slice().sort((x, y) => probability(y.p.view.hops) - probability(x.p.view.hops)) : kept;
@@ -144,7 +145,7 @@ export default function Pair() {
           <button type="button" className="pair-again" onClick={reset}>Try another pair</button>
         </p>
       )}
-      {!session && <p className="pair-note">Log in to search paths.</p>}
+      {!session && <p className="pair-note"><a href="/login">Log in</a> to keep your runs, matches and prospects.</p>}
       {expanded && views.length > 0 && (
         <PathModal title={`${a.name} to ${b.name}`} onClose={() => setExpanded(false)}>
           <PathMap views={views} sel={Math.min(sel, views.length - 1)} profile={asProfile} anchored={false} short={hopShort} Evidence={Evidence} spacious selfTag={false}

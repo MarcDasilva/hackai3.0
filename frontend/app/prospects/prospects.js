@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { useSession } from "../use-session";
 import { useRun } from "../runs";
@@ -178,6 +178,27 @@ export function Action({ a, className = "pr-action" }) {
  * its learned weight and what it added to or took from the odds, plus the model's provenance.
  */
 const SHORT = { hire: "hire", intake: "take on a student", collab: "start a collaboration" };
+/** What each parameter means, in the words the "i" shows. All are computed from the person's papers up to this year. */
+const HELP = {
+  log_papers_total: "Natural log of their papers since 2010, all author positions. The size of the operation. The single strongest term: bigger groups do more of everything, which is also why the dialog shows the rate for groups this size.",
+  last_share: "Share of this year's papers where they are last author, the PI position. High means a pure PI: more students, fewer established hires.",
+  hire_y: "First authors new to their papers this year who already had three or more papers elsewhere: established people they brought in. Hiring predicts hiring again.",
+  intake_y: "First authors new to their papers this year with at most two prior papers anywhere: students who joined.",
+  new_first_y: "All first authors new to their papers this year, students and established alike.",
+  departures_y: "First authors with two or more joint papers whose last one with them was last year: people who left, so there may be room.",
+  group: "Coauthors with two or more joint papers who published with them in the last two years: the active group.",
+  papers_y: "Their papers this year, all positions.",
+  growth: "Change in papers this year against last year, as a fraction of last year.",
+  career_age: "Years since their first paper in the window, which starts in 2010.",
+  new_topic: "1 if a primary topic this year never appeared in their earlier papers: a group moving into something new.",
+  moved: "1 if their last-author institution changed within the past three years. A move is the strongest single lift for every outcome.",
+  collab_y: "First joint papers this year with authors who had ten or more prior papers and were not first author: new established collaborators.",
+};
+const OUTPUT_HELP = {
+  hire: "The model's probability that, in the next twelve months, a first author new to their papers appears who already has an established record: the authorship trace of a postdoc or staff hire. It is a logistic regression over the parameters below, fit on the atlas and tested on a held-out year.",
+  intake: "The model's probability that, in the next twelve months, a first author new to their papers appears with little prior record: a student joining.",
+  collab: "The model's probability that, in the next twelve months, they publish a first joint paper with an established researcher who is not first author.",
+};
 
 export function Forecast({ f, className = "pr-forecast" }) {
   const [open, setOpen] = useState(false);
@@ -189,7 +210,7 @@ export function Forecast({ f, className = "pr-forecast" }) {
         <strong className="pr-forecast-pct">{pct}%</strong>
         <div className="pr-forecast-what">
           <span>chance they {SHORT[f.outcome] || f.label} in the next year</span>
-          <small>typical {base}% · {f.lift}×</small>
+          <small>typical {base}% · {f.lift}×{f.size_base != null && <> · groups this size {Math.round(f.size_base * 100)}% · {f.size_lift}×</>}</small>
         </div>
         <button type="button" className="pr-forecast-how" aria-expanded={open} onClick={() => setOpen(o => !o)}>How</button>
       </div>
@@ -225,18 +246,26 @@ export function CalcModal({ f, onClose }) {
   const pct = Math.round(f.p * 100), base = Math.round(f.base_rate * 100);
   const terms = f.terms || [];
   const span = Math.max(0.2, ...terms.map(t => Math.abs(t.effect)));
+  const [info, setInfo] = useState(null);   // which "i" is open: "output" or a feature name
+  const Info = ({ id }) => <button type="button" className="pr-i" aria-label="What is this" aria-expanded={info === id} onClick={() => setInfo(info === id ? null : id)}>i</button>;
   return (
-    <Sheet title={<>How <strong>{pct}%</strong> is calculated</>} onClose={onClose}>
+    <Sheet title={<>How <strong>{pct}%</strong> is calculated <Info id="output" /></>} onClose={onClose}>
+      {info === "output" && (
+        <p className="pr-i-card">{OUTPUT_HELP[f.outcome] || OUTPUT_HELP.collab} The overall rate on the test year was {base}%{f.size_base != null && <>; for groups this size (quartile {f.size_quartile} of 4 by total output) it was {Math.round(f.size_base * 100)}%, so against groups like theirs this is {f.size_lift}×</>}. AUC {f.auc}: the model ranks people usefully, it does not predict any one of them.</p>
+      )}
         <table className="pr-terms">
           <thead><tr><th>parameter</th><th>value</th><th>weight</th><th>effect on the odds</th></tr></thead>
           <tbody>
             {terms.map(t => (
-              <tr key={t.feature} data-sign={t.effect > 0 ? "up" : t.effect < 0 ? "down" : "zero"}>
-                <td>{t.text}</td>
-                <td>{Math.abs(t.value) >= 10 ? Math.round(t.value) : t.value}</td>
-                <td>{t.weight > 0 ? "+" : ""}{t.weight}</td>
-                <td><span className="pr-term-bar"><i style={{ width: `${Math.min(100, Math.abs(t.effect) / span * 100)}%` }} /></span>{t.effect > 0 ? "+" : ""}{t.effect}</td>
-              </tr>
+              <Fragment key={t.feature}>
+                <tr data-sign={t.effect > 0 ? "up" : t.effect < 0 ? "down" : "zero"}>
+                  <td>{t.text} <Info id={t.feature} /></td>
+                  <td>{Math.abs(t.value) >= 10 ? Math.round(t.value) : t.value}</td>
+                  <td>{t.weight > 0 ? "+" : ""}{t.weight}</td>
+                  <td><span className="pr-term-bar"><i style={{ width: `${Math.min(100, Math.abs(t.effect) / span * 100)}%` }} /></span>{t.effect > 0 ? "+" : ""}{t.effect}</td>
+                </tr>
+                {info === t.feature && <tr className="pr-i-row"><td colSpan={4}><p className="pr-i-card">{HELP[t.feature] || t.text}</p></td></tr>}
+              </Fragment>
             ))}
             <tr className="pr-terms-sum"><td>intercept</td><td /><td /><td>{f.intercept}</td></tr>
             <tr className="pr-terms-sum"><td>log-odds</td><td /><td /><td><strong>{f.logit}</strong> → <strong>{pct}%</strong></td></tr>

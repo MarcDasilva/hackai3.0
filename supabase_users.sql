@@ -899,3 +899,6 @@ create or replace view institution_counts with (security_invoker = true) as
   where r.institution_id is not null and not r.hidden
   group by r.institution_id, i.city, i.country;
 grant select on institution_counts to anon, authenticated;
+
+-- 2026-12-06: /atlas and /graph are open to visitors; the pair finder's find_path needs more than the anon default of 3 s.
+alter role anon set statement_timeout = '30s';

@@ -144,7 +144,7 @@
 .connector-input input { font: 400 15px var(--body); color: var(--ink); background: transparent; border: 0; border-bottom: 1px solid #a8afa3; padding: 8px 0; outline: 0; min-width: 0; }
 .connector-input input:focus { border-bottom-color: var(--orange); }
 @media (prefers-reduced-motion: reduce) {
-  .agent-face-wrap, .agent .agent-glass { animation: none; } .connector { transition: none; } }
+  .agent .agent-glass { animation: none; } .connector { transition: none; } }
 
 /* Chat phase: the side cards go, the centre column takes the width, the figure's bubble label rides the canvas. */
 .welcome-scene--chat { grid-template-columns: 1fr; justify-items: center; }
@@ -335,24 +335,17 @@
 .research--agents { gap: 8px; overflow: visible; }
 /* The head stands half outside the glass on the inner edge, so the glass leaves it room on that side. */
 .agent { position: relative; }
-/* Arrival: each face pops in on its own beat (--order x 130 ms, ten faces in ~1.3 s), then every panel's glass fades in
-   together once the last face has landed. The wrap owns the pop so the face's mood nod (on the img) stays separate. */
-.agent-face-wrap { position: absolute; top: 50%; width: 88px; height: 88px; z-index: 2; pointer-events: none; animation: face-pop .45s cubic-bezier(.34, 1.56, .64, 1) both; animation-delay: calc(var(--order, 0) * 130ms); }
+/* Arrival: the heads pop in one by one (agent-heads.js, 130 ms apart), then every panel's glass fades in together
+   once the last head has landed. The wrap is only the anchor the live head is drawn into. */
+.agent-face-wrap { position: absolute; top: 50%; width: 88px; height: 88px; margin-top: -44px; z-index: 2; pointer-events: none; }
 .agent--left .agent-face-wrap { right: -44px; }
 .agent--right .agent-face-wrap { left: -44px; }
-@keyframes face-pop { from { opacity: 0; transform: translateY(-50%) scale(.3); } to { opacity: 1; transform: translateY(-50%) scale(1); } }
 /* .agent-glass, not .panel: the agent surfaces carry research-glass/agent-glass, so a .panel rule matched nothing and
    the glass simply appeared with the first face. */
-.agent .agent-glass { animation: glass-in .6s ease both; animation-delay: 1.45s; } /* after the tenth face (9 x 130 ms + its pop) */
+.agent .agent-glass { animation: glass-in .6s ease both; animation-delay: 1.45s; } /* after the tenth head (9 x 130 ms + its pop) */
 @keyframes glass-in { from { opacity: 0; } }
-.agent-face { position: absolute; inset: 0; width: 88px; height: 88px; filter: drop-shadow(0 6px 10px rgb(36 41 34 / .18)); transition: transform .25s cubic-bezier(.34, 1.56, .64, 1); }
-.agent[data-mood="happy"] .agent-face { transform: translateY(-6%) scale(1.06); }
-.agent[data-mood="thinking"] .agent-face { transform: translateY(-2%) rotate(-4deg); }
-/* Each change of feeling is a small nod: the head is re-mounted on mood (key) so the animation runs every time. */
-@media (prefers-reduced-motion: no-preference) { .agent-face { animation: agent-nod .38s cubic-bezier(.34, 1.56, .64, 1) both; } }
-@keyframes agent-nod { from { opacity: .4; transform: translateY(4%) scale(.92); } to { opacity: 1; } } /* the wrap centres the face now; the nod is a small dip */
-.agent[data-mood="sad"] .agent-face { transform: translateY(6%) scale(.97); }
-.agent[data-mood="thinking"] .agent-face { animation: agent-think 2.4s ease-in-out infinite; }
+/* One canvas over the whole page for all ten heads; above the glass (2), under the flying dots (30). */
+.agent-heads { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 5; pointer-events: none; }
 .research--left .agent-glass, .research--right .agent-glass { width: calc(100% - 44px) !important; }
 .agent--right .agent-glass { margin-left: 44px; }
 .agent-body { display: grid; gap: 4px; }
@@ -360,7 +353,6 @@
 .agent-head img { width: 30px; height: 30px; border-radius: 50%; background: rgb(36 41 34 / .06); }
 .agent-head strong { display: block; font: 500 13.5px/1.2 var(--body); color: var(--ink); }
 .agent-head small { display: block; font: 400 11px/1.4 var(--mono); letter-spacing: .04em; color: var(--muted); }
-@keyframes agent-think { 50% { transform: translateY(calc(-50% - 3px)) rotate(-4deg); } }
 .agent-trace { margin: 0; padding: 0; list-style: none; display: grid; gap: 1px; align-content: end; height: calc(4 * 16px); overflow: hidden; }
 .trace { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 7px; align-items: baseline; font: 400 11px/16px var(--body); color: var(--ink); animation: step-in .3s ease-out both; }
 .trace code { font: 400 10px/16px var(--mono); color: var(--orange); }
@@ -372,4 +364,4 @@
 .agent-body[data-done="true"] .agent-summary { color: var(--ink); }
 /* The find flying home: a small warm dot on the page layer, animated by research.js with the Web Animations API. */
 .research-dot { position: fixed; z-index: 30; width: 9px; height: 9px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 3px rgb(220 85 43 / .18), 0 0 14px rgb(220 85 43 / .55); pointer-events: none; will-change: transform, opacity; }
-@media (prefers-reduced-motion: reduce) { .agent-face, .trace { animation: none; transition: none; } }
+@media (prefers-reduced-motion: reduce) { .trace { animation: none; transition: none; } }

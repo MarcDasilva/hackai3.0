@@ -159,3 +159,11 @@ a.cal:hover { transform: translateY(-2px); box-shadow: 0 6px 14px rgb(36 41 34 /
 .cal-meta { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
 .cal-note { margin: 3px 0 0; font-size: 12px; line-height: 1.45; color: var(--muted); }
 .pr-meet h4 { display: none; }
+
+/* The "i": a small ring that opens a plain-words card under the row, or under the title for the output itself. */
+.pr-i { display: inline-grid; place-items: center; width: 16px; height: 16px; margin-left: 6px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: none; cursor: pointer; font: 500 10px/1 var(--display); color: var(--muted); vertical-align: 2px; transition: color .2s, border-color .2s, background .2s; }
+.pr-i:hover, .pr-i[aria-expanded="true"] { color: var(--paper); background: var(--ink); border-color: var(--ink); }
+.pr-i-card { margin: 8px 0 4px; padding: 10px 12px; border-radius: 10px; background: rgb(36 41 34 / .05); font: 400 13px/1.5 var(--body); color: var(--ink); }
+.pr-i-row td { padding: 0 0 6px !important; border-bottom: 0 !important; }
+.pr-terms .pr-i-row td { white-space: normal; }   /* the card spans the row; the last column's nowrap must not apply */
+.pr-terms .pr-i-row .pr-i-card { margin: 4px 0 8px; }
