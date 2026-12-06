@@ -116,105 +116,121 @@ export default function Matches() {
     );
   }
 
-  const others = picked ? people.filter(p => p.author_id !== picked) : people;
+  // One figure slot, rendered in the row before a pick and in either column after it. Re-parenting is fine for the
+  // slide: the FLIP above keys by author id, and the ref callbacks run before the layout effect measures.
+  const slot = (p, i) => {
+    const isPicked = p.author_id === picked;
+    return (
+      <li key={p.author_id} ref={el => (el ? slots.current.set(p.author_id, el) : slots.current.delete(p.author_id))}
+        className={`mt-slot${isPicked ? " mt-slot--picked" : ""}`} style={{ "--i": i }}>
+        <button type="button" className="mt-figure" aria-pressed={isPicked} onClick={() => pick(p.author_id)}>
+          <span className="mt-still" data-alive={isPicked && alive ? "" : undefined}>
+            <img src={`/miis/${figureFor(p.author_id)}-full.png`} alt="" />
+            {isPicked && alive && <span className="mt-live"><AvatarStage figure={figureFor(p.author_id)} state="idle" /></span>}
+          </span>
+          <span className="mt-name"><b>{p.rank}</b> {p.name}</span>
+          <span className="mt-inst">{p.profile?.institution}</span>
+        </button>
+      </li>
+    );
+  };
+  const agent = (
+    <div className="mt-agent" aria-hidden="true" ref={el => (el ? slots.current.set("agent", el) : slots.current.delete("agent"))}>
+      <AvatarStage figure={profile.figure} state={picked ? "happy" : "idle"} far say={picked ? `Here is how you reach ${first(chosen.name)}.` : "Your matches."} />
+    </div>
+  );
+  const head = (
+    <header className="mt-head">
+      <h1 id="mt-title">{picked ? chosen.name : "Your matches"}</h1>
+      <p className="mt-sub">{picked
+        ? <>{chosen.profile?.institution}{chosen.path ? <> · {chosen.path.length - 1} degree{chosen.path.length === 2 ? "" : "s"} of separation</> : null}</>
+        : <>The {people.length} researchers who fit you best. Pick one to see how you reach them and when.</>}</p>
+    </header>
+  );
+
   return (
     <section className={`mt-page${picked ? " mt-picked" : ""}`} aria-labelledby="mt-title">
-      {/* The user's own figure, the one that ran the search, presents the row and then the pick. */}
-      <div className="mt-agent" aria-hidden="true">
-        <AvatarStage figure={profile.figure} state={picked ? "happy" : "idle"} far say={picked ? `Here is how you reach ${first(chosen.name)}.` : "Your matches."} />
-      </div>
-      <header className="mt-head">
-        <h1 id="mt-title">{picked ? chosen.name : "Your matches"}</h1>
-        <p className="mt-sub">{picked
-          ? <>{chosen.profile?.institution}{chosen.path ? <> · {chosen.path.length - 1} degree{chosen.path.length === 2 ? "" : "s"} of separation</> : null}</>
-          : <>The {people.length} researchers who fit you best. Pick one to see how you reach them and when.</>}</p>
-      </header>
-
       {error && <p className="mt-error" role="alert">{error}</p>}
 
-      <div className="mt-stage">
-        <ol className="mt-row" aria-label="Your matches">
-          {people.map((p, i) => {
-            const isPicked = p.author_id === picked;
-            return (
-              <li key={p.author_id} ref={el => (el ? slots.current.set(p.author_id, el) : slots.current.delete(p.author_id))}
-                className={`mt-slot${isPicked ? " mt-slot--picked" : ""}`} style={{ "--i": i, order: isPicked ? -1 : i }}>
-                <button type="button" className="mt-figure" aria-pressed={isPicked} onClick={() => pick(p.author_id)}>
-                  <span className="mt-still" data-alive={isPicked && alive ? "" : undefined}>
-                    <img src={`/miis/${figureFor(p.author_id)}-full.png`} alt="" />
-                    {isPicked && alive && <span className="mt-live"><AvatarStage figure={figureFor(p.author_id)} state="idle" /></span>}
-                  </span>
-                  <span className="mt-name"><b>{p.rank}</b> {p.name}</span>
-                  <span className="mt-inst">{p.profile?.institution}</span>
-                </button>
-              </li>
-            );
-          })}
-        </ol>
+      {!picked ? (
+        <>
+          {agent}
+          {head}
+          <ol className="mt-row" aria-label="Your matches">{people.map(slot)}</ol>
+        </>
+      ) : (
+        <div className="mt-stage">
+          {/* Left third: the user's figure over the other four. Right: the picked figure over the heading and details. */}
+          <aside className="mt-left">
+            {agent}
+            <ol className="mt-others" aria-label="Your other matches">{people.map((p, i) => (p.author_id === picked ? null : slot(p, i)))}</ol>
+          </aside>
+          <div className="mt-right">
+            <ol className="mt-top" aria-label="Picked match">{slot(chosen, 0)}</ol>
+            {head}
+            <article className="mt-detail" key={chosen.author_id}>
+              <section className="mt-band mt-profile">
+                <h2>Who they are</h2>
+                <p className="mt-summary">{chosen.profile?.summary || `${chosen.name}, ${chosen.profile?.institution || "institution unknown"}.`}</p>
+                {chosen.profile?.topics?.length > 0 && <p className="mt-topics">{chosen.profile.topics.slice(0, 4).join(" · ")}</p>}
+                <p className="mt-links"><a href={`/r/${encodeURIComponent(chosen.author_id)}`}>Full profile</a>{chosen.profile?.homepage && <> · <a href={chosen.profile.homepage} target="_blank" rel="noreferrer">Homepage ↗</a></>}</p>
+              </section>
 
-        {chosen && (
-          <article className="mt-detail" key={chosen.author_id}>
-            <section className="mt-band mt-profile">
-              <h2>Who they are</h2>
-              <p className="mt-summary">{chosen.profile?.summary || `${chosen.name}, ${chosen.profile?.institution || "institution unknown"}.`}</p>
-              {chosen.profile?.topics?.length > 0 && <p className="mt-topics">{chosen.profile.topics.slice(0, 4).join(" · ")}</p>}
-              <p className="mt-links"><a href={`/r/${encodeURIComponent(chosen.author_id)}`}>Full profile</a>{chosen.profile?.homepage && <> · <a href={chosen.profile.homepage} target="_blank" rel="noreferrer">Homepage ↗</a></>}</p>
-            </section>
-
-            <section className="mt-band">
-              <h2>How you reach them</h2>
-              {chosen.path ? (
-                <>
-                  <ol className="mt-chain">
-                    {chosen.path.map((row, i) => (
-                      <li key={row.author_id} style={{ "--i": i }}>
-                        {i > 0 && <span className="mt-hop">{hopLabel(row)} · {pct(Number(row.probability))}</span>}
-                        <span className="mt-node">
-                          <Figure id={i === 0 ? profile.figure : figureFor(row.author_id)} size={i === 0 || i === chosen.path.length - 1 ? 40 : 32} />
-                          <span>
-                            <strong>{i === 0 ? profile.display_name : row.name || row.author_id}</strong>{i === 0 && <em> you</em>}
-                            <small>{i === 0 ? profile.institution : row.institution}</small>
-                          </span>
-                        </span>
-                      </li>
-                    ))}
-                  </ol>
-                  <p className="mt-chance">Overall chance <strong>{pct(Number(chosen.path_p))}</strong> · <a href={`/r/${encodeURIComponent(chosen.author_id)}/path`}>Alternatives and evidence</a></p>
-                </>
-              ) : (
-                <p className="mt-quiet">No route within four steps yet. <a href={`/r/${encodeURIComponent(chosen.author_id)}/path`}>Search further</a></p>
-              )}
-            </section>
-
-            <section className="mt-band mt-prospecting" data-level={view?.level}>
-              <h2>When to approach</h2>
-              <p className="mt-verdict">{{ now: "Approach now", soon: "Approach soon", wait: "Not yet", hold: "Hold off" }[view.level]}</p>
-              {view.reasons.length ? (
-                <ul className="mt-reasons">
-                  {view.reasons.map(s => (
-                    <li key={s.kind + s.key} data-neg={s.value < 0 ? "" : undefined}>
-                      {s.source_url ? <a href={s.source_url} target="_blank" rel="noreferrer">{s.title}</a> : s.title}
-                      {s.inferred && <em> · inferred</em>}
-                    </li>
-                  ))}
-                </ul>
-              ) : <p className="mt-quiet">Nothing has moved for them yet. Watching them is how you hear first.</p>}
-              <div className="mt-actions">
-                {prospect ? (
+              <section className="mt-band">
+                <h2>How you reach them</h2>
+                {chosen.path ? (
                   <>
-                    <label className="mt-status">Watching since {new Date(prospect.added_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })} ·
-                      <select value={prospect.status} onChange={e => changeStatus(e.target.value)}>{STATUSES.map(s => <option key={s} value={s}>{s}</option>)}</select>
-                    </label>
-                    <a className="mt-link" href="/prospects">All prospects</a>
+                    <ol className="mt-chain">
+                      {chosen.path.map((row, i) => (
+                        <li key={row.author_id} style={{ "--i": i }}>
+                          {i > 0 && <span className="mt-hop">{hopLabel(row)} · {pct(Number(row.probability))}</span>}
+                          <span className="mt-node">
+                            <Figure id={i === 0 ? profile.figure : figureFor(row.author_id)} size={i === 0 || i === chosen.path.length - 1 ? 40 : 32} />
+                            <span>
+                              <strong>{i === 0 ? profile.display_name : row.name || row.author_id}</strong>{i === 0 && <em> you</em>}
+                              <small>{i === 0 ? profile.institution : row.institution}</small>
+                            </span>
+                          </span>
+                        </li>
+                      ))}
+                    </ol>
+                    <p className="mt-chance">Overall chance <strong>{pct(Number(chosen.path_p))}</strong> · <a href={`/r/${encodeURIComponent(chosen.author_id)}/path`}>Alternatives and evidence</a></p>
                   </>
                 ) : (
-                  <button type="button" className="mt-watch" onClick={watch}>Watch {first(chosen.name)} for the right moment</button>
+                  <p className="mt-quiet">No route within four steps yet. <a href={`/r/${encodeURIComponent(chosen.author_id)}/path`}>Search further</a></p>
                 )}
-              </div>
-            </section>
-          </article>
-        )}
-      </div>
+              </section>
+
+              <section className="mt-band mt-prospecting" data-level={view?.level}>
+                <h2>When to approach</h2>
+                <p className="mt-verdict">{{ now: "Approach now", soon: "Approach soon", wait: "Not yet", hold: "Hold off" }[view.level]}</p>
+                {view.reasons.length ? (
+                  <ul className="mt-reasons">
+                    {view.reasons.map(s => (
+                      <li key={s.kind + s.key} data-neg={s.value < 0 ? "" : undefined}>
+                        {s.source_url ? <a href={s.source_url} target="_blank" rel="noreferrer">{s.title}</a> : s.title}
+                        {s.inferred && <em> · inferred</em>}
+                      </li>
+                    ))}
+                  </ul>
+                ) : <p className="mt-quiet">Nothing has moved for them yet. Watching them is how you hear first.</p>}
+                <div className="mt-actions">
+                  {prospect ? (
+                    <>
+                      <label className="mt-status">Watching since {new Date(prospect.added_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })} ·
+                        <select value={prospect.status} onChange={e => changeStatus(e.target.value)}>{STATUSES.map(s => <option key={s} value={s}>{s}</option>)}</select>
+                      </label>
+                      <a className="mt-link" href="/prospects">All prospects</a>
+                    </>
+                  ) : (
+                    <button type="button" className="mt-watch" onClick={watch}>Watch {first(chosen.name)} for the right moment</button>
+                  )}
+                </div>
+              </section>
+            </article>
+          </div>
+        </div>
+      )}
 
       <footer className="mt-foot">
         <a href="/prospects">Prospects</a> · <a href="/atlas">Atlas</a>

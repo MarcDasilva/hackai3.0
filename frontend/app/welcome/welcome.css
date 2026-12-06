@@ -54,7 +54,7 @@
 .welcome-attach-row { display: grid; grid-template-columns: 1fr 32px; gap: 6px; align-items: end; }
 .welcome-attach { position: relative; display: grid; place-items: center; width: 32px; height: 32px; margin-bottom: 4px; border-radius: 10px; color: var(--muted); cursor: pointer; transition: background .15s, color .15s; }
 .welcome-attach:hover, .welcome-attach:has(input:focus-visible) { background: rgb(36 41 34 / .07); color: var(--ink); }
-.welcome-attach input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.welcome-attach input { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); opacity: 0; white-space: nowrap; }
 .welcome-attach svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; pointer-events: none; }
 .welcome-attach i { position: absolute; right: -2px; top: -2px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--orange); color: var(--paper); font: 500 10px/16px var(--mono); font-style: normal; text-align: center; pointer-events: none; }
 .welcome-field input:focus, .welcome-field select:focus, .welcome-field textarea:focus { border-bottom-color: var(--orange); }

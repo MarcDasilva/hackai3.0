@@ -1,8 +1,20 @@
-/* /matches — five figures in a row; the picked one slides left, comes alive, and the detail arrives beside it.
-   Orange marks ONLY the picked name, the verdict word and the watch button. */
-.mt-page { width: min(100%, 1040px); margin: 0 auto; padding: clamp(28px, 6vh, 72px) 0 96px; }
-/* The user's figure, speaking, above everything; far dollies the camera back so the bubble fits. Bubble rules mirror welcome.css. */
-.mt-agent { position: relative; width: min(100%, 360px); aspect-ratio: 1; margin: -40px auto 0; }
+/* /matches — ONE grid. Before a pick: the user's figure, the heading, then five full-body figures in a row.
+   After: left third = the user's figure over the other four; right two thirds = the picked figure, the heading,
+   the details. Orange marks ONLY the picked name, the verdict word and the watch button. */
+.mt-page { width: min(100%, 1080px); margin: 0 auto; padding: clamp(20px, 4vh, 48px) 0 96px; }
+.mt-error { margin: 0 0 18px; color: var(--orange); font-size: 14px; }
+.mt-empty h1 { font: 500 clamp(40px, 5.4vw, 68px)/.98 var(--display); letter-spacing: -.06em; }
+.mt-empty p { color: var(--muted); }
+
+/* Picked: left third, right two thirds. */
+.mt-stage { display: grid; grid-template-columns: 1fr 2fr; column-gap: clamp(24px, 4vw, 56px); align-items: start; }
+@media (max-width: 760px) { .mt-stage { grid-template-columns: 1fr; } }
+.mt-left { display: grid; gap: 8px; }
+.mt-right { display: grid; }
+
+/* The user's figure, speaking. far dollies the camera back so the bubble fits. Bubble rules mirror welcome.css. */
+.mt-agent { position: relative; width: min(100%, 360px); aspect-ratio: 1; margin: -30px auto 0; }
+.mt-picked .mt-agent { width: 100%; max-width: 320px; margin: 0; }
 .mt-agent .figure-wrap { position: absolute; inset: 0; }
 .mt-agent .figure-stage { display: block; width: 100%; height: 100%; }
 .mt-agent .figure-bubble { position: absolute; left: 50%; top: 20%; transform: translate(-50%, -50%); pointer-events: none; transform-style: preserve-3d; will-change: transform, left, top; }
@@ -10,21 +22,15 @@
 .mt-agent .figure-bubble .glass-surface__content { padding: 14px 18px; }
 .mt-agent .figure-bubble p { margin: 0; font: 400 14px/1.4 var(--body); color: var(--ink); text-align: center; }
 @keyframes mt-bubble { from { transform: scale(0); } to { transform: none; } }
-.mt-head { text-align: center; }
-.mt-picked .mt-head { text-align: left; }
-.mt-head h1 { margin: 0 0 8px; font: 500 clamp(40px, 5.4vw, 68px)/.98 var(--display); letter-spacing: -.06em; text-wrap: balance; transition: font-size .5s cubic-bezier(.2,.7,.2,1); }
+
+.mt-head { text-align: center; margin: 0 0 30px; }
+.mt-picked .mt-head { text-align: left; margin: 6px 0 10px; }
+.mt-head h1 { margin: 0 0 8px; font: 500 clamp(40px, 5.4vw, 68px)/.98 var(--display); letter-spacing: -.06em; text-wrap: balance; }
 .mt-picked .mt-head h1 { font-size: clamp(30px, 3.6vw, 44px); }
-.mt-sub { margin: 0 0 34px; font-size: 15px; color: var(--muted); line-height: 1.5; }
-.mt-error { margin: 0 0 18px; color: var(--orange); font-size: 14px; }
-.mt-empty p { color: var(--muted); }
+.mt-sub { margin: 0; font-size: 15px; color: var(--muted); line-height: 1.5; }
 
-.mt-stage { display: grid; grid-template-columns: 1fr; gap: 36px; align-items: start; }
-.mt-picked .mt-stage { grid-template-columns: 220px 1fr; }
-@media (max-width: 760px) { .mt-picked .mt-stage { grid-template-columns: 1fr; } }
-
-/* The row: equal columns; once picked it becomes a column with the picked figure large and the rest small. */
 .mt-row { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 18px; }
-.mt-picked .mt-row { grid-template-columns: 1fr; gap: 10px; }
+.mt-others, .mt-top { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .mt-slot { min-width: 0; }
 @media (prefers-reduced-motion: no-preference) {
   .mt-slot { animation: mt-rise .6s cubic-bezier(.2,.7,.2,1) both; animation-delay: calc(var(--i) * 70ms); }
@@ -43,24 +49,24 @@
 .mt-live { position: absolute; inset: -8% -10% -4%; pointer-events: none; }
 .mt-live .figure-wrap { position: absolute; inset: 0; } /* without this the wrap collapses to the canvas's default 150px */
 .mt-live .figure-stage { display: block; width: 100%; height: 100%; }
-.mt-live canvas { width: 100% !important; height: 100% !important; }
 .mt-name { font: 500 16px/1.2 var(--display); letter-spacing: -.02em; }
 .mt-name b { margin-right: 4px; font-weight: 500; color: var(--muted); }
 .mt-figure[aria-pressed="true"] .mt-name { color: var(--orange); }
 .mt-inst { font-size: 12px; color: var(--muted); line-height: 1.3; }
 
-/* Picked: the others shrink to a strip of small heads below the live one. */
-.mt-picked .mt-slot:not(.mt-slot--picked) .mt-figure { grid-template-columns: 44px 1fr; justify-items: start; text-align: left; gap: 2px 12px; padding: 6px 8px; border-radius: 12px; }
-.mt-picked .mt-slot:not(.mt-slot--picked) .mt-still { grid-row: 1 / span 2; width: 44px; }
+/* Picked: the others become a list of small figures under the user's; the picked one stands large, unlabeled
+   (its name is the heading right below). */
+.mt-picked .mt-slot:not(.mt-slot--picked) .mt-figure { grid-template-columns: 48px 1fr; justify-items: start; text-align: left; gap: 2px 12px; padding: 6px 8px; border-radius: 12px; }
+.mt-picked .mt-slot:not(.mt-slot--picked) .mt-still { grid-row: 1 / span 2; width: 48px; }
 .mt-picked .mt-slot:not(.mt-slot--picked) .mt-name { font-size: 14px; }
 .mt-picked .mt-slot:not(.mt-slot--picked) .mt-inst { display: none; }
-/* avatar-stage.js frames the figure for a SQUARE: it stands in the middle with empty edges. */
-.mt-slot--picked .mt-still { max-width: 220px; }
-.mt-slot--picked .mt-figure { cursor: default; }
+.mt-slot--picked .mt-figure { justify-items: start; padding: 0 0 6px; cursor: default; }
 .mt-slot--picked .mt-figure:hover { background: transparent; }
+.mt-slot--picked .mt-still { max-width: 240px; }
+.mt-slot--picked .mt-name, .mt-slot--picked .mt-inst { display: none; }
 
-/* Detail: three bands, entering staggered. */
-.mt-detail { display: grid; gap: 0; }
+/* Detail: three bands under the heading, entering staggered. */
+.mt-detail { display: grid; }
 @media (prefers-reduced-motion: no-preference) {
   .mt-band { animation: mt-rise .55s cubic-bezier(.2,.7,.2,1) both; }
   .mt-band:nth-child(2) { animation-delay: .12s; }

@@ -8,7 +8,7 @@ import { resolveFigure } from "../../../mii/personalities";
 import { figureFor } from "../../../figure";
 
 const FELT = FINISHES.find(f => f.id === "felt");
-const INK = "#242922", MUTED = "#596157", LINE = "#d2d6cc", ORANGE = "#dc552b", GROUND = "#f4f0e8";
+const INK = "#242922", MUTED = "#596157", ORANGE = "#dc552b";
 const FIG = 0.16;            // figure scale: a 5.2-unit figure stands about 0.83 units tall on the map
 const GROW = 1.6, SHRINK = 0.84; // hovered figure vs the rest
 
@@ -26,7 +26,7 @@ function layout(n) {
 }
 
 /**
- * The route as a map: a felt ground, the hops as a jagged track laid over it, a dot per person with their
+ * The route as a map on the page itself: the hops as a dotted track over rolling (invisible) ground, a dot per person with their
  * figure standing on it. Hovering (or focusing the name) grows that figure and shrinks the rest; clicking a
  * figure opens the profile. Names and hop labels are HTML, pinned to projected points every frame, so they
  * stay selectable and the evidence card under a hop is reachable by keyboard. Under 640px the page draws the
@@ -54,29 +54,28 @@ export default function PathMap({ view, profile, anchored, short, Evidence }) {
     Object.assign(key.shadow.camera, { left: -16, right: 16, top: 10, bottom: -10, near: 1, far: 40 }); key.shadow.camera.updateProjectionMatrix();
     sc.add(key);
 
-    // Ground: a low-poly slab with its grid showing faintly, the map's own paper.
-    const geo = new T.PlaneGeometry(30, 16, 90, 48); geo.rotateX(-Math.PI / 2);
+    // No ground of its own: the page's paper is the map. The rolling surface still exists, but only to catch
+    // shadows, so the figures sit ON the page rather than float over it.
+    const geo = new T.PlaneGeometry(34, 30, 68, 60); geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) pos.setY(i, height(pos.getX(i), pos.getZ(i)));
     geo.computeVertexNormals();
-    const ground = new T.Mesh(geo, new T.MeshStandardMaterial({ color: GROUND, roughness: 1, flatShading: true }));
+    const ground = new T.Mesh(geo, new T.ShadowMaterial({ opacity: 0.16 }));
     ground.receiveShadow = true; sc.add(ground);
-    const grid = new T.Mesh(geo, new T.MeshBasicMaterial({ color: LINE, wireframe: true, transparent: true, opacity: 0.35 }));
-    grid.position.y = 0.004; sc.add(grid);
 
     const pts = layout(nodes.length);
     const ink = new T.MeshStandardMaterial({ color: INK, roughness: 0.8 }), faint = new T.MeshStandardMaterial({ color: MUTED, roughness: 0.8 });
-    // Track: each hop is a straight run sampled onto the ground so it climbs and dips with it.
+    // Track: a dotted line, one bead every 0.2 units along each straight hop, each bead sitting on the surface.
+    const bead = new T.SphereGeometry(1, 10, 8), m4 = new T.Matrix4();
     hops.forEach((hop, i) => {
-      const a = pts[i], b = pts[i + 1], path = new T.CurvePath();
-      let prev = a.clone(); prev.y += 0.045;
-      for (let k = 1; k <= 28; k++) {
-        const p = a.clone().lerp(b, k / 28); p.y = height(p.x, p.z) + 0.045;
-        path.add(new T.LineCurve3(prev, p)); prev = p;
+      const a = pts[i], b = pts[i + 1], weak = hop.type !== "coauthor" && hop.type !== "photo";
+      const n = Math.max(2, Math.round(a.distanceTo(b) / 0.2)), r = weak ? 0.028 : 0.04;
+      const line = new T.InstancedMesh(bead, weak ? faint : ink, n - 1);
+      for (let k = 1; k < n; k++) {
+        const q = a.clone().lerp(b, k / n); q.y = height(q.x, q.z) + r;
+        line.setMatrixAt(k - 1, m4.makeScale(r, r, r).setPosition(q));
       }
-      const weak = hop.type !== "coauthor" && hop.type !== "photo";
-      const tube = new T.Mesh(new T.TubeGeometry(path, 56, weak ? 0.022 : 0.034, 8, false), weak ? faint : ink);
-      tube.castShadow = true; sc.add(tube);
+      line.castShadow = true; sc.add(line);
     });
     // Dots and figures. Every mesh of a figure carries its index so one raycast finds the person.
     const figs = pts.map((p, i) => {
@@ -129,9 +128,9 @@ export default function PathMap({ view, profile, anchored, short, Evidence }) {
       const now = performance.now(), dt = Math.min((now - last) / 1000, 0.05), t = now / 1000; last = now;
       // Camera: front and above, a slow drift plus a touch of pointer parallax; both off under reduced motion.
       const d = cam.userData.dist || 12, sway = still ? 0 : 1;
-      // About 46 degrees above the ground, so the track reads as a map and the figures still show their faces.
+      // About 30 degrees above the ground: low enough to meet the figures' faces, high enough to see the track bend.
       const ax = (Math.sin(t * 0.13) * 0.06 + aim.x * 0.05) * sway, ay = (aim.y * 0.03) * sway;
-      cam.position.set(Math.sin(ax) * d, d * (0.72 + ay), Math.cos(ax) * d * 0.7);
+      cam.position.set(Math.sin(ax) * d, d * (0.5 + ay), Math.cos(ax) * d * 0.87);
       cam.lookAt(0, 0, 0.6);
       figs.forEach((f, i) => {
         // Entrance: each figure springs up in turn. Then: the hovered one grows, the rest step back.

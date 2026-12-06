@@ -93,7 +93,7 @@
 .map-name small:empty { display: none; }
 .map-name:hover b, .map-name:focus-visible b, .map-name.is-hot b { text-decoration: underline; text-underline-offset: 3px; }
 .map-stub b { color: var(--muted); }
-.map-hop { position: absolute; display: grid; justify-items: center; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--paper) 82%, transparent); will-change: left, top; }
+.map-hop { position: absolute; display: grid; justify-items: center; will-change: left, top; }
 .map-hop .chain-label { position: static; font-size: 12px; }
 .map-hop .chain-evidence { top: calc(100% + 8px); width: 250px; }
 .map-hop:hover .chain-evidence, .map-hop:focus-within .chain-evidence { opacity: 1; pointer-events: auto; }

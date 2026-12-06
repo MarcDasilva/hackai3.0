@@ -8,6 +8,10 @@ import { PERSONALITIES } from "../mii/personalities";
 // The SAME glass as the welcome cards and the chat box, sized to its column.
 const PANEL = { width: "100%", height: "auto", borderRadius: 22, brightness: 70, opacity: 0.9, blur: 9, displace: 0.4, distortionScale: -110 };
 const TRACE_LINES = 4;
+// The pipeline searches, judges and sends twenty people in about two seconds; shown at that speed the
+// agents stage is a flicker. Events queue and play at a readable cadence (ms after each kind), so the
+// page runs a few seconds behind the machine and the dots, judgments and hand-off can be watched.
+const PACE = { tool: 80, finding: 260, agent_done: 250, candidates: 400, embed: 700, shortlist: 900, ranked: 1200, enriched: 300, pitched: 600, node: 120, queries: 300, agents: 200, user: 0 };
 
 /**
  * The research run, live. POSTs the user to /api/research and reads the event stream back; the
@@ -33,6 +37,8 @@ export default function Research({ payload, onStatus }) {
   const [ranked, setRanked] = useState(null); // openalex id -> {rank, score, role, openings, homepage, ...}
   const [phase, setPhase] = useState("searching"); // searching | embedding | reading | done | error
   const started = useRef(false);
+  const queue = useRef([]);                   // events waiting to be shown; see PACE
+  const draining = useRef(false);
   const seq = useRef(0);                      // stable keys: a row keyed by its position remounts, and re-fades, on every event
   const heads = useRef({});                   // agent -> its figure <img>, the dots' launch pads
   const status = useRef(onStatus);
@@ -65,13 +71,25 @@ export default function Research({ payload, onStatus }) {
             const frame = buf.slice(0, i); buf = buf.slice(i + 2);
             if (!frame.startsWith("data: ")) continue;
             let ev; try { ev = JSON.parse(frame.slice(6)); } catch { continue; }
-            handle(ev);
+            enqueue(ev);
           }
         }
       } catch (e) {
         if (e.name !== "AbortError") { setPhase("error"); step({ kind: "error", text: e.message }); status.current?.("error"); }
       }
     })();
+    const instant = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    function enqueue(ev) {
+      queue.current.push(ev);
+      if (!draining.current) drain();
+    }
+    function drain() {
+      const ev = queue.current.shift();
+      if (!ev) { draining.current = false; return; }
+      draining.current = true;
+      handle(ev);
+      setTimeout(drain, instant ? 0 : (PACE[ev.type] ?? 0));
+    }
     function handle(ev) {
       switch (ev.type) {
         case "node":
@@ -121,7 +139,7 @@ export default function Research({ payload, onStatus }) {
     }
     // Dev StrictMode mounts, unmounts and mounts again: the first stream is aborted here and the guard is
     // reset so the second mount opens the one that lives.
-    return () => { ctrl.abort(); started.current = false; };
+    return () => { ctrl.abort(); started.current = false; queue.current = []; draining.current = false; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
 
