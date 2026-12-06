@@ -141,38 +141,60 @@ export default function PathMap({ views, sel, profile, anchored, short, Evidence
       node.style.left = `${((tmp.x + 1) / 2) * 100}%`; node.style.top = `${((1 - tmp.y) / 2) * 100}%`;
       node.style.transform = `translate(-50%, ${dy}px)`;
     };
-    // Labels must not sit on each other: after projection, any two that overlap are pushed apart vertically, names
-    // down and hop labels up, a few passes, and the push is kept in a separate transform so projection stays simple.
+    // Labels NEVER sit on each other or on a figure, and never leave the frame. Each frame, after projection, the
+    // labels are placed one at a time in priority order (chosen route's names, its hop labels, then the alternatives')
+    // into the first free spot from a short list per label: a name goes below its figure, else ABOVE its head, else
+    // stepped further down or up; a hop label sits above its line, else below, else further out. A spot is free when
+    // it is inside the map box and touches nothing already placed. When nothing is free (a dense cluster), the spot
+    // with the least overlap wins. Last frame's spot is tried first so labels do not flicker between two spots.
+    const area = (a, b) => Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+    const shifted = (r, dx, dy) => DOMRectReadOnly.fromRect({ x: r.x + dx, y: r.y + dy, width: r.width, height: r.height });
     const declutter = () => {
-      const items = [], boxR = box.getBoundingClientRect();
-      for (const n of nameEls.current.values()) items.push({ el: n, dir: 1, base: 8 });
-      for (const h of hopEls.current.values()) items.push({ el: h, dir: -1, base: -40 });
-      for (const it of items) { it.shift = 0; it.r = it.el.getBoundingClientRect(); }
-      // Figures are obstacles too: the box from a figure's feet to its head on screen, which a label of another lane
-      // must not sit on. Labels move (names down, hop labels up); figures never do.
-      const walls = [];
-      for (const f of w.figs.values()) {
+      const boxR = box.getBoundingClientRect(), chosenKey = w.chosenKey;
+      const placed = [];
+      // Figures are obstacles: the box from a figure's feet to its head on screen. Names remember their figure's
+      // head height so "above the head" is a real spot.
+      const headPx = new Map();
+      for (const [id, f] of w.figs) {
         const foot = tmp.set(f.p.x, f.p.y + HOVER, f.p.z).project(cam), fx = ((foot.x + 1) / 2) * boxR.width + boxR.left, fy = ((1 - foot.y) / 2) * boxR.height + boxR.top;
         const head = tmp.set(f.p.x, f.p.y + HOVER + 5.2 * Math.max(0.01, f.s), f.p.z).project(cam), hy = ((1 - head.y) / 2) * boxR.height + boxR.top;
         const half = Math.max(10, (fy - hy) * 0.32);
-        walls.push({ r: DOMRectReadOnly.fromRect({ x: fx - half, y: hy, width: half * 2, height: Math.max(1, fy - hy) }), dir: 0 });
+        placed.push(DOMRectReadOnly.fromRect({ x: fx - half, y: hy, width: half * 2, height: Math.max(1, fy - hy) }));
+        headPx.set(id, fy - hy);
       }
-      const fixed = items.concat(walls);
-      for (let pass = 0; pass < 3; pass++) {
-        for (let i = 0; i < items.length; i++) for (let j = 0; j < fixed.length; j++) {
-          const a = items[i], b = fixed[j];
-          if (a === b || (j < items.length && j <= i)) continue;
-          const ox = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left), oy = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
-          if (ox <= 0 || oy <= 0) continue;
-          const moveDown = a.dir === 1 ? a : b.dir === 1 ? b : null, moveUp = a.dir === -1 ? a : b.dir === -1 ? b : null;
-          const push = oy + 4;
-          const shiftOf = (it, dy) => { it.shift += dy; it.r = DOMRectReadOnly.fromRect({ x: it.r.x, y: it.r.y + dy, width: it.r.width, height: it.r.height }); };
-          if (moveDown && (!moveUp || moveDown.r.top >= moveUp.r.top)) shiftOf(moveDown, push);
-          else if (moveUp) shiftOf(moveUp, -push);
+      const items = [];
+      for (const [id, el] of nameEls.current) {
+        const alt = el.classList.contains("map-alt"), r = el.getBoundingClientRect(), up = -(headPx.get(id) || 60) - r.height - 10;
+        // base 8 is where place() put it; spots are offsets from there. Horizontal nudges only as a last resort.
+        // Spots, nearest first: below, above the head, then stepped further out, then sideways, then sideways AND out.
+        const spots = [[0, 8], [0, up], [0, 20], [0, 32], [0, up - 14], [0, 46], [0, up - 28], [0, 62], [0, up - 44], [-40, 8], [40, 8], [-40, up], [40, up], [0, 80], [0, up - 62], [0, 100], [0, up - 82]];
+        for (const dx of [-70, 70, -100, 100]) for (const dy of [8, up, 40, up - 32, 80, up - 72]) spots.push([dx, dy]);
+        items.push({ el, r, base: 8, pri: alt ? 2 : 0, spots });
+      }
+      for (const [k, el] of hopEls.current) {
+        const alt = !k.startsWith(chosenKey + "#"), r = el.getBoundingClientRect();
+        const spots = [[0, -40], [0, 14], [0, -58], [0, 30], [0, -76], [0, 48], [-36, -40], [36, -40], [0, -94], [0, 66], [-36, 14], [36, 14], [-70, -40], [70, -40], [-70, 14], [70, 14], [0, -112], [0, 84]];
+        items.push({ el, r, base: -40, pri: alt ? 3 : 1, spots });
+      }
+      items.sort((a, b) => a.pri - b.pri || a.r.left - b.r.left);
+      for (const it of items) {
+        const last = it.el.__spot;
+        const order = last ? [last, ...it.spots.filter(s => s[0] !== last[0] || s[1] !== last[1])] : it.spots;
+        let best = null, bestCost = Infinity;
+        for (const [dx, dy] of order) {
+          const r = shifted(it.r, dx, dy - it.base);
+          if (r.top < boxR.top + 2 || r.bottom > boxR.bottom - 2 || r.left < boxR.left || r.right > boxR.right) continue;
+          let cost = 0;
+          for (const o of placed) { cost += area(r, o); if (cost >= bestCost) break; }
+          if (cost < bestCost) { best = [dx, dy, r]; bestCost = cost; }
+          if (cost === 0) break;
         }
+        if (!best) { const [dx, dy] = order[0]; best = [dx, dy, shifted(it.r, dx, dy - it.base)]; }
+        const [dx, dy, r] = best;
+        it.el.__spot = [dx, dy];
+        placed.push(r);
+        it.el.style.transform = `translate(calc(-50% + ${dx}px), ${dy}px)`;
       }
-      // A push is a nudge, not a relocation: past 70px a label is better overlapping than orphaned far from its figure.
-      for (const it of items) if (it.shift) it.el.style.transform = `translate(-50%, ${it.base + Math.max(-70, Math.min(70, it.shift))}px)`;
       // Far out, the alternatives' hop labels are clutter: the lines still show the routes.
       box.toggleAttribute("data-far", o.zoom > 1.6);
     };

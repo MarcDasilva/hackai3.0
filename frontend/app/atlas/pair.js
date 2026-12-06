@@ -6,6 +6,7 @@ import { useRun } from "../runs";
 import { figureFor } from "../figure";
 import { getResearcher, randomPair } from "../atlas-data";
 import { Card } from "../welcome/welcome";
+import { PathModal } from "../matches/matches";
 import { describePath, findPaths } from "../r/[authorId]/path/data";
 import PathMap from "../r/[authorId]/path/path-map";
 import { Evidence, hopShort } from "../r/[authorId]/path/path";
@@ -66,6 +67,7 @@ export default function Pair() {
   const [scene, setScene] = useState("dice");   // dice | blank | map
   const [spread, setSpread] = useState(false);
   const [mapMounted, setMapMounted] = useState(false);
+  const [expanded, setExpanded] = useState(false); // the map alone, large, in the matches page's modal
   const ready = state === "done" && views.length > 0;
   // Timers live in a ref: the effect must NOT clean them up when `scene` flips to "blank" mid-sequence (that
   // cleared them and left the page stuck on an empty middle), only when the route goes away or the page unmounts.
@@ -87,7 +89,7 @@ export default function Pair() {
   const [resetting, setResetting] = useState(false);
   const reset = () => {
     if (resetting) return;
-    const clear = () => { setA(null); setB(null); setPaths([]); setState("idle"); setNote(null); setScene("dice"); setMapMounted(false); setResetting(false); };
+    const clear = () => { setA(null); setB(null); setPaths([]); setState("idle"); setNote(null); setScene("dice"); setMapMounted(false); setExpanded(false); setResetting(false); };
     if (scene !== "map" || matchMedia("(prefers-reduced-motion: reduce)").matches) { setSpread(false); return clear(); }
     setResetting(true);
     setScene("blank");                                   // map fades out
@@ -137,11 +139,18 @@ export default function Pair() {
       {state === "done" && scene === "map" && (
         <p className="pair-after">
           {views.length > 1 && <span>{views.length} routes found. Click a grey figure on the map to switch.</span>}
+          <button type="button" className="mt-expand" onClick={() => setExpanded(true)} aria-label="Expand the map"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M9.5 2H14v4.5M14 2 9 7M6.5 14H2V9.5M2 14l5-5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>Expand</button>
           {note && <span>{note}</span>}
           <button type="button" className="pair-again" onClick={reset}>Try another pair</button>
         </p>
       )}
       {!session && <p className="pair-note">Log in to search paths.</p>}
+      {expanded && views.length > 0 && (
+        <PathModal title={`${a.name} to ${b.name}`} onClose={() => setExpanded(false)}>
+          <PathMap views={views} sel={Math.min(sel, views.length - 1)} profile={asProfile} anchored={false} short={hopShort} Evidence={Evidence} spacious selfTag={false}
+            onSelect={k => { const withView = shown.filter(({ p }) => p.view); if (withView[k]) setTab(withView[k].i); }} />
+        </PathModal>
+      )}
     </section>
   );
 }

@@ -144,7 +144,7 @@
 .connector-input input { font: 400 15px var(--body); color: var(--ink); background: transparent; border: 0; border-bottom: 1px solid #a8afa3; padding: 8px 0; outline: 0; min-width: 0; }
 .connector-input input:focus { border-bottom-color: var(--orange); }
 @media (prefers-reduced-motion: reduce) {
-  .agent-face-wrap, .agent .panel { animation: none; } .connector { transition: none; } }
+  .agent-face-wrap, .agent .agent-glass { animation: none; } .connector { transition: none; } }
 
 /* Chat phase: the side cards go, the centre column takes the width, the figure's bubble label rides the canvas. */
 .welcome-scene--chat { grid-template-columns: 1fr; justify-items: center; }
@@ -341,7 +341,9 @@
 .agent--left .agent-face-wrap { right: -44px; }
 .agent--right .agent-face-wrap { left: -44px; }
 @keyframes face-pop { from { opacity: 0; transform: translateY(-50%) scale(.3); } to { opacity: 1; transform: translateY(-50%) scale(1); } }
-.agent .panel { animation: glass-in .6s ease both; animation-delay: 1.45s; } /* after the tenth face (9 x 130 ms + its pop) */
+/* .agent-glass, not .panel: the agent surfaces carry research-glass/agent-glass, so a .panel rule matched nothing and
+   the glass simply appeared with the first face. */
+.agent .agent-glass { animation: glass-in .6s ease both; animation-delay: 1.45s; } /* after the tenth face (9 x 130 ms + its pop) */
 @keyframes glass-in { from { opacity: 0; } }
 .agent-face { position: absolute; inset: 0; width: 88px; height: 88px; filter: drop-shadow(0 6px 10px rgb(36 41 34 / .18)); transition: transform .25s cubic-bezier(.34, 1.56, .64, 1); }
 .agent[data-mood="happy"] .agent-face { transform: translateY(-6%) scale(1.06); }

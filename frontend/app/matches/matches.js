@@ -431,7 +431,7 @@ function PathBar({ views, sel, onSel, searching, onExpand }) {
 }
 
 /** The map, large: a dialog over the page. Escape, the backdrop or the close button shut it; the page behind stays put. */
-function PathModal({ title, onClose, children }) {
+export function PathModal({ title, onClose, children }) {
   useEffect(() => {
     const onKey = e => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);
