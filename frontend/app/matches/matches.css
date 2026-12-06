@@ -80,26 +80,18 @@
 .mt-links a, .mt-chance a, .mt-link { border-bottom: 1px solid var(--line); }
 .mt-links a:hover, .mt-chance a:hover, .mt-link:hover { border-color: var(--ink); }
 
-.mt-detail { display: grid; grid-template-columns: 1fr 1fr; column-gap: clamp(20px, 3vw, 40px); margin-top: 22px; border-top: 1px solid var(--line); }
-@media (max-width: 980px) { .mt-detail { grid-template-columns: 1fr; } }
-@media (prefers-reduced-motion: no-preference) {
-  .mt-band { animation: mt-rise .55s cubic-bezier(.2,.7,.2,1) both; }
-  .mt-band:nth-child(2) { animation-delay: .12s; }
-}
-.mt-band { padding: 20px 0 26px; min-width: 0; }
-.mt-band h2 { margin: 0 0 12px; font: 500 18px/1.2 var(--display); letter-spacing: -.03em; }
+/* The toggle: two tabs on one hairline, the path page's tab look. Orange underlines ONLY the open one. */
+.mt-toggle { display: flex; gap: clamp(14px, 3vw, 30px); margin-top: 22px; border-bottom: 1px solid var(--line); }
+.mt-toggle button { padding: 0 0 10px; border: 0; background: none; cursor: pointer; font: 500 16px var(--display); letter-spacing: -.02em; color: var(--muted); box-shadow: inset 0 -2px 0 transparent; transition: color .2s, box-shadow .2s; }
+.mt-toggle button:hover { color: var(--ink); }
+.mt-toggle button[aria-selected="true"] { color: var(--ink); box-shadow: inset 0 -2px 0 var(--orange); }
+.mt-detail { display: grid; }
+@media (prefers-reduced-motion: no-preference) { .mt-band { animation: mt-rise .45s cubic-bezier(.2,.7,.2,1) both; } }
+.mt-band { padding: 18px 0 26px; min-width: 0; }
+/* The 3D route map from the path page, at the right column's width; names and hop labels are its own HTML. */
+.mt-reach .map-wrap { min-height: 300px; }
+.mt-reach .mt-chance { margin-top: 6px; }
 
-.mt-chain { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 4px; }
-.mt-chain li { display: grid; gap: 4px; }
-@media (prefers-reduced-motion: no-preference) {
-  .mt-chain li { animation: mt-rise .5s cubic-bezier(.2,.7,.2,1) both; animation-delay: calc(.3s + var(--i) * 120ms); }
-}
-.mt-hop { margin-left: 19px; padding: 6px 0 6px 20px; border-left: 1px solid var(--line); font-size: 13px; color: var(--muted); }
-.mt-node { display: flex; align-items: center; gap: 12px; }
-.mt-node span { display: grid; }
-.mt-node strong { font: 500 16px/1.2 var(--display); letter-spacing: -.02em; }
-.mt-node em { font-style: normal; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; margin-left: 6px; vertical-align: 2px; }
-.mt-node small { font-size: 13px; color: var(--muted); }
 .mt-chance strong { margin: 0 2px 0 4px; font: 500 20px/1 var(--display); letter-spacing: -.03em; color: var(--ink); font-variant-numeric: tabular-nums; }
 
 .mt-verdict { margin: 0 0 10px; font: 500 clamp(24px, 2.6vw, 32px)/1.1 var(--display); letter-spacing: -.04em; }

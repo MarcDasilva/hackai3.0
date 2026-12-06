@@ -9,22 +9,21 @@ import { useSession } from "../use-session";
 import { useRun } from "../runs";
 import { addProspect, listProspects, listSignals, setStatus } from "../prospects/data";
 import { goalType, seasonSignals, verdict } from "../prospects/verdict";
+import PathMap from "../r/[authorId]/path/path-map";
+import { Evidence, hopShort } from "../r/[authorId]/path/path";
+import { describePath, findPaths } from "../r/[authorId]/path/data";
+import "../r/[authorId]/path/path.css";
 import "./matches.css";
 
 const TOP = 10;   // the pipeline's TARGET (graph.py): the ten best fits, two rows of five
 const STATUSES = ["watching", "approached", "replied", "meeting", "closed"];
 const LEVEL_WORD = { now: "Approach now", soon: "Approach soon", wait: "Not yet", hold: "Hold off" };
+const PANES = [["reach", "How you reach them"], ["when", "When to approach"]];
 const fail = ({ data, error }) => { if (error) throw new Error(error.message); return data ?? []; };
+const pathKey = rows => rows.map(r => r.author_id).join(">");
+const chance = hops => { const pct = hops.reduce((p, h) => p * h.probability, 1) * 100; return pct < 1 ? "under 1%" : `${Math.round(pct)}%`; };
 const first = name => (name || "").split(" ")[0];
 const pct = p => (p == null ? null : p * 100 < 1 ? "under 1%" : `${Math.round(p * 100)}%`);
-
-/** The hop line of the path page, in one sentence per step. */
-function hopLabel(row) {
-  if (row.via_type === "same_department") return "same department";
-  if (row.via_type === "similar") return "works on the same problem, no joint paper yet";
-  const n = row.joint_papers || 0;
-  return `co-authored ${n} paper${n === 1 ? "" : "s"}${row.last_joint_year ? `, last in ${row.last_joint_year}` : ""}`;
-}
 
 /**
  * The ten best matches from the research run, as figures. Picking one slides it to the top of the right side beside
@@ -45,6 +44,9 @@ export default function Matches() {
   const [error, setError] = useState(null);
   const [picked, setPicked] = useState(null);   // author_id
   const [alive, setAlive] = useState(false);    // the picked still has landed; the 3D figure takes over
+  const [pane, setPane] = useState("reach");    // reach | when
+  const [paths, setPaths] = useState([]);       // [{ rows, view }] for the picked person: the stored route first, then alternatives
+  const [searching, setSearching] = useState(false);
 
   useEffect(() => {
     if (!userId) return;
@@ -88,6 +90,29 @@ export default function Matches() {
   const goal = goalType(profile?.goal_type || (/undergrad|master|phd|student/i.test(profile?.career_stage || "") ? "supervisor" : null));
   const chosen = people?.find(p => p.author_id === picked) || null;
   const prospect = prospects.find(p => p.author_id === picked) || null;
+  const source = profile ? profile.author_id || profile.anchor_author_id : null;
+  const anchored = !!profile && !profile.author_id;
+  // The route connect.py stored draws at once; the live search then adds alternatives in grey, as the path page does.
+  useEffect(() => {
+    setPaths([]); setPane("reach");
+    if (!chosen || !source || source === chosen.author_id) return;
+    let live = true;
+    const seen = new Set();
+    const add = rows => {
+      const k = pathKey(rows);
+      if (seen.has(k) || seen.size >= 3) return;   // three lanes at most: more than that overlaps at this width
+      seen.add(k);
+      const i = seen.size - 1;
+      const put = entry => live && setPaths(prev => { const next = prev.slice(); next[i] = entry; return next; });
+      put({ rows, view: null });
+      describePath(rows).then(view => put({ rows, view })).catch(() => put({ rows, view: null, failed: true }));
+    };
+    if (chosen.path) add(chosen.path);
+    setSearching(true);
+    findPaths(source, chosen.author_id, rows => add(rows), () => live).catch(e => console.error(e)).finally(() => live && setSearching(false));
+    return () => { live = false; };
+  }, [chosen?.author_id, source]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const view = useMemo(() => {
     if (!chosen) return null;
     const own = signals.filter(s => s.author_id === chosen.author_id).concat(seasonSignals(goal));
@@ -185,58 +210,58 @@ export default function Matches() {
               </li>
             </ol>
 
-            <article className="mt-detail" key={chosen.author_id}>
-              <section className="mt-band">
-                <h2>How you reach them</h2>
-                {chosen.path ? (
-                  <>
-                    <ol className="mt-chain">
-                      {chosen.path.map((row, i) => (
-                        <li key={row.author_id} style={{ "--i": i }}>
-                          {i > 0 && <span className="mt-hop">{hopLabel(row)} · {pct(Number(row.probability))}</span>}
-                          <span className="mt-node">
-                            <Figure id={i === 0 ? profile.figure : figureFor(row.author_id)} size={i === 0 || i === chosen.path.length - 1 ? 40 : 32} />
-                            <span>
-                              <strong>{i === 0 ? profile.display_name : row.name || row.author_id}</strong>{i === 0 && <em> you</em>}
-                              <small>{i === 0 ? profile.institution : row.institution}</small>
-                            </span>
-                          </span>
+            <div className="mt-toggle" role="tablist" aria-label="About this match">
+              {PANES.map(([id, label]) => (
+                <button key={id} type="button" role="tab" id={`mt-tab-${id}`} aria-selected={pane === id} aria-controls="mt-pane" onClick={() => setPane(id)}>{label}</button>
+              ))}
+            </div>
+
+            <article className="mt-detail" id="mt-pane" role="tabpanel" aria-labelledby={`mt-tab-${pane}`} key={chosen.author_id + pane}>
+              {pane === "reach" ? (
+                <section className="mt-band mt-reach">
+                  {paths.some(p => p?.view) ? (
+                    <>
+                      <PathMap views={paths.filter(p => p?.view).map(p => p.view)} sel={0} profile={profile} anchored={anchored} short={hopShort} Evidence={Evidence} />
+                      <p className="mt-chance">
+                        Overall chance <strong>{chance(paths.find(p => p?.view).view.hops)}</strong>
+                        {paths.filter(p => p?.view).length > 1 && <> · {paths.filter(p => p?.view).length - 1} alternative{paths.filter(p => p?.view).length === 2 ? "" : "s"} in grey</>}
+                        {searching && <> · looking for more…</>}
+                        {" · "}<a href={`/r/${encodeURIComponent(chosen.author_id)}/path`}>Open the full path</a>
+                      </p>
+                    </>
+                  ) : searching || paths.length ? (
+                    <p className="mt-quiet" role="status">Searching four steps out…</p>
+                  ) : (
+                    <p className="mt-quiet">No route within four steps yet. <a href={`/r/${encodeURIComponent(chosen.author_id)}/path`}>Search further</a></p>
+                  )}
+                </section>
+              ) : (
+                <section className="mt-band mt-prospecting" data-level={view?.level}>
+                  <p className="mt-verdict">{LEVEL_WORD[view.level]}</p>
+                  {view.reasons.length ? (
+                    <ul className="mt-reasons">
+                      {view.reasons.map(s => (
+                        <li key={s.kind + s.key} data-neg={s.value < 0 ? "" : undefined}>
+                          {s.source_url ? <a href={s.source_url} target="_blank" rel="noreferrer">{s.title}</a> : s.title}
+                          {s.inferred && <em> · inferred</em>}
                         </li>
                       ))}
-                    </ol>
-                    <p className="mt-chance">Overall chance <strong>{pct(Number(chosen.path_p))}</strong> · <a href={`/r/${encodeURIComponent(chosen.author_id)}/path`}>Alternatives and evidence</a></p>
-                  </>
-                ) : (
-                  <p className="mt-quiet">No route within four steps yet. <a href={`/r/${encodeURIComponent(chosen.author_id)}/path`}>Search further</a></p>
-                )}
-              </section>
-
-              <section className="mt-band mt-prospecting" data-level={view?.level}>
-                <h2>When to approach</h2>
-                <p className="mt-verdict">{LEVEL_WORD[view.level]}</p>
-                {view.reasons.length ? (
-                  <ul className="mt-reasons">
-                    {view.reasons.map(s => (
-                      <li key={s.kind + s.key} data-neg={s.value < 0 ? "" : undefined}>
-                        {s.source_url ? <a href={s.source_url} target="_blank" rel="noreferrer">{s.title}</a> : s.title}
-                        {s.inferred && <em> · inferred</em>}
-                      </li>
-                    ))}
-                  </ul>
-                ) : <p className="mt-quiet">Nothing has moved for them yet. Watching them is how you hear first.</p>}
-                <div className="mt-actions">
-                  {prospect ? (
-                    <>
-                      <label className="mt-status">Watching since {new Date(prospect.added_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })} ·
-                        <select value={prospect.status} onChange={e => changeStatus(e.target.value)}>{STATUSES.map(s => <option key={s} value={s}>{s}</option>)}</select>
-                      </label>
-                      <a className="mt-link" href="/prospects">All prospects</a>
-                    </>
-                  ) : (
-                    <button type="button" className="mt-watch" onClick={watch}>Watch {first(chosen.name)} for the right moment</button>
-                  )}
-                </div>
-              </section>
+                    </ul>
+                  ) : <p className="mt-quiet">Nothing has moved for them yet. Watching them is how you hear first.</p>}
+                  <div className="mt-actions">
+                    {prospect ? (
+                      <>
+                        <label className="mt-status">Watching since {new Date(prospect.added_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })} ·
+                          <select value={prospect.status} onChange={e => changeStatus(e.target.value)}>{STATUSES.map(s => <option key={s} value={s}>{s}</option>)}</select>
+                        </label>
+                        <a className="mt-link" href="/prospects">All prospects</a>
+                      </>
+                    ) : (
+                      <button type="button" className="mt-watch" onClick={watch}>Watch {first(chosen.name)} for the right moment</button>
+                    )}
+                  </div>
+                </section>
+              )}
             </article>
           </div>
         </div>

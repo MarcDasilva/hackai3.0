@@ -180,7 +180,7 @@ export default function Welcome() {
   const script = SCRIPT(name.trim() || "there", resolveFigure(figure).name);
   const payloadRef = useRef(null);
   // ?preview=1&chat=1 runs the research too, with no user id: the pipeline then prints and writes nothing.
-  if (!payloadRef.current && (session || preview) && answers.goal && candidate.status !== "idle" && candidate.status !== "working") {
+  if (!payloadRef.current && (session || preview) && answers.goal) {
     payloadRef.current = { user_id: session?.user.id || null, display_name: name.trim() || "there", question: answers.goal, candidate: candidate.data || null, work };
   }
   const researchPayload = payloadRef.current;
@@ -362,19 +362,13 @@ export default function Welcome() {
           {!chatting && <span className="welcome-enter" style={{ "--enter": 0 }}><GlassSurface {...ARROW} shape={arrowShape(-1)} className="welcome-arrow welcome-arrow--prev"><button type="button" aria-label="Previous figure" onClick={() => step2(-1)} /></GlassSurface></span>}
           <div className="welcome-avatar">
             <AvatarStage figure={figure} state={research === "running" || research === "consolidating" ? "thinking" : mood} turn={turn} far={chatting}
-              say={chatting && asked ? (done ? CLOSING[research === "running" ? "searching" : research === "consolidating" ? "consolidating" : research === "done" ? "done" : research === "error" ? "failed" : candidate.status === "idle" ? "working" : candidate.status] : script[step].line) : null} />
+              say={chatting && asked ? (done ? CLOSING[research === "consolidating" ? "consolidating" : research === "done" ? "done" : research === "error" ? "failed" : "searching"] : script[step].line) : null} />
           </div>
           {!chatting && <span className="welcome-enter" style={{ "--enter": 1 }}><GlassSurface {...ARROW} shape={arrowShape(1)} className="welcome-arrow welcome-arrow--next"><button type="button" aria-label="Next figure" onClick={() => step2(1)} /></GlassSurface></span>}
         </div>
         {chatting ? (
           <GlassSurface {...GLASS} width={researchPayload ? 520 : 660} className="welcome-chat">
-            {done ? (<>
-              {candidate.status === "ready" && <CandidateCard data={candidate.data} sources={candidate.sources} compact={!!researchPayload} />}
-              {candidate.status === "error" && <p className="candidate-note" role="alert">Profile not built: {candidate.error}</p>}
-              {candidate.status === "ready" || candidate.status === "error"
-                ? (research === "done" || research === "error") && <div className="welcome-pill"><Card phase={9} {...PILL}><button type="button" className="welcome-continue" onClick={openMatches}>Meet my matches <span aria-hidden="true">→</span></button></Card></div>
-                : <p className="candidate-note" role="status" aria-busy="true">Reading your papers and links…</p>}
-            </>) : (<>
+            <>
               {/* ponytail: attach, model and voice are dressing for now — real buttons that do nothing, so the box reads as a chat. */}
               <div className="composer-bar">
                 <button type="button" className="composer-icon" aria-label="Attach files" title="Attach files">
@@ -391,10 +385,11 @@ export default function Welcome() {
                 </button>
               </div>
               {/* Enter sends, Shift+Enter breaks a line, as in any chat composer. */}
-              <textarea name="reply" rows={1} autoFocus placeholder="Type your answer" value={draft} aria-label="Your answer"
+              <textarea name="reply" rows={1} autoFocus placeholder={done ? (research === "done" ? "Ask about anyone on the list" : "Ten agents are on it…") : "Type your answer"} value={draft} aria-label="Your answer"
                 onChange={e => setDraft(e.target.value)}
                 onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.currentTarget.form.requestSubmit(); } }} />
-            </>)}
+            </>
+            {done && (research === "done" || research === "error") && <div className="welcome-pill"><Card phase={9} {...PILL}><button type="button" className="welcome-continue" onClick={openMatches}>Meet my matches <span aria-hidden="true">→</span></button></Card></div>}
             {status && <p className="login-status" role="status">{status}</p>}
           </GlassSurface>
         ) : (<>
@@ -407,7 +402,7 @@ export default function Welcome() {
         </>)}
       </div>
 
-      {chatting && done && candidate.status !== "idle" && candidate.status !== "working" && (session || preview) && (
+      {chatting && done && (session || preview) && (
         <Research payload={researchPayload} onStatus={s => setResearch(s)} />
       )}
 

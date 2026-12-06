@@ -172,7 +172,7 @@ export default function PathView({ target }) {
       ) : (
         <>
           <div className="path-tabs-row">
-            <div className="path-tabs" role="tablist" aria-label="Paths" onKeyDown={onTabKey}>
+            <div className="path-tabs" role="tablist" aria-label="Paths; on the map the selected one is drawn in ink" onKeyDown={onTabKey}>
               {shown.map(({ p, i: id }, i) => (
                 <button key={id} ref={el => { tabRefs.current[i] = el; }} role="tab" id={`path-tab-${i}`} aria-controls="path-panel"
                   aria-selected={sel === i} tabIndex={sel === i ? 0 : -1} onClick={() => setTab(id)}>
@@ -188,7 +188,9 @@ export default function PathView({ target }) {
           <div id="path-panel" role="tabpanel" aria-labelledby={`path-tab-${sel}`} tabIndex={0} className="path-panel">
             {current.view
               ? wide
-                ? <PathMap key={shown[sel].i} view={current.view} profile={profile} anchored={anchored} short={hopShort} Evidence={Evidence} />
+                // ONE map for every path found so far: the selected tab is drawn in ink, the rest in grey.
+                ? <PathMap views={shown.filter(({ p }) => p.view).map(({ p }) => p.view)} sel={shown.slice(0, sel).filter(({ p }) => p.view).length}
+                    profile={profile} anchored={anchored} short={hopShort} Evidence={Evidence} />
                 : <Chain key={shown[sel].i} view={current.view} profile={profile} anchored={anchored} />
               : current.failed
                 ? <p className="path-more">Could not load the evidence for this path. Reload to try again.</p>
@@ -219,7 +221,7 @@ function Searching({ text = "Searching four steps out…" }) {
 }
 
 /** The segment's own label, short enough to sit over a 120px line; the full sentence is in the evidence block. */
-function hopShort(hop) {
+export function hopShort(hop) {
   if (hop.type === "coauthor") { const n = hop.jointPapers || 0; return `${n} paper${n === 1 ? "" : "s"}${hop.lastYear ? ` · ${hop.lastYear}` : ""}`; }
   if (hop.type === "same_department") return "same department";
   if (hop.type === "similar") return "same problem";
@@ -285,7 +287,7 @@ function Hop({ hop }) {
 }
 
 /** The card under a hop: the full sentence and the newest joint paper. Shared by the timeline and the map. */
-function Evidence({ hop }) {
+export function Evidence({ hop }) {
   return (
     <div className="chain-evidence">
       <p className="chain-evidence-lead">{hopLabel(hop)}</p>

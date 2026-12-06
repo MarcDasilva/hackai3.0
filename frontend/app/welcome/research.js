@@ -26,7 +26,9 @@ const PACE = { tool: 80, finding: 260, agent_done: 250, candidates: 400, embed: 
  */
 export default function Research({ payload, onStatus }) {
   const [steps, setSteps] = useState([]);
-  const [agents, setAgents] = useState([]);   // [{agent, label, query}]
+  // Ten placeholders from the first frame, so the stage is set the instant the answer is sent; Sonnet's
+  // plan fills in each agent's brief a few seconds later.
+  const [agents, setAgents] = useState(() => Array.from({ length: 10 }, (_, i) => ({ agent: i, label: "", query: "" })));
   const [traces, setTraces] = useState({});   // agent -> [{tool, text, ms, kind}]
   const [sent, setSent] = useState({});       // agent -> people sent
   const [summary, setSummary] = useState({}); // agent -> closing line
@@ -94,8 +96,7 @@ export default function Research({ payload, onStatus }) {
       switch (ev.type) {
         case "node":
           step({ kind: "node", text: NODE_LABEL[ev.name] || ev.name });
-          if (ev.name === "rank") setPhase("reading");
-          if (ev.name === "enrich") { setPhase("consolidating"); status.current?.("consolidating"); }
+          if (ev.name === "rank") { setPhase("reading"); status.current?.("consolidating"); }   // reads and pitches now overlap
           break;
         case "queries": step({ kind: "tool", tool: "claude.plan", text: `${ev.queries.length} search queries · goal ${ev.goal_type} · stage ${ev.stage}`, detail: ev.queries }); break;
         case "agents": setAgents(ev.agents); setMood(Object.fromEntries(ev.agents.map(a => [a.agent, "thinking"]))); break;
@@ -156,7 +157,7 @@ export default function Research({ payload, onStatus }) {
   }, [found, kept, ranked]);
 
   const running = phase !== "done" && phase !== "error";
-  const link = p => p.homepage || `https://openalex.org/${p.openalex_id}`;
+  const link = p => p.homepage || p.url || `https://openalex.org/${p.openalex_id}`;
   // The agents hold the stage until the ranking lands; then the results take their columns.
   const showAgents = agents.length > 0 && !ranked;
   const half = Math.ceil(agents.length / 2);
@@ -235,7 +236,7 @@ function AgentPanel({ agent, lines, sent, summary, mood, side, headRef }) {
       <div className="agent-body" data-done={!!summary}>
         <header className="agent-head">
           <div>
-            <strong>{agent.label}</strong>
+            <strong>{agent.label || "Getting the brief…"}</strong>
             <small>{who.name}</small>
           </div>
         </header>
@@ -246,7 +247,7 @@ function AgentPanel({ agent, lines, sent, summary, mood, side, headRef }) {
             </li>
           ))}
         </ol>
-        <p className="agent-summary">{summary || agent.query}</p>
+        <p className="agent-summary">{summary || agent.query || "waiting for the main agent's plan"}</p>
       </div>
       </GlassSurface>
     </div>
@@ -321,5 +322,8 @@ const TOOL_TEXT = {
   "openalex.works.author": ev => `${ev.input} · ${ev.papers} recent papers${ev.role ? ` · ${ev.role}` : ""}`,
   "web.read": ev => { try { return `${new URL(ev.input).hostname} · ${ev.chars} chars`; } catch { return ev.input; } },
   "judge": ev => `${ev.input} · ${ev.fit ? "fits" : "no"} · ${ev.why}`,
+  "source": ev => ev.input,
+  "s2.paper.search": ev => `“${ev.input}” · ${ev.works} papers · ${ev.new_authors} authors`,
+  "s2.authors": ev => `${ev.input} → ${ev.active} active, ${ev.dropped} dropped`,
   "refine": ev => `rewrote the search: “${ev.input}”`,
 };

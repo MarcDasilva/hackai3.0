@@ -3,7 +3,8 @@ author id or an inactive author reaching the list, the rank not cutting to TARGE
 not applying, an enrich failure killing the run, and a `candidates` row drifting from the table."""
 import os
 os.environ["EMBED"] = "tfidf"          # the matcher model is 400 MB; the wiring, not the model, is under test
-os.environ["FIT_MIN"] = "0"            # TF-IDF scores are tiny; every candidate fits here
+os.environ["FIT_MIN"] = "0"
+os.environ["SOURCE"] = "openalex"      # the fakes are OpenAlex-shaped; no source probe over the network            # TF-IDF scores are tiny; every candidate fits here
 import graph
 from graph import Enrichment, Queries
 
@@ -47,13 +48,14 @@ def oa(path, **params):
 graph.oa = oa
 
 
-def enrich(prompt, person=None):
+def enrich(prompt, person=None, pages=None, remote=False):
     if "Grace" in prompt:
         raise RuntimeError("page unreachable")
     return Enrichment(role="Countess", students="yes", openings="We are hiring", source_urls=["https://ada"])
 
 
 graph.llm_enrich = enrich
+graph.fetch_pages = lambda person, n=2: []
 graph.llm_refine = lambda prompt: graph.Query(label="Engines", query="difference engines")
 graph.llm_pitch = lambda prompt: graph.Pitches(items=[graph.Pitch(openalex_id=i, who="w", why="y", way_in="shared venue") for i in __import__("re").findall(r"openalex_id: (\S+)", prompt)])
 graph.sb_get = lambda table, **eq: [{"user_id": eq.get("user_id"), "display_name": "Marc", "author_id": "ME",
@@ -71,7 +73,7 @@ out = graph.build().invoke({"user_id": "u1"})
 types = [e["type"] for e in events]
 for t_ in ("user", "queries", "agents", "tool", "finding", "agent_done", "candidates", "embed", "shortlist", "ranked", "enriched", "done"):
     assert t_ in types, f"UI never sees a {t_} event: {types}"
-assert [e["name"] for e in events if e["type"] == "node"] == ["load_user", "plan", "search", "shortlist", "build_profiles", "rank", "enrich", "consolidate", "write"]
+assert [e["name"] for e in events if e["type"] == "node"] == ["load_user", "plan", "search", "shortlist", "build_profiles", "rank", "enrich", "write"]
 assert next(e for e in events if e["type"] == "candidates")["people"][0]["name"] == "Ada Lovelace"
 finds = [e for e in events if e["type"] == "finding"]
 assert len(finds) == 2 and len({f["person"]["openalex_id"] for f in finds}) == 2, "both agents saw the same people; each person is sent ONCE"

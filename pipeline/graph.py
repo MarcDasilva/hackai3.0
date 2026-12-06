@@ -24,6 +24,7 @@ user, render_stored for each candidate), the SAME renderers it was trained on. E
 word-overlap stand-in for offline runs.
 connect.py then joins the written candidates to the graph and routes to them.
 """
+import contextvars
 import datetime as dt
 import json
 import math
@@ -35,6 +36,8 @@ import sys
 import threading
 import time
 from collections import Counter, defaultdict
+from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor
 from html.parser import HTMLParser
 from typing import TypedDict
 
@@ -273,9 +276,9 @@ class _Text(HTMLParser):
             self.parts.append(data.strip())
 
 
-def read_page(url: str, limit: int = 5000) -> str:
-    """The visible text of one page, capped so three pages fit the 4B model's window."""
-    r = httpx.get(url, headers=UA, timeout=12, follow_redirects=True)
+def read_page(url: str, limit: int = 4000) -> str:
+    """The visible text of one page, capped so two pages fit the 4B model's window."""
+    r = httpx.get(url, headers=UA, timeout=6, follow_redirects=True)
     if "html" not in r.headers.get("content-type", ""):
         return ""
     t = _Text()
@@ -283,13 +286,11 @@ def read_page(url: str, limit: int = 5000) -> str:
     return re.sub(r"\s+", " ", " ".join(t.parts))[:limit]
 
 
-def llm_enrich(prompt: str, person: dict | None = None) -> Enrichment:
-    """Local: this process searches and fetches the pages and hands their text to the model.
-    OpenRouter: the Exa plugin does the reading server-side."""
-    if LLM != "local":
-        return _call(prompt, Enrichment, web=True)
+def fetch_pages(person: dict, n: int = 2) -> list[str]:
+    """Search and fetch a person's pages: the network half of a read, done AHEAD of the model so the
+    4B's queue never waits on a slow site. Each page is a '[url]\\ntext' block."""
     pages = []
-    for url in web_search(f"{person['name']} {person.get('institution') or ''}".strip()) if person else []:
+    for url in web_search(f"{person['name']} {person.get('institution') or ''}".strip(), n=n):
         t0 = time.monotonic()
         try:
             text = read_page(url)
@@ -298,6 +299,17 @@ def llm_enrich(prompt: str, person: dict | None = None) -> Enrichment:
         emit(type="tool", agent=person.get("_agent"), name="web.read", input=url, chars=len(text), ms=int((time.monotonic() - t0) * 1000))
         if text:
             pages.append(f"[{url}]\n{text}")
+    return pages
+
+
+def llm_enrich(prompt: str, person: dict | None = None, pages: list[str] | None = None, remote: bool = False) -> Enrichment:
+    """The pages (prefetched, or fetched here) go to a model as text: the desktop 4B, or Sonnet when
+    `remote` (the main agent lending a hand so the reads never queue). LLM=openrouter without pages
+    uses the Exa plugin server-side."""
+    if LLM != "local" and not remote:
+        return _call(prompt, Enrichment, web=True)
+    if pages is None:
+        pages = fetch_pages(person) if person else []
     pages_text = "\n\n".join(pages) or "No page could be read."
     out = _call([("system", "You extract facts about ONE researcher from web page text. Fill the JSON from the pages only. "
                             "role = their job title exactly as the page states it (for example 'Associate Professor of Otolaryngology'); "
@@ -305,7 +317,7 @@ def llm_enrich(prompt: str, person: dict | None = None) -> Enrichment:
                             "the pages mention students, a lab or trainees they supervise, else 'unknown'; openings = the quoted "
                             "open-position text or 'unknown'; status = 'active' when they hold a research post. Lowercase the "
                             "yes/no/unknown words. Leave anything not stated at its default."),
-                 ("human", f"{prompt}\n\nPAGES:\n{pages_text}")], Enrichment)
+                 ("human", f"{prompt}\n\nPAGES:\n{pages_text}")], Enrichment, main=remote)
     out.students = out.students.lower() if out.students else "unknown"
     out.status = out.status.lower() if out.status else "unknown"
     out.source_urls = [u for u in (out.source_urls or []) if u.startswith("http")] or [p.split("]")[0][1:] for p in pages]
@@ -345,6 +357,97 @@ def oa(path: str, **params) -> dict:
     r.raise_for_status()
 
 
+# --- Semantic Scholar: the fallback source when OpenAlex's pooled free budget is spent ---------------
+# SOURCE=openalex|s2 forces one; the default probes OpenAlex once per run and switches on a budget 429.
+# S2 unauthenticated is a shared pool at roughly one request a second, so calls go through one limiter.
+S2 = "https://api.semanticscholar.org/graph/v1"
+_source = os.environ.get("SOURCE", "auto")
+_s2_lock = threading.Lock()
+_s2_next = 0.0
+
+
+def s2(path: str, method: str = "GET", json_body=None, **params) -> dict:
+    global _s2_next
+    for attempt in range(6):
+        with _s2_lock:
+            wait = _s2_next - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            _s2_next = time.monotonic() + 1.1
+        r = httpx.request(method, S2 + path, params=params or None, json=json_body, timeout=60,
+                          headers={"x-api-key": os.environ["S2_API_KEY"]} if os.environ.get("S2_API_KEY") else None)
+        if r.status_code != 429:
+            r.raise_for_status()
+            return r.json()
+        time.sleep(2 + 2 * attempt)
+    r.raise_for_status()
+
+
+def pick_source() -> str:
+    """One cheap OpenAlex request decides the run's source: a 429 whose retry-after is longer than a
+    burst means the day's budget is gone, and every agent would fail the same way."""
+    global _source
+    if _source in ("openalex", "s2"):
+        return _source
+    try:
+        r = _oa.get("/works", params={"per-page": 1}, headers={"Authorization": f"Bearer {_keys[0]}"} if _keys else {})
+        # The atlas (Supabase: 345k papers, 2,666 profiled researchers, a full-text index on titles) is the
+        # fallback: instant and unmetered. Semantic Scholar's unauthenticated pool throttled every call.
+        _source = "atlas" if r.status_code == 429 and float(r.headers.get("retry-after") or 0) > 120 else "openalex"
+    except httpx.HTTPError:
+        _source = "atlas"
+    return _source
+
+
+ATLAS_FIELDS = ("author_id,name,institution,topics,venues,works_count,papers,cited_by_count,h_index,i10_index,counts_by_year,"
+                "affiliations,recent_papers,role,role_inferred,orcid,department")
+
+
+def atlas_author(r: dict) -> dict:
+    """A `researchers` row in the shape the OpenAlex code expects downstream, papers included (the card's
+    recent five), so no further lookup is needed. Links go to the atlas's own profile page."""
+    return {
+        "id": f"https://openalex.org/{r['author_id']}", "display_name": r.get("name"), "orcid": r.get("orcid"),
+        "works_count": r.get("works_count") or r.get("papers"), "cited_by_count": r.get("cited_by_count"),
+        "summary_stats": {"h_index": r.get("h_index"), "i10_index": r.get("i10_index")},
+        "last_known_institutions": [{"id": None, "display_name": r.get("institution")}] if r.get("institution") else [],
+        "affiliations": r.get("affiliations") or [], "display_name_alternatives": [],
+        "topics": [{"display_name": t} for t in (r.get("topics") or [])[:5]],
+        "counts_by_year": r.get("counts_by_year") or [],
+        "papers": [{"id": f"https://openalex.org/{w.get('paper_id')}", "display_name": w.get("title"), "publication_year": w.get("year"), "doi": None,
+                    "cited_by_count": None, "primary_location": {"source": {"display_name": w.get("venue")}}, "authorships": []}
+                   for w in (r.get("recent_papers") or []) if isinstance(w, dict)],
+        "role_hint": r.get("role") or r.get("role_inferred"), "department_hint": r.get("department"),
+        "profile_url": f"/r/{r['author_id']}",
+    }
+
+
+def s2_author(a: dict) -> dict:
+    """A Semantic Scholar author record in the shape the OpenAlex code expects downstream. Topics are the
+    S2 field categories of their papers (coarse); the papers themselves come along, so no per-author
+    works call is needed later. Years stand in for counts_by_year."""
+    papers = sorted((p for p in a.get("papers") or [] if p.get("year")), key=lambda p: -p["year"])
+    cats = Counter(c["category"] for p in papers[:40] for c in (p.get("s2FieldsOfStudy") or []))
+    years = Counter(p["year"] for p in papers)
+    inst = (a.get("affiliations") or [None])[0]
+    return {
+        "id": f"https://www.semanticscholar.org/author/{a['authorId']}", "display_name": a.get("name"),
+        "orcid": (a.get("externalIds") or {}).get("ORCID"), "works_count": a.get("paperCount"), "cited_by_count": a.get("citationCount"),
+        "summary_stats": {"h_index": a.get("hIndex")},
+        "last_known_institutions": [{"id": None, "display_name": inst}] if inst else [],
+        "affiliations": [], "display_name_alternatives": [],
+        "topics": [{"display_name": c} for c, _ in cats.most_common(5)],
+        "counts_by_year": [{"year": y, "works_count": n} for y, n in years.items()],
+        "papers": [{"id": f"https://www.semanticscholar.org/paper/{p['paperId']}", "display_name": p.get("title"), "publication_year": p.get("year"),
+                    "doi": None, "cited_by_count": p.get("citationCount"),
+                    "primary_location": {"source": {"display_name": p.get("venue") or None}}, "authorships": []} for p in papers[:25]],
+        "profile_url": f"https://www.semanticscholar.org/author/{a['authorId']}",
+    }
+
+
+S2_AUTHOR_FIELDS = "authorId,name,affiliations,paperCount,citationCount,hIndex,externalIds,papers.title,papers.year,papers.venue,papers.citationCount,papers.s2FieldsOfStudy"
+
+
 def _sb() -> httpx.Client:
     return httpx.Client(
         base_url=os.environ["SUPABASE_URL"] + "/rest/v1", timeout=60,
@@ -356,7 +459,7 @@ def sb_get(table: str, **params) -> list[dict]:
     """Bare values are equality filters (connect.py relies on that); PostgREST operators and the
     select/order/limit keywords pass through."""
     def fmt(k, v):
-        return v if k in ("select", "order", "limit") or re.match(r"^(eq|neq|cs|in|gte|lte|like|ilike)\.", str(v)) else f"eq.{v}"
+        return v if k in ("select", "order", "limit", "offset") or re.match(r"^(eq|neq|gt|gte|lt|lte|like|ilike|in|cs|cd|is|not|fts|plfts|wfts)[.(]", str(v)) else f"eq.{v}"
     r = _sb().get(f"/{table}", params={k: fmt(k, v) for k, v in params.items()})
     r.raise_for_status()
     return r.json()
@@ -426,6 +529,61 @@ def venue(w):
     return ((w.get("primary_location") or {}).get("source") or {}).get("display_name")
 
 
+# --- homepage reads, started the moment an agent sends someone -------------------------------
+# Pages are fetched ten at a time. Two kinds of reader pull from ONE send-ordered list: the desktop
+# model, one at a time (LM Studio interleaves anything more), and Sonnet, up to six in parallel, so
+# nobody queues behind the desktop. Whoever claims a person reads them; the result waits in a Future
+# that enrich() collects in rank order. People the ranking drops are removed before anyone claims them.
+_fetch_pool = ThreadPoolExecutor(max_workers=10)
+_local_pool = ThreadPoolExecutor(max_workers=1)
+_remote_pool = ThreadPoolExecutor(max_workers=6)
+_todo: deque = deque()
+_todo_lock = threading.Lock()
+_reads: dict[str, Future] = {}
+
+
+def enrich_prompt(p: dict) -> str:
+    return (f"Find the current homepage or lab page of {p['name']}, {p.get('institution') or ''} "
+            f"(works on: {'; '.join((p.get('topics') or [])[:3])}). Report their stated title, department, whether they "
+            f"supervise students, how many people a lab page lists, any open-position note quoted verbatim with "
+            f"its date, any announced upcoming talk with its date, venue and city, any grant or award named in "
+            f"the last year with its date, any leave or sabbatical note with dates, the city they are in, and "
+            f"whether they are active, retired or deceased. Only what the pages state; no date unless written.")
+
+
+def enqueue_read(person: dict) -> None:
+    """Called by an agent as it sends someone: fetch their pages now, and offer them to both readers."""
+    # A fresh context copy per thread: one Context object cannot be entered by two threads at once.
+    person["_pages"] = _fetch_pool.submit(contextvars.copy_context().run, fetch_pages, person)
+    _reads[person["openalex_id"]] = Future()
+    with _todo_lock:
+        _todo.append(person)
+    _local_pool.submit(contextvars.copy_context().run, _claim_and_read, "local")
+    if MAIN == "openrouter":
+        _remote_pool.submit(contextvars.copy_context().run, _claim_and_read, "sonnet")
+
+
+def _claim_and_read(via: str) -> None:
+    with _todo_lock:
+        person = _todo.popleft() if _todo else None
+    if person is None:
+        return
+    fut = _reads[person["openalex_id"]]
+    t0 = time.monotonic()
+    try:
+        pages = person["_pages"].result()
+        e = llm_enrich(enrich_prompt(person), person=person, pages=pages, remote=(via == "sonnet"))
+        upd = {k: v for k, v in e.model_dump().items() if v not in (None, [], "unknown", "none")}
+        upd["source_urls"] = person.get("source_urls", []) + e.source_urls
+        emit(type="enriched", agent=person.get("_agent"), via=via, openalex_id=person["openalex_id"], name=person["name"],
+             role=upd.get("role"), openings=upd.get("openings"), upcoming_talk=upd.get("upcoming_talk"), talk_date=upd.get("talk_date"),
+             status=upd.get("status"), homepage=upd.get("homepage"), ms=int((time.monotonic() - t0) * 1000))
+        fut.set_result(upd)
+    except Exception as ex:
+        print("read failed:", person["name"], via, ex, file=sys.stderr)
+        fut.set_result({})
+
+
 # --- nodes -------------------------------------------------------------------------------------
 
 def load_user(state: State) -> State:
@@ -451,7 +609,13 @@ def load_user(state: State) -> State:
     ob = dict(user.get("onboarding") or {})
     if user.get("question"):
         ob["goal"] = user["question"]           # the one question replaces the three-answer script
-    field = ob.get("field") or " ".join(x for x in (cand.get("summary"), cand.get("field"), cand.get("subfield")) if x)
+    work = user.get("work") or {}
+    # The run starts the moment the question is answered, often before the uploads have been read: the
+    # form's own words (interests, department) stand in for the candidate profile then.
+    field = (ob.get("field") or " ".join(x for x in (cand.get("summary"), cand.get("field"), cand.get("subfield")) if x)
+             or " ".join(x for x in (work.get("interests"), work.get("department")) if x))
+    if not me and (work.get("institution") or work.get("interests")):
+        me = {"institution": work.get("institution"), "topics": [t.strip() for t in (work.get("interests") or "").split(",") if t.strip()][:5]}
     lines = [f"Name: {user['display_name']}",
              f"Research: {field}",
              f"Wants an introduction to: {ob.get('reach', '')}",
@@ -463,6 +627,8 @@ def load_user(state: State) -> State:
     career = ((user.get("work") or {}).get("career_stage") or "").lower()
     stage = next((v for k, v in STAGES.items() if k in career), None)
     emit(type="user", text="\n".join(lines[1:]), stage=stage)
+    if pick_source() == "s2":
+        emit(type="tool", name="source", input="Semantic Scholar (OpenAlex's daily budget is spent)", ms=0)
     return {"user": {**user, "onboarding": ob}, "user_text": "\n".join(lines), "me": me, "titles": titles,
             **({"stage": stage} if stage else {})}
 
@@ -547,6 +713,40 @@ def search(state: State) -> State:
 
     def lookup(i, query):
         local, hits = Counter(), defaultdict(int)
+        if _source == "atlas":
+            rows, ms = timed(sb_get, "papers", select="paper_id,title,year,cited_by_count,author_ids", title=f"plfts(english).{query}",
+                             year=f"gte.{SINCE - 2}", order="cited_by_count.desc.nullslast", limit="100")
+            for w in rows:
+                auths = w.get("author_ids") or []
+                for n, aid in enumerate(auths):
+                    if aid and aid != me:
+                        local[aid] += ((2 if n in (0, len(auths) - 1) else 1) * (1 + math.log1p(w.get("cited_by_count") or 0) / 5))
+                        hits[aid] += 1
+            emit(type="tool", agent=i, name="atlas.papers.search", input=query, works=len(rows), new_authors=len(local), ms=ms)
+            # Many authors are only names on an edge; the profiled ones are the candidates, so look wider.
+            ids = [aid for aid, _ in local.most_common()][:PER_AGENT * 4]
+            got, ms = timed(sb_get, "researchers", select=ATLAS_FIELDS, author_id=f"in.({','.join(ids)})") if ids else ([], 0)
+            authors = sorted((atlas_author(r) for r in got), key=lambda a: -local[short(a["id"])])[:PER_AGENT]
+            keep = [a for a in authors if recent(a) > 0 and (a.get("works_count") or 0) >= 10]
+            emit(type="tool", agent=i, name="atlas.researchers", input=f"{len(ids)} ids", active=len(keep), dropped=len(authors) - len(keep), ms=ms)
+            return keep, local, len(rows)
+        if _source == "s2":
+            got, ms = timed(s2, "/paper/search", query=query, year=f"{SINCE}-", fields="paperId,citationCount,authors", limit=100)
+            works = got.get("data") or []
+            for w in works:
+                auths = w.get("authors") or []
+                for n, a in enumerate(auths):
+                    aid = a.get("authorId")
+                    if aid and aid != me:
+                        local[aid] += ((2 if n in (0, len(auths) - 1) else 1) * (1 + math.log1p(w.get("citationCount") or 0) / 5))
+                        hits[aid] += 1
+            emit(type="tool", agent=i, name="s2.paper.search", input=query, works=len(works), new_authors=len(local), ms=ms)
+            ids = [aid for aid, _ in local.most_common() if hits[aid] >= 2][:PER_AGENT] or [aid for aid, _ in local.most_common()][:PER_AGENT]
+            got, ms = timed(s2, "/author/batch", method="POST", json_body={"ids": ids}, fields=S2_AUTHOR_FIELDS) if ids else ([], 0)
+            authors = [s2_author(a) for a in got if a]
+            keep = [a for a in authors if recent(a) > 0 and (a.get("works_count") or 0) >= 10]
+            emit(type="tool", agent=i, name="s2.authors", input=f"{len(ids)} ids", active=len(keep), dropped=len(authors) - len(keep), ms=ms)
+            return sorted(keep, key=lambda a: -local[short(a["id"])]), local, len(works)
         works, ms = timed(oa, "/works", search=query, filter=f"publication_year:>{SINCE - 1},type:article",
                           per_page=100, select="id,cited_by_count,authorships")
         for w in works["results"]:
@@ -617,7 +817,10 @@ def search(state: State) -> State:
                 if first:
                     sent += 1
                     by_inst[inst] += 1
-                    emit(type="finding", agent=i, why=j.why, person={"name": a["display_name"], "openalex_id": aid, "institution": inst})
+                    url = a.get("profile_url") or f"https://openalex.org/{aid}"
+                    emit(type="finding", agent=i, why=j.why, person={"name": a["display_name"], "openalex_id": aid, "institution": inst, "url": url})
+                    enqueue_read({"name": a["display_name"], "openalex_id": aid, "institution": inst, "_agent": i,
+                                  "topics": [t["display_name"] for t in (a.get("topics") or [])[:3]], "source_urls": [url]})
             if sent >= 2 or attempt:
                 break
             # Too little fit: rewrite the query once, on the child's own model, and search again.
@@ -647,7 +850,7 @@ def search(state: State) -> State:
     emit(type="candidates", people=[{"name": a["display_name"], "openalex_id": short(a["id"]),
                                      "institution": (a.get("last_known_institutions") or [{}])[0].get("display_name"),
                                      "works": a.get("works_count"), "topics": [t["display_name"] for t in (a.get("topics") or [])[:3]],
-                                     "why": reasons[short(a["id"])]}
+                                     "why": reasons[short(a["id"])], "url": a.get("profile_url") or f"https://openalex.org/{short(a['id'])}"}
                                     for a in keep])
     return {"candidates": [{**a, "discovery_score": round(total[short(a["id"])], 2), "why": reasons[short(a["id"])]} for a in keep]}
 
@@ -675,9 +878,12 @@ def build_profiles(state: State) -> State:
     def one(job) -> dict:
         k, a = job
         aid = short(a["id"])
-        got, ms = timed(oa, "/works", filter=f"author.id:{aid},publication_year:>{SINCE - 1}", sort="publication_date:desc",
-                        per_page=25, select=WORK_FIELDS)
-        works = got["results"]
+        if "papers" in a:                                   # Semantic Scholar: the author record brought its papers
+            works, ms = [w for w in a["papers"] if (w.get("publication_year") or 0) >= SINCE], 0
+        else:
+            got, ms = timed(oa, "/works", filter=f"author.id:{aid},publication_year:>{SINCE - 1}", sort="publication_date:desc",
+                            per_page=25, select=WORK_FIELDS)
+            works = got["results"]
         mine = [next((x for x in w.get("authorships") or [] if short((x.get("author") or {}).get("id")) == aid), {})
                 for w in works]
         multi = [(w, m) for w, m in zip(works, mine) if len(w.get("authorships") or []) > 1]
@@ -691,6 +897,7 @@ def build_profiles(state: State) -> State:
             guess = "likely principal investigator"
         elif multi and career <= 6 and pos["first"] / len(multi) >= 0.4:
             guess = "likely student or postdoc"
+        guess = a.get("role_hint") or guess
         inst = (a.get("last_known_institutions") or [{}])[0]
         # `name` rather than `institution` so render_stored's _txt() picks the label up.
         past = [{"name": f["institution"]["display_name"], "start_year": min(f["years"]), "end_year": max(f["years"])}
@@ -701,7 +908,7 @@ def build_profiles(state: State) -> State:
         prof = {
             "name": a["display_name"], "orcid": short(a.get("orcid")), "openalex_id": aid,
             "institution": inst.get("display_name"), "institution_id": short(inst.get("id")),
-            "department": None, "raw_affiliation": None, "role": None, "role_inferred": guess,
+            "department": a.get("department_hint"), "raw_affiliation": None, "role": None, "role_inferred": guess,
             "first_paper_year": first_year, "papers": a.get("works_count"),
             "papers_last_2y": sum(c["works_count"] for c in a.get("counts_by_year") or [] if c["year"] >= year - 1),
             "works_count": a.get("works_count"), "cited_by_count": a.get("cited_by_count"),
@@ -714,7 +921,8 @@ def build_profiles(state: State) -> State:
                               for w in works[:5] if w.get("display_name")],
             "past_institutions": past, "display_name_alternatives": a.get("display_name_alternatives") or [],
             "students": "unknown", "group_size": None, "openings": "unknown", "upcoming_talk": "none",
-            "status": "unknown", "homepage": None, "source_urls": [f"https://openalex.org/{aid}"],
+            "status": "unknown", "homepage": None, "source_urls": [a.get("profile_url") or f"https://openalex.org/{aid}"],
+            "url": a.get("profile_url") or f"https://openalex.org/{aid}",
             "summary": f"{a['display_name']} ({inst.get('display_name') or 'unknown institution'}). "
                        f"Topics: {'; '.join(topics)}. Recent: {' | '.join(titles[:3])}",
             "discovery_score": a["discovery_score"], "why": a.get("why") or [],
@@ -722,7 +930,7 @@ def build_profiles(state: State) -> State:
         emit(type="tool", agent=k % QUERIES, name="openalex.works.author", input=a["display_name"], papers=len(works), role=guess, ms=ms)
         return {**prof, "_text": render_stored(prof)}
 
-    results = RunnableLambda(one).batch(list(enumerate(state["candidates"])), config={"max_concurrency": 5}, return_exceptions=True)
+    results = RunnableLambda(one).batch(list(enumerate(state["candidates"])), config={"max_concurrency": 10}, return_exceptions=True)
     for r in results:
         if isinstance(r, Exception):
             print("profile failed:", r, file=sys.stderr)
@@ -743,59 +951,61 @@ def rank(state: State) -> State:
     scored.sort(key=lambda s: -s[0])
     ranked = [{**p, "score": round(s, 4)} for s, p in scored[:TARGET]]
     emit(type="ranked", people=[{"name": p["name"], "openalex_id": p["openalex_id"], "institution": p.get("institution"),
-                                 "score": p["score"], "role": p.get("role_inferred"), "topics": p["topics"][:3]} for p in ranked])
+                                 "score": p["score"], "role": p.get("role_inferred"), "topics": p["topics"][:3], "url": p.get("url")} for p in ranked])
     return {"ranked": ranked}
 
 
 def enrich(state: State) -> State:
-    """The only web reading, and only for the finalists: what a homepage says that OpenAlex cannot."""
-    def one(job) -> dict:
-        k, p = job
-        t0 = time.monotonic()
-        try:
-            e = llm_enrich(person={**p, "_agent": k % QUERIES}, prompt=
-                f"Find the current homepage or lab page of {p['name']}, {p.get('institution') or ''} "
-                f"(works on: {'; '.join(p['topics'][:3])}). Report their stated title, department, whether they "
-                f"supervise students, how many people a lab page lists, any open-position note quoted verbatim with "
-                f"its date, any announced upcoming talk with its date, venue and city, any grant or award named in "
-                f"the last year with its date, any leave or sabbatical note with dates, the city they are in, and "
-                f"whether they are active, retired or deceased. Only what the pages state; no date unless written.")
-        except Exception as ex:
-            print("enrich failed:", p["name"], ex, file=sys.stderr)
-            return p
-        upd = {k: v for k, v in e.model_dump().items() if v not in (None, [], "unknown", "none")}
-        upd["source_urls"] = p["source_urls"] + e.source_urls
-        emit(type="enriched", agent=k % QUERIES, openalex_id=p["openalex_id"], name=p["name"], role=upd.get("role"), openings=upd.get("openings"),
-             upcoming_talk=upd.get("upcoming_talk"), talk_date=upd.get("talk_date"), status=upd.get("status"), homepage=upd.get("homepage"),
-             ms=int((time.monotonic() - t0) * 1000))
-        return {**p, **upd}
+    """Collects the homepage reads the agents started at send time, in rank order, and asks the main
+    agent for pitches five at a time as soon as those five are in. Nobody the ranking dropped gets read."""
+    ranked_ids = {p["openalex_id"] for p in state["ranked"]}
+    with _todo_lock:
+        dropped = [p for p in _todo if p["openalex_id"] not in ranked_ids]
+        for p in dropped:
+            _todo.remove(p)
+            _reads[p["openalex_id"]].set_result({})
 
-    ranked = RunnableLambda(one).batch(list(enumerate(state["ranked"])), config={"max_concurrency": 4})
-    return {"ranked": [p for p in ranked if p.get("status") not in ("retired", "deceased", "left_academia")]}
+    def one(p: dict) -> dict:
+        fut = _reads.get(p["openalex_id"])
+        if fut is None:          # a profile the agents never sent (nothing today; kept for safety)
+            enqueue_read({**p, "_agent": 0})
+            fut = _reads[p["openalex_id"]]
+        return {**p, **fut.result()}
+
+    ranked, futures = [], []
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        for i in range(0, len(state["ranked"]), 5):
+            batch = [one(p) for p in state["ranked"][i:i + 5]]
+            batch = [p for p in batch if p.get("status") not in ("retired", "deceased", "left_academia")]
+            ranked += batch
+            futures.append(pool.submit(contextvars.copy_context().run, pitch_batch, state["user_text"], batch))
+        pitches = {}
+        for f in futures:
+            pitches.update(f.result())
+    return {"ranked": [{**p, "pitch": pitches.get(p["openalex_id"])} for p in ranked]}
 
 
-def consolidate(state: State) -> State:
-    """The main agent writes the words the user reads: for each of the ranked, who they are, why they fit
-    (from the finder's reason, the profile and the homepage) and the warmest way in. Five a call so the
-    list fills progressively; a failed batch leaves those rows with the finder's reason alone."""
-    ranked = state["ranked"]
+def pitch_batch(user_text: str, batch: list[dict]) -> dict:
+    """The main agent writes the words the user reads: for each researcher, who they are, why they fit
+    (from the finder's reason, the profile and the homepage) and the warmest way in. A failed batch
+    leaves those rows with the finder's reason alone."""
+    if not batch:
+        return {}
+    cards = "\n\n".join(
+        f"openalex_id: {p['openalex_id']}\nFinder's reason: {' | '.join(p.get('why') or []) or 'none'}\n"
+        f"Homepage facts: role={p.get('role')}, openings={p.get('openings')}, talk={p.get('upcoming_talk')}, status={p.get('status')}\n{p['_text']}"
+        for p in batch)
+    try:
+        res, ms = timed(llm_pitch, f"The user:\n{user_text}\n\nFor EACH researcher below write who, why and way_in, in plain words, "
+                                   f"no flattery, no invented facts, each field under 35 words. Return one item per openalex_id.\n\n{cards}")
+    except Exception as ex:
+        print("pitch failed:", ex, file=sys.stderr)
+        return {}
     out = {}
-    for i in range(0, len(ranked), 5):
-        batch = ranked[i:i + 5]
-        cards = "\n\n".join(
-            f"openalex_id: {p['openalex_id']}\nFinder's reason: {' | '.join(p.get('why') or []) or 'none'}\n"
-            f"Homepage facts: role={p.get('role')}, openings={p.get('openings')}, talk={p.get('upcoming_talk')}, status={p.get('status')}\n{p['_text']}"
-            for p in batch)
-        try:
-            res, ms = timed(llm_pitch, f"The user:\n{state['user_text']}\n\nFor EACH researcher below write who, why and way_in, in plain words, "
-                                       f"no flattery, no invented facts, each field under 35 words. Return one item per openalex_id.\n\n{cards}")
-        except Exception as ex:
-            print("pitch failed:", ex, file=sys.stderr)
-            continue
-        for item in res.items:
-            out[item.openalex_id] = item.model_dump()
-            emit(type="pitched", **item.model_dump(), ms=ms)
-    return {"ranked": [{**p, "pitch": out.get(p["openalex_id"])} for p in ranked]}
+    for item in res.items:
+        out[item.openalex_id] = item.model_dump()
+        emit(type="pitched", **item.model_dump(), ms=ms)
+    return out
 
 
 def store_goal(user_id: str, goal_type: str, stage: str) -> None:
@@ -821,7 +1031,7 @@ def write(state: State) -> State:
 def build():
     g = StateGraph(State)
     steps = [("load_user", load_user), ("plan", plan), ("search", search), ("shortlist", shortlist),
-             ("build_profiles", build_profiles), ("rank", rank), ("enrich", enrich), ("consolidate", consolidate), ("write", write)]
+             ("build_profiles", build_profiles), ("rank", rank), ("enrich", enrich), ("write", write)]
     for name, fn in steps:
         g.add_node(name, fn)
     g.add_edge(START, steps[0][0])

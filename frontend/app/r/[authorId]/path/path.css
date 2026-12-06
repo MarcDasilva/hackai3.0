@@ -85,6 +85,8 @@
  * are absolute with left/top set inline; only the offset transform lives here.
  */
 .map-wrap { position: relative; width: 100%; aspect-ratio: 21 / 9; min-height: 340px; }
+/* Alternatives take their own lanes in front of and behind the main one, so the map needs more height. */
+.map-wrap:not([data-paths="1"]) { aspect-ratio: 16 / 9; }
 .map-stage { display: block; width: 100%; height: 100%; }
 .map-name { position: absolute; display: grid; justify-items: center; width: 150px; text-align: center; text-decoration: none; color: var(--ink); will-change: left, top; }
 .map-name b { font: 500 15px/1.2 var(--display); letter-spacing: -.03em; text-wrap: balance; }
@@ -97,6 +99,10 @@
 .map-hop .chain-label { position: static; font-size: 12px; }
 .map-hop .chain-evidence { top: calc(100% + 8px); width: 250px; }
 .map-hop:hover .chain-evidence, .map-hop:focus-within .chain-evidence { opacity: 1; pointer-events: auto; }
+/* Alternatives share the map in grey; hovering an alternative's hop still opens its evidence. */
+.map-name.map-alt b, .map-name.map-alt small, .map-hop.map-alt .chain-label { color: #a2a69c; }
+.map-hop.map-alt .chain-label { font-size: 11px; opacity: .8; }
+.map-name.map-alt:hover b, .map-name.map-alt.is-hot b, .map-name.map-alt:focus-visible b { color: var(--ink); }
 /* An open evidence card sits above the names and the other labels. */
 .map-hop:hover, .map-hop:focus-within { z-index: 4; }
 
