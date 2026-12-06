@@ -94,7 +94,7 @@ class _Sb:
 
 
 prospect._sb = lambda: _Sb()
-prospect._call = lambda prompt, schema: schema(subject="Intro to Anna Levin", body="Hi Marc, could you introduce me?")
+prospect._call = lambda prompt, schema, **kw: schema(subject="Intro to Anna Levin", body="Hi Marc, could you introduce me?")
 _real_sb_get = fake_sb_get
 
 
