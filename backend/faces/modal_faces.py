@@ -173,11 +173,12 @@ class Faces:
                 "annotated_png": png(board)}
 
     @modal.method()
-    def pipeline_test(self, group_data: bytes, refs: dict[str, bytes]) -> dict:
+    def pipeline_test(self, group_data: bytes, refs: dict[str, bytes], min_px: int | None = None) -> dict:
         """Dry run of POST /photos with local reference photos standing in for researcher_faces.
         Same rules as production (core.usable, core.assign at the CURRENT thresholds); nothing is
         written and no threshold is changed. Returns per-face crops, the full score matrix and the
-        decision for every face, plus an annotated group photo."""
+        decision for every face, plus an annotated group photo. `min_px` overrides the minimum face
+        size for this dry run only (testing small faces); production keeps core.MIN_FACE_PX."""
         import cv2
         from insightface.utils.face_align import norm_crop
 
@@ -211,7 +212,7 @@ class Faces:
             d = {"bbox": [float(v) for v in f.bbox], "det_score": float(f.det_score),
                  "embedding": f.normed_embedding}
             sims = {n: round(core.cosine(f.normed_embedding, e), 4) for n, e in gallery.items()}
-            usable = core.usable(d)
+            usable = core.usable(d, core.MIN_FACE_PX if min_px is None else min_px)
             if usable:
                 candidates[i] = list(sims.items())
             faces.append({"face_index": i, "bbox": [round(v / gscale) for v in d["bbox"]],
@@ -229,7 +230,7 @@ class Faces:
             x1, y1, x2, y2 = (int(v) for v in f.bbox)
             cv2.rectangle(board, (x1, y1), (x2, y2), colour, 2)
             cv2.putText(board, f"#{fc['face_index']}", (x1, max(y1 - 6, 12)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, colour, 2)
-        return {"threshold": core.MATCH_THRESHOLD, "margin": core.MATCH_MARGIN, "min_face_px": core.MIN_FACE_PX,
+        return {"threshold": core.MATCH_THRESHOLD, "margin": core.MATCH_MARGIN, "min_face_px": core.MIN_FACE_PX if min_px is None else min_px,
                 "group_size": [int(gimg.shape[1] / gscale), int(gimg.shape[0] / gscale)],
                 "refs": ref_out, "faces": faces, "annotated_png": png(board)}
 
@@ -274,11 +275,13 @@ def compare(ref: str, group: str, out: str = "data/faces/out"):
 
 
 @app.local_entrypoint()
-def pipeline_test(group: str, refs: str, out: str = "data/faces/out_pipeline"):
+def pipeline_test(group: str, refs: str, out: str = "data/faces/out_pipeline", min_px: int = -1):
     """Dry run of the group-photo matching against local reference photos (comma-separated).
+    --min-px N searches faces down to N px for this run (default: production's minimum).
     Writes annotated.png, ref_<name>_aligned.png, face<i>_{crop,aligned}.png and results.json."""
     ref_paths = [Path(p.strip()) for p in refs.split(",") if p.strip()]
-    res = Faces().pipeline_test.remote(Path(group).read_bytes(), {p.stem: p.read_bytes() for p in ref_paths})
+    res = Faces().pipeline_test.remote(Path(group).read_bytes(), {p.stem: p.read_bytes() for p in ref_paths},
+                                          None if min_px < 0 else min_px)
     d = Path(out)
     d.mkdir(parents=True, exist_ok=True)
     (d / "annotated.png").write_bytes(res.pop("annotated_png"))
@@ -292,7 +295,7 @@ def pipeline_test(group: str, refs: str, out: str = "data/faces/out_pipeline"):
 
     names = list(res["refs"])
     print(f"group {res['group_size'][0]}x{res['group_size'][1]}; threshold {res['threshold']}, "
-          f"margin {res['margin']}, min face {res['min_face_px']} px (unchanged)")
+          f"margin {res['margin']}, min face {res['min_face_px']} px" + (" (test override)" if min_px >= 0 else " (unchanged)"))
     for n, r in res["refs"].items():
         print(f"  ref {n}: {r.get('faces_found')} face(s) found" + (f", using {r['face_px']} px det {r['det_score']}" if r.get("face_px") else ""))
     print("\nface  px   det    " + "  ".join(f"{n[-12:]:>12s}" for n in names) + "   decision")

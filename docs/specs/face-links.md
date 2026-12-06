@@ -19,7 +19,7 @@ This replaces the build spec's "facial recognition is out of scope" line for thi
 | Researcher gallery | Filled by `connect.py` (`pipeline/headshots.py`): the pages graph.py found for each linked candidate are scraped for a portrait and embedded. Ten researchers as of Dec 5, 2026 (see Test results) |
 | Path search | A match is also a `photo` edge (`link_edges`, p = the match similarity) when the user has an author id, so `find_path` routes through it |
 | Dashboard upload screen | Not built; test with local images |
-| Match threshold | 0.7 (see Test results) |
+| Match threshold | 0.5 (see Test results) |
 
 ## How it works
 
@@ -48,13 +48,15 @@ searches filter on it; changing the model means re-embedding the gallery.
 
 ### Matching rules (`faces/core.py`)
 
-- A group-photo face is searched only if it is at least **40 px** across with detection score
-  **0.6** or more. Smaller faces carry too little detail to identify and are marked skipped.
+- A group-photo face is searched only if it is at least **40 px** across (`FACE_MIN_PX`) with
+  detection score **0.6** or more. Smaller faces carry too little detail to identify and are marked
+  skipped. Faces of 30-35 px can still identify a person (see Test results); start the API with
+  `FACE_MIN_PX=30` to search them.
 - The uploader's face is the **single** closest face to their reference, if its similarity is at
   least **0.40**. Only one face is removed, so a lookalike in the photo is still searched.
   Their own `author_id` (from `profiles`) is also excluded from results.
 - A face matches only its **top** researcher, and only when the score is at least
-  **0.7** (`FACE_MATCH_THRESHOLD`) and beats the runner-up by **0.08** (`FACE_MATCH_MARGIN`).
+  **0.5** (`FACE_MATCH_THRESHOLD`) and beats the runner-up by **0.08** (`FACE_MATCH_MARGIN`).
   A face is never given its second choice.
 - If two faces claim the same researcher, the higher score keeps it; the other stays unmatched.
 - Uploads must be PNG or JPEG, checked from the file's first bytes (415 otherwise), and at most
@@ -127,6 +129,7 @@ uv run modal run -m faces.modal_faces::calibrate --images a.jpg,b.jpg [--exclude
 # Debugging; nothing is written to Supabase and no threshold changes
 uv run modal run -m faces.modal_faces::compare --ref me.jpg --group group.jpg
 uv run modal run -m faces.modal_faces::pipeline_test --group group.jpg --refs a.jpg,b.jpg,c.jpg
+uv run modal run -m faces.modal_faces::pipeline_test --group group.jpg --refs a.jpg --min-px 0   # search tiny faces too
 ```
 
 `compare` and `pipeline_test` save to `data/faces/out*/`: an annotated photo with numbered boxes,
@@ -188,6 +191,8 @@ gallery: Papernot 0.594, Precup 0.764, Poupart 0.867, Zemel 0.925, every one lin
 person with the runner-up at most 0.13. Three people outside the gallery (Mitchell, Malik, Fidler)
 scored at most 0.121 and got no link. On that evidence Marc set the threshold to 0.7: Papernot's
 seven-year-older photo (0.594) no longer links, the other three do, and a stranger sits 0.58 below the bar.
+On Dec 6 it was lowered to 0.5 so that Papernot's older photo and small faces in conference photos link
+(`test_group_image_4`: a 35 px face matched its headshot at 0.673, every stranger at most 0.27).
 Writes under a concurrent bulk load hit Supabase 503s and
 lock timeouts, so the scraper retries three times.
 
@@ -200,6 +205,14 @@ uploader's face marked `self` and the rest `unmatched` (the gallery is empty). O
 `photo_uploads` row, 12 `photo_faces` rows and the stored photo were written, and the user's own
 session could read its 12 face rows through row-level security.
 
+Small faces, end to end (Dec 6, 2026): Alfred C. H. Yu's headshot (`A5043240366`, 411 px) was added
+to `researcher_faces`, and a temporary user uploaded a 1134x2016 conference photo with seven 31-35 px
+faces to an API started with `FACE_MIN_PX=30`. His face matched at 0.673 (runner-up 0.08), the other
+six stayed unmatched, and one `user_links` row was written. The same photo also holds Levi Fleischer,
+added by hand as researcher `levi-fleischer` (`seed_id` `manual`, not on OpenAlex) with his headshot
+and a `photo` edge to Alfred Yu at p 0.9 (confirmed by the user; the faces scored 0.475 and 0.673). A
+second photo matched his face to that headshot at 0.716, with no other researcher above 0.11.
+
 Model runs:
 
 Run with `compare` and `pipeline_test` on photos in `backend/data/faces/` (not committed).
@@ -211,7 +224,7 @@ Run with `compare` and `pipeline_test` on photos in `backend/data/faces/` (not c
 | Twelve people, 1440x1080 | 12 | 56-73 px | One match at 0.776 (runner-up 0.059); other 11 unmatched |
 
 Across these runs same-person pairs scored 0.72-0.78 and every different-person pair scored at
-most 0.31, so 0.45 sat in the gap (since raised to 0.7, above). That is 2 same-person pairs against a small gallery, enough to
+most 0.31, so 0.45 sat in the gap (since raised to 0.7, then set to 0.5, above). That is 2 same-person pairs against a small gallery, enough to
 show the model works but not to fix the threshold. Wrong matches grow with gallery size, so the
 threshold must be rechecked once the gallery holds hundreds of researchers.
 

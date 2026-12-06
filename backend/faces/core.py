@@ -14,14 +14,14 @@ import numpy as np
 MODEL = "buffalo_l"
 
 # Override per deploy with env vars rather than editing, so a calibrated number lives with the deployment.
-# 0.7 is Marc's call (2026-12-05) after the ten-researcher run: same-person pairs scored 0.59-0.93 and
-# strangers at most 0.13, so 0.7 trades a missed older photo (Papernot 0.59) for a near-zero false link.
-MATCH_THRESHOLD = float(os.environ.get("FACE_MATCH_THRESHOLD", "0.7"))
+# 0.5 (2026-12-06, lowered from Marc's 0.7): same-person pairs have scored 0.59-0.93, including Papernot's
+# older photo (0.59) and a 35 px conference-photo face (0.67), while strangers have scored at most 0.31.
+MATCH_THRESHOLD = float(os.environ.get("FACE_MATCH_THRESHOLD", "0.5"))
 MATCH_MARGIN = float(os.environ.get("FACE_MATCH_MARGIN", "0.08"))
 SELF_THRESHOLD = float(os.environ.get("FACE_SELF_THRESHOLD", "0.40"))
 
 # Faces in a group photo: smaller or less certain than this are not worth searching.
-MIN_FACE_PX = 40
+MIN_FACE_PX = int(os.environ.get("FACE_MIN_PX", "40"))
 MIN_DET_SCORE = 0.6
 # Gallery headshots are held to a higher bar: a bad reference poisons every later search.
 GALLERY_MIN_FACE_PX = 80
