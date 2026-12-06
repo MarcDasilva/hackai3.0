@@ -330,6 +330,8 @@ export default function PathMap({ views: given, sel, profile, anchored, short, E
         </a>
       ))}
       {views.map(view => view.hops.map((hop, i) => {
+        // The user→anchor hop is the SAME segment on every route: one label, on the chosen route, not one per path.
+        if (anchored && i === 0 && pathKey(view) !== chosenKey) return null;
         const k = `${pathKey(view)}#${i}`;
         return (
           <div key={k} ref={e => { if (e) hopEls.current.set(k, e); else hopEls.current.delete(k); }}
