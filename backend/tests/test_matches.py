@@ -85,3 +85,23 @@ def test_no_start_node_means_no_routes(monkeypatch):
     prof = {**PROFILE, "author_id": None}
     res = matches.find_matches(FakeSB(prof, CANDS, NEAR, ROWS), "u", goal="collaboration")
     assert all(m["route_status"] == "no_start" for m in res["matches"])
+
+
+class NoPathSB(FakeSB):
+    def rpc(self, fn, args):
+        return [] if fn == "find_path" else super().rpc(fn, args)
+
+
+def test_stored_six_hop_path_stands_in_when_the_live_search_is_empty(monkeypatch):
+    monkeypatch.setattr(matches, "embed", lambda t, url=None: [[1.0, 0.0], [0.8, 0.6], [0.0, 1.0]])
+    stored = [{"step": 1, "author_id": "W1", "name": "Web PI", "via_type": "coauthor", "probability": "0.4"},
+              {"step": 0, "author_id": "ME", "name": "Me", "via_type": None, "probability": None}]
+    cands = [{**CANDS[0], "path": stored, "path_p": 0.4}, CANDS[1]]
+    res = matches.find_matches(NoPathSB(PROFILE, cands, NEAR, ROWS), "u", goal="collaboration")
+    web, a1 = res["matches"][0], res["matches"][1]
+    assert web["route_status"] == "ok" and [s["name"] for s in web["route"]["steps"]] == ["Me", "Web PI"]
+    assert web["route"]["p"] == 0.4 and a1["route_status"] == "no_route"
+    # A path stored from another start (an old anchor) is never shown as this user's route.
+    stale = [{**CANDS[0], "path": [{**stored[1], "author_id": "OLD"}, stored[0]], "path_p": 0.4}, CANDS[1]]
+    res = matches.find_matches(NoPathSB(PROFILE, stale, NEAR, ROWS), "u", goal="collaboration")
+    assert res["matches"][0]["route_status"] == "no_route"

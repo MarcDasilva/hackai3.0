@@ -44,6 +44,8 @@ function hopLabel(hop) {
   if (hop.type === "similar") return "works on the same problem, no joint paper yet";
   // faces/web.py writes a `photo` hop when a face in the user's photo matched this researcher.
   if (hop.type === "photo") return "in a photo with you";
+  // A judge added by hand: likely took this required course from this professor (inferred from timetables).
+  if (hop.type === "instructor") return hop.course ? `likely in their class: ${hop.course}` : "likely in their class";
   return hop.type; // find_path never returns another type; show it raw rather than hide it.
 }
 
@@ -226,6 +228,7 @@ export function hopShort(hop) {
   if (hop.type === "same_department") return "same department";
   if (hop.type === "similar") return "same problem";
   if (hop.type === "photo") return "in a photo";
+  if (hop.type === "instructor") return "likely class";
   return hop.type;
 }
 

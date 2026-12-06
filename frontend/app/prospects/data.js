@@ -83,7 +83,9 @@ async function postPhoto(path, file) {
 export const enrollSelf = file => postPhoto("/self", file);
 export const uploadGroupPhoto = file => postPhoto("/photos", file);
 
+/** true, false, or null when the row cannot be read (RLS may hide it): then the service's own 409 decides. */
 export async function hasSelfFace(userId) {
   const { data, error } = await supabase.from("user_faces").select("user_id").eq("user_id", userId).limit(1);
-  return !error && (data || []).length > 0;
+  if (error) return null;
+  return (data || []).length > 0;
 }

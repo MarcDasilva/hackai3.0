@@ -58,6 +58,19 @@ Findings:
 - Modal volume `hackai-embedding`: `/vol/data/sets/*` (uploaded sets + train variants),
   `/vol/models/<run>/final`, `/vol/results/<run>.json`.
 
+## Serving the model (private, Modal SDK only)
+
+`embedding/embed_service.py` deploys app `hackai-embed`, class `Embedder` (T4, scales to zero after
+120 s). It has no public URL: callers use `embedding/remote.py`, which calls
+`modal.Cls.from_name("hackai-embed", "Embedder")().embed_texts.remote(texts)` and gets back 768-d
+normalized vectors. Those callers are `embedding/matches.py` (API `POST /matches`), `pipeline/graph.py`
+`embed()` and `pipeline/connect.py` `embed_dense()`.
+
+Any machine that runs the API or the pipeline needs a Modal login in the deploying workspace, as the
+face model does: `cd backend && uv run modal token new`. Setting `EMBED_URL` makes the callers use a
+self-hosted server instead (`pipeline/embed_server.py`). In `graph.py`, `EMBED=local` loads the model
+in-process and `EMBED=tfidf` runs offline.
+
 ## Commands (from `backend/`)
 
 Windows Git Bash: prefix Modal calls with `PYTHONIOENCODING=utf-8 MSYS_NO_PATHCONV=1`

@@ -1,7 +1,7 @@
 """Top researchers for a user: the map (every `researchers` row, pgvector) plus the people the web
 pipeline (pipeline/graph.py) found for them (`candidates`), scored by ONE model in ONE space.
 
-  1. One call to EMBED_URL embeds the user (render_query) and that user's web-found candidates
+  1. One call to the matcher model on Modal (embedding/remote.py) embeds the user (render_query) and that user's web-found candidates
      (render_stored of their profile). Candidates are re-embedded every time: 20 short texts, and
      their score always matches the goal asked for now, not the one of the run that found them.
   2. nearest_researchers gives the closest `pool` researchers on the map.
@@ -11,20 +11,18 @@ pipeline (pipeline/graph.py) found for them (`candidates`), scored by ONE model 
 No LLM: the fine-tuned model does the ranking. Used by the API (faces/web.py, POST /matches) and
 from the command line, read-only:
 
-  uv run python -m embedding.matches --user-id <uuid> [--goal supervisor] [--k 15]
+  uv run python -m embedding.matches --user-id <uuid> [--goal supervisor] [--k 10]
 """
 
 from __future__ import annotations
 
 import json
 
-import httpx
-
+from . import remote
 from .match_user import to_view
 from .stored_profiles import _names, _txt, render_stored
 from .views import render_query
 
-EMBED_URL = "https://jeremy-siu1234567890--hackai-embed-embedder-embed.us-east.modal.run"
 GOALS = ("collaboration", "supervisor", "job")
 LEAD_WORDS = ("professor", "principal", "lead", "head", "director", "chair", "group leader", "investigator")
 FIELDS = "author_id,name,institution,role,role_inferred,h_index,students,topics,research_topics,openings,upcoming_talk"
@@ -44,10 +42,9 @@ def leads_group(r: dict) -> bool:
     return any(w in role for w in LEAD_WORDS) or has_students or h >= 15
 
 
-def embed(texts: list[str], url: str = EMBED_URL) -> list[list[float]]:
-    r = httpx.post(url, json={"texts": texts}, timeout=120)
-    r.raise_for_status()
-    return r.json()["vectors"]
+def embed(texts: list[str], url: str | None = None) -> list[list[float]]:
+    """The model on Modal; `url` only for a self-hosted server (pipeline/embed_server.py)."""
+    return remote.embed(texts, url, timeout=120)
 
 
 def _card(r: dict, source: str, sim: float) -> dict:
@@ -57,9 +54,19 @@ def _card(r: dict, source: str, sim: float) -> dict:
             "leads_group": leads_group(r), "openings": r.get("openings"), "upcoming_talk": r.get("upcoming_talk")}
 
 
-def find_matches(sb, user_id: str, goal: str | None = None, k: int = 15, pool: int = 100,
-                 embed_url: str = EMBED_URL) -> dict:
-    """`sb` is a faces.supa.Supa (service role). Returns {user_text, goal, matches: [...]}."""
+def find_matches(sb, user_id: str, goal: str | None = None, k: int = 10, pool: int = 100,
+                 embed_url: str | None = None) -> dict:
+    """`sb` is a faces.supa.Supa (service role). Returns {user_text, goal, matches: [...]}, the top
+    ROUTED with an introduction route each."""
+    res = rank_matches(sb, user_id, goal, k, pool, embed_url)
+    _attach_routes(sb, res["source"], res["source"] if res["anchored"] else None, res["matches"][:ROUTED])
+    return res
+
+
+def rank_matches(sb, user_id: str, goal: str | None = None, k: int = 10, pool: int = 100,
+                 embed_url: str | None = None) -> dict:
+    """The merged top k without routes. pipeline/connect.py calls this too, so the web finds it brings
+    into the graph are exactly the ones /matches shows."""
     prof = sb.select("profiles", {"select": "*", "user_id": f"eq.{user_id}"})
     if not prof:
         raise LookupError("no profile for this user")
@@ -102,15 +109,13 @@ def find_matches(sb, user_id: str, goal: str | None = None, k: int = 15, pool: i
     out.sort(key=lambda c: -c["similarity"])
     out = out[:k]
 
-    # Routes for the top ROUTED, from the user's own author id, else the researcher they said they know.
+    # Routes start at the user's own author id, else at the researcher they said they know.
     source = profile.get("author_id") or profile.get("anchor_author_id")
-    anchor = None if profile.get("author_id") else source
-    _attach_routes(sb, source, anchor, out[:ROUTED])
     return {"goal": goal, "user_text": user_text, "pool": {"network": len(near), "new": len(cands)},
-            "source": source, "anchored": bool(anchor), "matches": out}
+            "source": source, "anchored": bool(source and not profile.get("author_id")), "matches": out}
 
 
-ROUTED = 5
+ROUTED = 10
 
 
 def _route(sb, source: str, target: str, anchored: bool) -> dict | None:
@@ -118,8 +123,12 @@ def _route(sb, source: str, target: str, anchored: bool) -> dict | None:
     anchor is reached by a `known` hop the user vouched for (p 1): the user is not on the graph."""
     # Interactive settings: fewest hops, no extra round. look_further 1 (connect.py's background setting)
     # took 2-10 s per target on this instance; this is ~0.1-0.6 s warm and prefers the shorter ask.
-    rows = sorted(sb.rpc("find_path", {"source": source, "target": target, "max_hops": 5, "look_further": 0}) or [],
-                  key=lambda r: r["step"])
+    rows = sb.rpc("find_path", {"source": source, "target": target, "max_hops": 5, "look_further": 0}) or []
+    return _as_route(rows, anchored)
+
+
+def _as_route(rows: list[dict], anchored: bool) -> dict | None:
+    rows = sorted(rows or [], key=lambda r: r["step"])
     if not rows:
         return None
     steps = [{k: r.get(k) for k in ("author_id", "name", "institution", "via_type", "probability",
@@ -136,29 +145,29 @@ def _route(sb, source: str, target: str, anchored: bool) -> dict | None:
 
 
 def _attach_routes(sb, source: str | None, anchor: str | None, top: list[dict]) -> None:
-    """Fills `route` on each card in place. A web find that connect.py already routed keeps that path;
-    the rest are searched one at a time: parallel calls only queue on this small instance (25 s for five
-    against 1.3 s in sequence)."""
+    """Fills `route` on each card in place, one search at a time: parallel calls only queue on this small
+    instance (25 s for five against 1.3 s in sequence)."""
     if not source:
         for c in top:
             c["route"], c["route_status"] = None, "no_start"   # neither an author id nor a known researcher
         return
-    todo = []
     for c in top:
         if c["author_id"] == source:
             c["route"], c["route_status"] = None, "is_anchor"
-        elif c.get("path") and not anchor:
-            c["route"], c["route_status"] = {"p": c.get("path_p"), "hops": len(c["path"]) - 1, "steps": c["path"]}, "ok"
-        elif c["author_id"]:
-            todo.append(c)
-        else:
+            continue
+        if not c["author_id"]:
             c["route"], c["route_status"] = None, "no_author_id"
-    for c in todo:
+            continue
         try:
             c["route"] = _route(sb, source, c["author_id"], bool(anchor))
-            c["route_status"] = "ok" if c["route"] else "no_route"
         except Exception as e:  # a slow or failed search never fails the whole list
             c["route"], c["route_status"] = None, f"error: {type(e).__name__}"
+            continue
+        # The live search stops at 5 hops; connect.py searched 6 when it linked a web find, so its stored
+        # path (from the same source) stands in when the short search comes back empty.
+        if not c["route"] and c.get("path") and min(c["path"], key=lambda r: r["step"]).get("author_id") == source:
+            c["route"] = _as_route(c["path"], bool(anchor))
+        c["route_status"] = "ok" if c["route"] else "no_route"
 
 
 def main() -> None:
@@ -170,11 +179,11 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--user-id", required=True)
     ap.add_argument("--goal", choices=GOALS)
-    ap.add_argument("--k", type=int, default=15)
+    ap.add_argument("--k", type=int, default=10)
     a = ap.parse_args()
     env = {**env_from_dotenv(".env"), **os.environ}
     res = find_matches(Supa(env["SUPABASE_URL"], env["SUPABASE_SERVICE_ROLE_KEY"]), a.user_id, a.goal, a.k,
-                       embed_url=env.get("EMBED_URL", EMBED_URL))
+                       embed_url=env.get("EMBED_URL"))
     print(f"goal={res['goal']}  pool={res['pool']}\n{res['user_text']}\n")
     for i, m in enumerate(res["matches"], 1):
         print(f"{i:2}. {m['similarity']:.3f}  [{m['source']:7}] {m['name']} | {m['institution'] or '?'} | "

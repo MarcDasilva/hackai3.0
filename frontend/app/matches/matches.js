@@ -408,7 +408,11 @@ function PhotoLink({ userId, chosen, onLinked }) {
       const matched = (res.faces || []).filter(f => f.status === "matched");
       setNote(matched.length ? `Matched ${matched.map(f => f.name || f.author_id).join(", ")}. The route now includes that photo.` : `${(res.faces || []).length} face${(res.faces || []).length === 1 ? "" : "s"} found, none matched a known researcher yet.`);
       if (matched.length) onLinked();
-    } catch (err) { setNote(`Could not read that photo: ${err.message}`); }
+    } catch (err) {
+      // The service refuses a group photo until it has the user's own face: ask for that one instead.
+      if (/own photo|POST \/self/i.test(err.message)) { setSelf(false); setNote("A photo of just you first, so you are never matched as a stranger."); }
+      else setNote(`Could not read that photo: ${err.message}`);
+    }
     finally { setBusy(false); e.target.value = ""; }
   }
 
@@ -416,7 +420,7 @@ function PhotoLink({ userId, chosen, onLinked }) {
     <div className="mt-photo">
       {self === false
         ? <label className="mt-photo-pick">A photo of you first<input type="file" accept="image/png,image/jpeg" onChange={onSelf} disabled={busy} /></label>
-        : <label className="mt-photo-pick">Were you in a photo with them? Add it<input type="file" accept="image/png,image/jpeg" onChange={onGroup} disabled={busy || self === null} /></label>}
+        : <label className="mt-photo-pick">Were you in a photo with them? Add it<input type="file" accept="image/png,image/jpeg" onChange={onGroup} disabled={busy} /></label>}
       {busy && <span className="mt-photo-note" role="status">Reading faces…</span>}
       {note && !busy && <span className="mt-photo-note" role="status">{note}</span>}
     </div>

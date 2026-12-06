@@ -46,6 +46,7 @@ import httpx
 from langchain_core.runnables import RunnableLambda
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "backend"))
+from embedding import remote as remote_embed  # noqa: E402
 from embedding.match_user import merge_topics  # noqa: E402
 from embedding.stored_profiles import render_stored  # noqa: E402
 from embedding.views import Institution, UserEmbedView, WorkRef, render_query  # noqa: E402
@@ -67,10 +68,11 @@ LOCAL_URL = os.environ.get("LMSTUDIO_URL", "http://192.168.150.183:41234/v1")
 LOCAL_MODEL = os.environ.get("LMSTUDIO_MODEL", "qwen/qwen3.5-4b")
 UA = {"User-Agent": "Mozilla/5.0 (Macintosh) prospect-research/1.0"}
 EMBED_MODEL = "helperfci/researcher-matcher-bge-base-v5"
-# The same model served remotely (backend/embedding/embed_service.py, POST {"texts"} -> {"vectors"});
-# connect.py imports this name and has no local fallback, so it always has a value: the deployed endpoint
-# unless EMBED_URL overrides it. EMBED=local loads the model in this process instead.
-EMBED_URL = os.environ.get("EMBED_URL") or "https://jeremy-siu1234567890--hackai-embed-embedder-embed.us-east.modal.run"
+# The same model on Modal (backend/embedding/embed_service.py), called with the Modal SDK through
+# embedding/remote.py: needs a Modal login in the deploying workspace (`cd backend && uv run modal token new`).
+# EMBED_URL, if set, points at a self-hosted server instead (embed_server.py, POST {"texts"} -> {"vectors"}).
+# EMBED=local loads the model in this process.
+EMBED_URL = os.environ.get("EMBED_URL") or None
 TARGET = int(os.environ.get("CANDIDATES", "30"))   # Marc: thirty finalists, not twenty
 # Over-collect so the rank does real work; OpenAlex candidates are free, so collect generously.
 COLLECT = TARGET * 4
@@ -487,11 +489,11 @@ def embed(texts: list[str]) -> list[dict]:
     global _model
     if os.environ.get("EMBED", "model") != "tfidf":
         # Both sides kept: the warm server first unless EMBED=local, and a dead server falls back to loading the model here.
-        if os.environ.get("EMBED") != "local" and EMBED_URL and _model is None:
+        if os.environ.get("EMBED") != "local" and _model is None:
             try:
-                vecs = httpx.post(EMBED_URL, json={"texts": texts}, timeout=300).raise_for_status().json()["vectors"]
+                vecs = remote_embed.embed(texts, EMBED_URL)
                 return [dict(enumerate(v)) for v in vecs]
-            except (httpx.HTTPError, OSError) as ex:   # the warm server is down: pay the load once, here
+            except Exception as ex:   # no Modal login, or the server is down: pay the load once, here
                 print("embed server unreachable, loading the model locally:", ex, file=sys.stderr)
         if _model is None:
             from sentence_transformers import SentenceTransformer

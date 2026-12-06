@@ -90,6 +90,8 @@ export async function describePath(rows) {
         jointPapers: row.joint_papers,
         lastYear: row.last_joint_year,
         supervisorId: row.supervisor_id,
+        // An `instructor` hop's source reads "course: CSCD03, UTSC, 2016-18 (where it was found)"; keep the course part.
+        course: row.via_type === "instructor" ? (row.source || "").replace(/^course:\s*/, "").replace(/\s*\(.*\)$/, "") || null : null,
         department: departments.get(`${from.author_id}|${row.author_id}`) || null,
         newest: evidence[0] || null,
         // An OpenAlex work id the edge cites but `papers` lacks — still evidence, shown when nothing resolves.

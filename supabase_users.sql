@@ -120,6 +120,10 @@ as $$
     -- Seen together in the user's photo (faces/web.py): the stored probability IS the face match's cosine
     -- similarity, so a surer identification is a surer hop. 0.5 only for a row written without it.
     when type = 'photo' then coalesce(probability, 0.5)
+    -- Likely took a required course from this professor (judges added by hand, 2026-12-05). The stored
+    -- probability is the evidence: ~0.8 one confirmed instructor that term, 1/n for n sections, ~0.15 an
+    -- adjacent year only. `source` holds the course, term and where it was found.
+    when type = 'instructor' then coalesce(probability, 0.2)
   end
 $$;
 
@@ -172,7 +176,7 @@ begin
   from researcher_edges e
   -- A pair may carry BOTH a coauthor and a same_department row; find_path keeps the cheaper hop, so an
   -- old joint paper (p 0.2) never hides a shared corridor today (p 0.9).
-  where e.type in ('coauthor', 'similar', 'same_department');
+  where e.type in ('coauthor', 'similar', 'same_department', 'instructor');
   get diagnostics n = row_count;
   alter table path_edges add primary key (a, b, type);
   -- INCLUDE makes the search index-only: the frontier never touches the heap once the visibility
@@ -413,6 +417,13 @@ alter table researchers add column if not exists embedding extensions.vector(768
 --   drop index if exists researchers_embedding_idx;
 --   alter table researchers alter column embedding type extensions.vector(768) using null;
 create index if not exists researchers_embedding_idx on researchers using hnsw (embedding extensions.vector_cosine_ops);
+-- People connect.py brought into the map (a web find with no crawler row yet). The crawler's loader never sends
+-- these, so its later upsert keeps the marker. discovered_for is the user whose run found them (text, no FK: a
+-- deleted user must not take researchers with them). embedded_at is stamped by set_embeddings; fetched_at newer
+-- than embedded_at tells the backfill the crawler has refreshed the row and the vector is stale.
+alter table researchers add column if not exists discovered_for text;
+alter table researchers add column if not exists discovered_at  timestamptz;
+alter table researchers add column if not exists embedded_at    timestamptz;
 alter table candidates add column if not exists author_id text;
 alter table candidates add column if not exists nearest   jsonb;
 alter table candidates add column if not exists connector jsonb;
@@ -428,7 +439,7 @@ as $$
 declare
   n int;
 begin
-  update researchers r set embedding = (e.v)::text::extensions.vector
+  update researchers r set embedding = (e.v)::text::extensions.vector, embedded_at = now()
   from jsonb_to_recordset(rows) as e(author_id text, v jsonb)
   where r.author_id = e.author_id;
   get diagnostics n = row_count;

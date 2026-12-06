@@ -70,13 +70,13 @@ def create_app() -> FastAPI:
     def matches(body: dict | None = None, authorization: str | None = Header(None)):
         """The signed-in user's top researchers: the map plus their web-found candidates, ranked by the
         matcher model (embedding/matches.py). Body (optional): {"goal": "collaboration|supervisor|job", "k": 15}."""
-        from embedding.matches import EMBED_URL, find_matches
+        from embedding.matches import find_matches
 
         uid = _user(authorization)
         body = body or {}
         try:
             return find_matches(sb, uid, body.get("goal"), min(int(body.get("k") or 15), 50),
-                                embed_url=env.get("EMBED_URL", EMBED_URL))
+                                embed_url=env.get("EMBED_URL"))
         except LookupError as e:
             raise HTTPException(404, str(e)) from e
 
