@@ -75,8 +75,10 @@ function Drop({ title, hint, accept, files, onFiles }) {
 export default function Welcome() {
   const router = useRouter();
   const query = useSearchParams();
-  const edit = query.get("edit") === "1";
+  const fresh = query.get("new") === "1"; // the dock's New profile tab: ONLY name and email carry over, nothing else saved
+  const edit = query.get("edit") === "1" || fresh;
   const blank = query.get("blank") === "1"; // after Shift+P: an empty form, NOT the account's name and email
+  const here = fresh ? "/welcome?new=1" : edit ? "/welcome?edit=1" : "/welcome"; // this page's own address, so a reload keeps the mode
   const preview = query.get("preview") === "1"; // ponytail: lets the page render without a session for design review; Continue stays disabled
   const { session, profile, loading, error } = useSession(preview ? undefined : "session");
   const resumeChat = query.get("stage") === "chat"; // a run resumed at its chat or candidate checkpoint
@@ -125,6 +127,11 @@ export default function Welcome() {
     if (preview || loading || !session || leaving || filled.current || error) return;
     filled.current = true;
     setEmail(blank ? "" : profile?.email || session.user.email || "");
+    if (fresh) {
+      setName(profile?.display_name || session.user.user_metadata?.full_name || session.user.email?.split("@")[0] || "");
+      setReady(true);
+      return;
+    }
     if (profile) setWork(w => Object.fromEntries(Object.keys(w).map(k => [k, profile[k] || ""])));
     if (!profile) {
       if (!blank) setName(session.user.user_metadata?.full_name || session.user.email?.split("@")[0] || "");
@@ -138,7 +145,7 @@ export default function Welcome() {
       if (profile.candidate) setCandidate({ status: "ready", data: profile.candidate, sources: profile.candidate.sources || {} });
     }
     setReady(true);
-  }, [preview, loading, session, profile, leaving, error, blank]);
+  }, [preview, loading, session, profile, leaving, error, blank, fresh]);
 
   // Run state: a draft of the form while it is being filled (restored for a user without a profile row yet), and
   // the welcome checkpoint itself. Debounced so typing costs one write per pause, not one per keystroke.
@@ -147,8 +154,8 @@ export default function Welcome() {
     if (!run || !ready || restoredDraft.current) return;
     restoredDraft.current = true;
     const d = run.state?.form;
-    if (d && !profile) { setName(d.name || ""); setEmail(d.email || ""); if (d.work) setWork(d.work); if (d.figure) setFigure(d.figure); if (d.links) setLinks(d.links); }
-    if (run.checkpoint === "welcome") checkpoint("welcome", edit ? "/welcome?edit=1" : "/welcome");
+    if (d && !profile && !fresh) { setName(d.name || ""); setEmail(d.email || ""); if (d.work) setWork(d.work); if (d.figure) setFigure(d.figure); if (d.links) setLinks(d.links); }
+    if (run.checkpoint === "welcome") checkpoint("welcome", here);
   }, [run?.id, ready]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!run || !ready || chatting || preview) return;
@@ -277,7 +284,7 @@ export default function Welcome() {
     }
     if (gh?.handle) githubConnected(gh);
     else { setStatus(`GitHub connect failed: ${query.get("error_description") || query.get("error") || "no GitHub identity came back"}.`); setOpenConnector("github"); }
-    router.replace(edit ? "/welcome?edit=1" : "/welcome"); // drop ?connected= so a reload does not replay this
+    router.replace(here); // drop ?connected= so a reload does not replay this
   }, [query, session, router]);
 
   // The run ends on the five best matches, not the whole atlas: /matches is where prospecting is set up.
@@ -332,7 +339,7 @@ export default function Welcome() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  if (error && !profile) return <p className="welcome-wait" role="alert">Your profile could not be loaded, so nothing is shown here to avoid overwriting it. <a href={edit ? "/welcome?edit=1" : "/welcome"}>Try again</a>.</p>;
+  if (error && !profile) return <p className="welcome-wait" role="alert">Your profile could not be loaded, so nothing is shown here to avoid overwriting it. <a href={here}>Try again</a>.</p>;
   if (!ready) return <p className="welcome-wait" role="status">Loading…</p>;
 
   const step2 = dir => {
@@ -375,7 +382,7 @@ export default function Welcome() {
           {!chatting && <span className="welcome-enter" style={{ "--enter": 1 }}><GlassSurface {...ARROW} shape={arrowShape(1)} className="welcome-arrow welcome-arrow--next"><button type="button" aria-label="Next figure" onClick={() => step2(1)} /></GlassSurface></span>}
         </div>
         {chatting ? (<>
-          <GlassSurface {...GLASS} width={researchPayload ? 520 : 660} className="welcome-chat">
+          <GlassSurface {...GLASS} width={researchPayload ? "min(480px, 100%)" : 660} className="welcome-chat">
             <>
               {/* ponytail: attach, model and voice are dressing for now — real buttons that do nothing, so the box reads as a chat. */}
               <div className="composer-bar">

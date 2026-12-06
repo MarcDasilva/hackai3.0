@@ -35,6 +35,8 @@ export default function Dock() {
               <a href="/graph">Graph</a>
               <a href="/prospects">Prospects</a>
               <a href="/mii">Figures</a>
+              {/* Logged in ONLY: a fresh form that carries over the account's name and email and nothing else saved. */}
+              <a href="/welcome?new=1">New profile</a>
               <button type="button" className="dock-logout" onClick={logOut}>{logOutFailed ? "Log out failed, retry" : "Log out"}</button>
             </>
           ) : (
