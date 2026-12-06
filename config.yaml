@@ -1,0 +1,16 @@
+max_depth: 3
+max_researchers: 20000    # the crawl stops once this many are expanded; remove for no limit
+min_year: 1900            # full publication history; profiles are wrong with a later year
+max_authors_per_paper: 50 # papers above this add no queue entries
+allowed_fields: []        # OpenAlex field or subfield IDs; empty means no filter
+concurrency: 30           # workers; each logs to data/logs/worker-N.log
+requests_per_second: 15   # shared by all workers
+max_attempts: 3
+max_works_pages: 1        # newest 100 papers per researcher; remove for the full history
+max_coauthor_edges: 25    # strongest co-author links written per researcher; remove for all
+max_new_per_researcher: 5 # strongest co-authors queued per researcher; remove for all
+max_department_colleagues: 0  # 0 skips the department search (up to 200 links and 10x the cost)
+max_department_pages: 1   # 100 works; an affiliation search costs 10x a normal list call
+recency_half_life_years: 5
+openalex_email: ""        # sent as the mailto parameter
+openalex_api_key: ""      # or set OPENALEX_API_KEY in the environment

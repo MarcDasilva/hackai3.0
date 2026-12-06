@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crawl monitor</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b1220; color: #e2e8f0; font: 13px/1.35 system-ui, sans-serif; }
+  main { padding: 12px 14px; display: grid; gap: 8px; }
+  #state { display: flex; align-items: center; gap: 7px; font-weight: 600; }
+  #dot { width: 10px; height: 10px; border-radius: 50%; background: #64748b; flex: none; }
+  #done { font-size: 40px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+  .sub { color: #94a3b8; }
+  dl { display: grid; grid-template-columns: 1fr auto; gap: 3px 10px; margin: 0; }
+  dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+  dt { color: #94a3b8; }
+</style>
+</head>
+<body>
+<main>
+  <div id="state"><span id="dot"></span><span id="label">Connecting</span></div>
+  <div><div id="done">0</div><div class="sub">researchers expanded</div></div>
+  <dl>
+    <dt>Per minute</dt><dd id="per_minute">0</dd>
+    <dt>Queued</dt><dd id="queued">0</dd>
+    <dt>Failed</dt><dd id="failed">0</dd>
+    <dt>Links found</dt><dd id="edges">0</dd>
+    <dt>Last finished</dt><dd id="idle">-</dd>
+  </dl>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+function show(colour, text) { $('dot').style.background = colour; $('label').textContent = text; }
+function ago(s) { return s == null ? '-' : s < 90 ? s + 's ago' : Math.round(s / 60) + ' min ago'; }
+async function poll() {
+  try {
+    const c = await (await fetch('/counts')).json();
+    $('done').textContent = c.expanded.toLocaleString();
+    for (const k of ['per_minute', 'queued', 'failed', 'edges']) $(k).textContent = c[k].toLocaleString();
+    $('idle').textContent = ago(c.idle_seconds);
+    document.title = c.expanded.toLocaleString() + ' done';
+    // The monitor cannot see the crawl process, only how long since a researcher finished.
+    if (c.idle_seconds == null) show('#64748b', 'Not started');
+    else if (c.idle_seconds < 30) show('#22c55e', 'Crawling');
+    else if (c.idle_seconds < 420) show('#f59e0b', 'Waiting (paced by OpenAlex?)');
+    else show('#ef4444', 'Stopped, or budget spent');
+  } catch (e) {
+    show('#ef4444', 'Monitor cannot reach the PC');
+  }
+  setTimeout(poll, 2000);
+}
+poll();
+</script>
+</body>
+</html>

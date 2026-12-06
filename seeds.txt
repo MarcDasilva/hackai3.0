@@ -1,0 +1,71 @@
+# One OpenAlex author ID per line. Find IDs with:
+#   python openalex.py resolve "Name" "University"
+# University of Waterloo biomedical engineering faculty, from uwaterloo.ca/biomedical-engineering/about/people
+A5085094663  # Thomas Willett
+A5060510103  # Maud Gorbet
+A5047885923  # Nima Maftoon
+A5059912982  # Stewart McLachlin
+A5026565997  # Parsin Haji Reza
+A5035338967  # James Tung
+A5086675520  # Arash Arami
+A5021095562  # Veronika Magdanz
+# Waterloo, outside biomedical engineering
+A5082997975  # Jimmy Lin, computer science
+A5019063503  # Donna Strickland, physics
+A5079626231  # Linda Nazar, chemistry
+A5100773343  # Xuemin Shen, electrical and computer engineering
+A5046560307  # Geoffrey Fong, psychology
+A5009567571  # Michele Mosca, combinatorics and optimization
+A5037707164  # Philippe Van Cappellen, earth sciences
+A5067804632  # Mark Servos, biology
+# Computer science, University of Waterloo
+A5090953912  # Ian Goldberg
+A5112193907  # Shai Ben-David
+A5047778197  # Gautam Kamath
+A5102985450  # Florian Kerschbaum
+A5055522213  # Daniel Vogel
+# Computer science, University of Toronto
+A5108093963  # Geoffrey Hinton
+A5010469348  # Raquel Urtasun
+A5070642269  # Sanja Fidler
+A5030409494  # David Duvenaud
+A5018809423  # Nicolas Papernot
+A5003361977  # Brendan Frey
+A5083735800  # Daniel Wigdor
+A5058485609  # Tovi Grossman
+A5063443025  # Ravin Balakrishnan
+A5072600785  # Eyal de Lara
+A5087983309  # Anna Goldenberg
+# University of Toronto, medicine and life sciences
+A5061128992  # Jürgen Rehm
+A5000826850  # Anthony Lang
+A5062306514  # Laurent Brochard
+A5026206882  # Gideon Koren
+A5049489990  # Dafna Gladman
+A5080414941  # Lawrence Leiter
+A5031009188  # Zulfiqar Bhutta
+A5071124477  # Andres Lozano
+A5030080832  # Peter Austin
+A5022067453  # Peter Tugwell
+# India
+A5076026149  # Tejraj Aminabhavi
+A5107944136  # Sabu Thomas, IIT Roorkee
+A5100409306  # Neeraj Kumar, computer science
+A5036931186  # Vivekanand Jha, The George Institute for Global Health India
+A5048647653  # Kuldeep Dhama, Indian Veterinary Research Institute
+A5100601538  # Imran Ali, Jamia Millia Islamia
+A5032787307  # Sudip Misra, IIT Kharagpur
+A5089206939  # D. D. Sarma, IISc Bangalore
+A5016399730  # Umesh Waghmare, JNCASR
+A5041985939  # Ranjan Mallik, IIT Delhi
+# China
+A5100376569  # Zhong Lin Wang, Beijing Institute of Nanoenergy and Nanosystems
+A5100423139  # Jiaguo Yu, China University of Geosciences
+A5001724045  # Guangming Zeng, Hunan University
+A5089379373  # Ben Zhong Tang
+A5089379689  # Lei Jiang
+A5100348455  # Yadong Li, Tsinghua University
+A5100406789  # Hui-Ming Cheng
+A5100381911  # Qiang Zhang, Tsinghua University
+A5100408669  # Hua Zhang
+A5100352881  # Wei Huang
