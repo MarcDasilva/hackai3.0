@@ -55,6 +55,12 @@
 .graph-chain button:hover { color: var(--orange); }
 .graph-chain li:last-child span { color: var(--ink); font-weight: 500; }
 .graph-chain-you { color: var(--orange); }
+.graph-chain-how { margin-left: 4px; font: 400 10px var(--mono); letter-spacing: .06em; color: var(--orange); }
+/* "You → <anchor> → the rest": the user's row above the leaderboard, same chain styling as the degrees panel. */
+.graph-me { margin: 0; padding: 10px 14px; border-radius: 14px; background: rgb(255 255 255 / .6); border: 1px solid rgb(36 41 34 / .08); display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 14px; }
+.graph-me button { border: 0; background: none; padding: 0; font: inherit; font-weight: 500; color: var(--ink); cursor: pointer; }
+.graph-me button:hover { color: var(--orange); }
+.graph-me-rest { font-size: 13px; color: var(--muted); }
 .graph-path-link { font-size: 13px; color: var(--orange); justify-self: start; }
 .graph-line { font-family: var(--mono); font-size: 11px !important; letter-spacing: .02em; }
 .graph-topics { margin: 0; font-size: 14px; color: var(--muted); }

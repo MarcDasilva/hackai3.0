@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as T from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { buildFigure, FINISHES, FLOOR } from "../../../mii/build";
@@ -26,7 +26,15 @@ const pathKey = view => view.nodes.map(n => n.id).join(">");
  * click. Names and hop labels are HTML pinned to projected points every frame. Paths are added as the
  * search finds them: nothing already on the map re-enters when an alternative lands.
  */
-export default function PathMap({ views, sel, profile, anchored, short, Evidence, anchorWord = "via", spacious = false, onSelect, selfTag = true }) {
+export default function PathMap({ views: given, sel, profile, anchored, short, Evidence, anchorWord = "via", spacious = false, onSelect, selfTag = true }) {
+  // A user outside the atlas is still the FIRST person on every route: the pages pass atlas-only views that start at
+  // the anchor, and the map puts the user in front, joined to the anchor by a hop of its own — "known" when they
+  // named that person in "who do you know" (anchorWord "you know"), else the embedding's stand-in. Indices are
+  // unchanged, so onSelect(i) still means the caller's views[i].
+  const views = useMemo(() => !anchored ? given : given.map(v => ({ ...v,
+    nodes: [{ id: "me", name: profile.display_name, expanded: true }, { ...v.nodes[0], expanded: true }, ...v.nodes.slice(1)],
+    hops: [{ type: anchorWord === "you know" ? "known" : "anchor", probability: 1 }, ...v.hops] })), [given, anchored, anchorWord, profile.display_name]);
+  const anchorId = anchored && views.length ? views[0].nodes[1].id : null;
   const canvas = useRef(null), wrap = useRef(null);
   const nameEls = useRef(new Map()), hopEls = useRef(new Map());
   const world = useRef(null);
@@ -318,7 +326,7 @@ export default function PathMap({ views, sel, profile, anchored, short, Evidence
           onMouseEnter={() => setHot(node.id)} onMouseLeave={() => setHot(null)} onFocus={() => setHot(node.id)} onBlur={() => setHot(null)}>
           <b>{node.id === source ? profile.display_name : node.name}</b>
           {node.id === source && selfTag && <span className="chain-you">you</span>}
-          <small>{node.id === source && anchored ? `${anchorWord} ${node.name}` : node.institution || (node.id !== source && !node.expanded ? "not yet expanded" : "")}</small>
+          <small>{node.id === anchorId ? [anchorWord, node.institution].filter(Boolean).join(" · ") : node.institution || (node.id !== source && !node.expanded ? "not yet expanded" : "")}</small>
         </a>
       ))}
       {views.map(view => view.hops.map((hop, i) => {

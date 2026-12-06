@@ -98,7 +98,7 @@ export default function Graph() {
         {error && <p className="graph-error" role="alert">{error}</p>}
         {selectedId ? <ProfilePanel person={person} place={focusPlace} onBack={() => pick(null)} onPick={pick} />
           : listKind ? <Browse kind={listKind} onBack={() => browse(null)} onPick={pick} />
-          : <Leaderboard rows={board} onPick={pick} />}
+          : <><Me onPick={pick} /><Leaderboard rows={board} onPick={pick} /></>}
       </div>
       <div className="graph-globe" aria-hidden={!!selectedId && !focusPlace}>
         <Player ref={setPlayer} component={GlobeScene} inputProps={inputProps} durationInFrames={30 * 120} fps={30} compositionWidth={1200} compositionHeight={1200}
@@ -171,9 +171,11 @@ function Leaderboard({ rows, onPick }) {
  * (or their anchor) with the same 6-hop search as the path page. Only for a session: the anonymous role's 3 s
  * statement timeout is too short for the search.
  */
-function Degrees({ target, onPick }) {
+function Degrees({ target, targetName, onPick }) {
   const { session, profile, loading } = useSession();
   const source = profile?.author_id || profile?.anchor_author_id || null;
+  const anchored = !!profile && !profile.author_id;
+  const known = useKnown(session, anchored ? source : null);
   const [state, setState] = useState({ status: "idle" });
   useEffect(() => {
     if (!source || !target) return;
@@ -187,28 +189,66 @@ function Degrees({ target, onPick }) {
   if (loading) return null;
   if (!session) return <p className="graph-degrees graph-note">Log in to see your degrees of separation.</p>;
   if (!source) return <p className="graph-degrees graph-note"><a href="/welcome">Finish your profile</a> to see your degrees of separation.</p>;
-  if (state.status === "self") return <p className="graph-degrees"><strong>That's you.</strong></p>;
+  if (state.status === "self" && !anchored) return <p className="graph-degrees"><strong>That's you.</strong></p>;
   if (state.status === "working") return <p className="graph-degrees graph-note" role="status">Counting degrees of separation…</p>;
   if (state.status === "error") return <p className="graph-degrees graph-note">Degrees of separation unavailable: {state.error}</p>;
-  if (state.status !== "done") return null;
-  // find_path returns one row per node, step 0 being the source, so degrees = rows - 1.
-  const rows = state.hops, n = rows.length - 1;
-  if (rows.length === 0) return <p className="graph-degrees"><strong>More than 4 degrees</strong> from you, as far as the atlas knows.</p>;
-  const anchored = !profile?.author_id;
+  if (state.status !== "done" && state.status !== "self") return null;
+  // find_path returns one row per node, step 0 being the source. The anchor's own page is a one-row "path".
+  const hops = state.status === "self" ? [{ author_id: source, name: targetName }] : state.hops;
+  if (hops.length === 0) return <p className="graph-degrees"><strong>More than 4 degrees</strong> from you, as far as the atlas knows.</p>;
+  // A user who is not in the atlas is still the start of the chain: their link to the anchor is the first degree,
+  // a person they named ("you know", a user_links row) or the embedding's stand-in ("via").
+  const chain = anchored ? [{ author_id: "me", name: "You" }, ...hops] : hops;
+  const n = chain.length - 1;
   return (
     <div className="graph-degrees">
-      <p><strong>{n} degree{n > 1 ? "s" : ""} of separation</strong> from {anchored ? "your anchor" : "you"}</p>
+      <p><strong>{n} degree{n > 1 ? "s" : ""} of separation</strong> from you</p>
       <ol className="graph-chain">
-        {rows.map((h, i) => (
+        {chain.map((h, i) => (
           <li key={h.author_id}>
-            {i === 0 ? <span className="graph-chain-you">{anchored ? `${h.name || "your anchor"} (anchor)` : "You"}</span>
+            {i === 0 ? <span className="graph-chain-you">You</span>
               : i < n ? <button type="button" onClick={() => onPick(h.author_id)}>{h.name || h.author_id}</button>
               : <span>{h.name || h.author_id}</span>}
+            {anchored && i === 1 && <small className="graph-chain-how">{known ? "you know" : "via"}</small>}
           </li>
         ))}
       </ol>
       <a className="graph-path-link" href={`/r/${target}/path`}>See the evidence →</a>
     </div>
+  );
+}
+
+/** Whether `authorId` is someone the user typed in "who do you know" (a user_links row with source 'known'). */
+function useKnown(session, authorId) {
+  const [known, setKnown] = useState(false);
+  useEffect(() => {
+    if (!session || !authorId) return setKnown(false);
+    supabase.from("user_links").select("author_id").eq("user_id", session.user.id).eq("author_id", authorId).eq("source", "known")
+      .then(({ data }) => setKnown((data || []).length > 0));
+  }, [session, authorId]);
+  return known;
+}
+
+/**
+ * The signed-in user's own place in the graph, above the leaderboard: not an atlas node, so shown as "You"
+ * joined to the anchor every one of their paths starts from. Picking the anchor opens them like any researcher.
+ */
+function Me({ onPick }) {
+  const { session, profile } = useSession();
+  const source = profile?.author_id || profile?.anchor_author_id || null;
+  const anchored = !!profile && !profile.author_id;
+  const known = useKnown(session, anchored ? source : null);
+  const [who, setWho] = useState(null);
+  useEffect(() => { setWho(null); if (source) getResearcher(source).then(setWho).catch(() => {}); }, [source]);
+  if (!session || !source || !who) return null;
+  return (
+    <p className="graph-me">
+      <span className="graph-chain-you">You</span>
+      {anchored && <small className="graph-chain-how">{known ? "you know" : "via"}</small>}
+      <span aria-hidden="true">{anchored ? "→" : "·"}</span>
+      <button type="button" onClick={() => onPick(source)}>{who.name}</button>
+      <span className="graph-me-rest">→ {fmt(who.coauthors)} connected researchers</span>
+    </p>
   );
 }
 
@@ -236,7 +276,7 @@ function ProfilePanel({ person, place, onBack, onPick }) {
           </>)}
         </div>
       </div>
-      <Degrees target={id} onPick={onPick} />
+      <Degrees target={id} targetName={person.name} onPick={onPick} />
       <p className="graph-actions"><a className="graph-cta" href={`/r/${id}`}>Full profile</a><a className="graph-cta graph-cta--primary" href={`/r/${id}/path`}>Find my path →</a></p>
       {!place && person.institution && <p className="graph-note">No coordinates for {person.institution} yet, so no pin.</p>}
     </article>

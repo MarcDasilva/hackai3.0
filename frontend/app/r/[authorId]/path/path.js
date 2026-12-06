@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useSession } from "../../../use-session";
+import { supabase } from "../../../supabase";
 import { useRun } from "../../../runs";
 import { Figure, figureFor } from "../../../figure";
 import { addProspect, isProspect } from "../../../prospects/data";
@@ -46,6 +47,9 @@ function hopLabel(hop) {
   if (hop.type === "photo") return "in a photo with you";
   // A judge added by hand: likely took this required course from this professor (inferred from timetables).
   if (hop.type === "instructor") return hop.course ? `likely in their class: ${hop.course}` : "likely in their class";
+  // The map's own first hop for a user outside the atlas (path-map.js): the person they named, or the stand-in.
+  if (hop.type === "known") return "you named them in \"who do you know\"";
+  if (hop.type === "anchor") return "the researcher nearest to your work; your paths start from them";
   return hop.type; // find_path never returns another type; show it raw rather than hide it.
 }
 
@@ -53,6 +57,13 @@ export default function PathView({ target }) {
   const { session, profile, loading, error: profileError } = useSession("profile");
   const source = profile ? profile.author_id || profile.anchor_author_id : null;
   const anchored = !!profile && !profile.author_id;
+  // "you know" when the anchor is someone the user typed in "who do you know" (a user_links row), else "via".
+  const [known, setKnown] = useState(false);
+  useEffect(() => {
+    const anchor = profile?.anchor_author_id;
+    if (!session || profile?.author_id || !anchor) return setKnown(false);
+    supabase.from("user_links").select("author_id").eq("user_id", session.user.id).eq("author_id", anchor).eq("source", "known").then(({ data }) => setKnown((data || []).length > 0));
+  }, [session, profile?.author_id, profile?.anchor_author_id]);
   const userId = session?.user.id;
 
   const [person, setPerson] = useState(null);
@@ -192,7 +203,7 @@ export default function PathView({ target }) {
               ? wide
                 // ONE map for every path found so far: the selected tab is drawn in ink, the rest in grey.
                 ? <PathMap views={shown.filter(({ p }) => p.view).map(({ p }) => p.view)} sel={shown.slice(0, sel).filter(({ p }) => p.view).length}
-                    profile={profile} anchored={anchored} short={hopShort} Evidence={Evidence}
+                    profile={profile} anchored={anchored} anchorWord={known ? "you know" : "via"} short={hopShort} Evidence={Evidence}
                     onSelect={k => { const withView = shown.filter(({ p }) => p.view); if (withView[k]) setTab(withView[k].i); }} />
                 : <Chain key={shown[sel].i} view={current.view} profile={profile} anchored={anchored} />
               : current.failed
@@ -229,6 +240,8 @@ export function hopShort(hop) {
   if (hop.type === "similar") return "same problem";
   if (hop.type === "photo") return "in a photo";
   if (hop.type === "instructor") return "likely class";
+  if (hop.type === "known") return "you know them";
+  if (hop.type === "anchor") return "nearest to you";
   return hop.type;
 }
 
