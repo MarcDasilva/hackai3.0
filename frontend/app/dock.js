@@ -39,6 +39,9 @@ export default function Dock() {
             </>
           ) : (
             <>
+              {/* Atlas and Graph show logged out too; /atlas itself still sends a visitor to log in first. */}
+              <a href="/atlas">Atlas</a>
+              <a href="/graph">Graph</a>
               <a href="/#features">Features</a>
               <a className="external" href="https://github.com/MarcDasilva/hackai3.0">GitHub <span aria-hidden="true">↗</span></a>
               {/* Same Google hop as the hero button. The href stays as the no-JS and OAuth-failure fallback: the password page. */}
