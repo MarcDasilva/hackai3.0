@@ -32,8 +32,11 @@ def fake_oa(path, **params):
     if path == "/works" and params["filter"].startswith("authorships.institutions.id:"):
         assert params["filter"].startswith("authorships.institutions.id:I1,") and '"Department of Ears"' in params["filter"], params
         return {"results": [{"id": "https://openalex.org/WD", "authorships": [
-            {"author": {"id": "https://openalex.org/M3", "display_name": "Map Other"}, "institutions": [],
+            {"author": {"id": "https://openalex.org/M3", "display_name": "Map Other"}, "institutions": [{"id": "https://openalex.org/I1"}],
              "raw_affiliation_strings": ["Department of Ears, Uni of Sound"]},
+            # Same department NAME at another school (a coauthor on this Uni of Sound paper): not a colleague.
+            {"author": {"id": "https://openalex.org/M2", "display_name": "Map Near"}, "institutions": [{"id": "https://openalex.org/I2"}],
+             "raw_affiliation_strings": ["Department of Ears, Other College"]},
             {"author": {"id": "https://openalex.org/Q9", "display_name": "Elsewhere"}, "institutions": [],
              "raw_affiliation_strings": ["School of Eyes, Uni of Sound"]}]}]}
     if path == "/works":
@@ -145,7 +148,8 @@ assert far["connector"] is None and far["path"] is None and "F" not in links
 assert onmap["connector"] == [] and "M1" not in links and onmap["path"]
 # G: its department colleague M3 is on the map -> one same_department hop, no soft hop, no off-map search.
 assert [(p["author_id"], p["via"]) for p in dept["connector"]] == [("G", "same_department"), ("M3", "map")], dept["connector"]
-assert [(e["a"], e["b"], e["type"]) for e in links["G"]] == [("M3", "G", "same_department")], links["G"]
+assert [(e["a"], e["b"], e["type"], e["department"]) for e in links["G"]] == [
+    ("M3", "G", "same_department", "Department of Ears")], links["G"]
 # Every processed web find the crawler does not hold gets its own row (M1 is a crawler row: untouched).
 rows = {r["author_id"]: r for t, r in inserted}
 assert set(rows) == {"C", "D", "E", "F", "G", "H"} and all(t == "researchers" for t, _ in inserted), sorted(rows)
@@ -169,4 +173,13 @@ assert [r for r, _ in written] == [1, 2, 3, 4, 5, 7, 8] and set(written[0][1]) =
 assert ("C", "Cand", ["https://mee.edu/cand", "https://openalex.org/C"], "MEE") in harvested, harvested
 assert any(h[0] == "X1" and h[2] == [] for h in harvested), harvested   # C's off-map connector hop
 assert len({h[0] for h in harvested}) == len(harvested), harvested      # nobody twice
+# resolve: a name search counts only when the institution confirms it; a namesake is never guessed.
+hits = {"results": [{"id": "https://openalex.org/A1", "last_known_institutions": [{"display_name": "Mount Sinai Hospital"}], "affiliations": []},
+                    {"id": "https://openalex.org/A2", "last_known_institutions": [{"display_name": "BC Cancer"}], "affiliations": []}]}
+connect.oa_get = lambda path, **kw: hits
+assert connect.resolve({"name": "Jane Smith", "institution": "University of Waterloo"}) is None
+assert connect.resolve({"name": "Jane Smith", "institution": "BC Cancer Agency"}) == "A2"
+assert connect.resolve({"name": "Jane Smith"}) is None          # two hits, nothing to check them against
+hits = {"results": hits["results"][:1]}
+assert connect.resolve({"name": "Jane Smith"}) == "A1"          # a lone hit with no institution to contradict it
 print("ok")

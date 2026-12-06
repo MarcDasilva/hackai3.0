@@ -301,6 +301,7 @@ begin
         (select e.b as node, e.a as e_a, e.b as e_b, e.type as e_type, e.p
          from path_edges e
          where e.a = f.node and (is_last or e.p >= early_floor) and e.b <> all(blocked)
+           and (e.b not like 'judge-%' or e.b in (find_path.source, find_path.target))   -- a judge is an endpoint, never a go-between
          order by e.p desc
          limit case when is_last or (sd = 1 and f.hops = 0) then null else fanout end)
         union all
@@ -308,6 +309,7 @@ begin
         (select e.a, e.a, e.b, e.type, e.p
          from path_edges e
          where e.b = f.node and (is_last or e.p >= early_floor) and e.a <> all(blocked)
+           and (e.a not like 'judge-%' or e.a in (find_path.source, find_path.target))
          order by e.p desc
          limit case when is_last or (sd = 1 and f.hops = 0) then null else fanout end)
       ) u
@@ -367,7 +369,8 @@ begin
   select
     s.step,
     s.node,
-    -- Only an a-side node can be the `a` end, and every a is an expanded researcher with a row.
+    -- Crawler edges always have an expanded researcher as `a`, but connect.py's chains (link_edges) can put an
+    -- unexpanded person there too; any node without a row borrows its name off an edge that points at it.
     coalesce(r.name, case when e.b = s.node then e.b_name end, leaf.b_name),
     coalesce(r.institution, case when e.b = s.node then e.b_institution end, leaf.b_institution),
     e.type,
@@ -380,10 +383,11 @@ begin
   from steps s
   left join path_edges e on e.a = s.e_a and e.b = s.e_b and e.type = s.e_type
   left join researchers r on r.author_id = s.node
-  -- An unexpanded source has no researchers row and no edge on its own row; borrow any edge.
+  -- An unexpanded node (the source, or a hop reached along an edge where it is the `a` end) has no researchers
+  -- row and no name on its own edge; borrow any edge that points at it.
   left join lateral (
     select x.b_name, x.b_institution from path_edges x
-    where x.b = s.node and r.author_id is null and s.e_a is null
+    where x.b = s.node and r.author_id is null and (e.b is distinct from s.node)
     limit 1
   ) leaf on true
   order by s.step;
@@ -519,16 +523,19 @@ declare
 begin
   create temp table le on commit drop as
   select e.a, e.a_name, e.b, e.b_name, e.b_institution, e.joint_papers, e.last_joint_year, e.probability,
-         coalesce(e.evidence_paper_ids, '{}') as evidence_paper_ids, coalesce(e.type, 'coauthor') as type
+         coalesce(e.evidence_paper_ids, '{}') as evidence_paper_ids, coalesce(e.type, 'coauthor') as type,
+         e.department
   from jsonb_to_recordset(edges) as e(a text, a_name text, b text, b_name text, b_institution text,
                                       joint_papers int, last_joint_year int, evidence_paper_ids text[], type text,
-                                      probability numeric)
+                                      probability numeric, department text)
   where e.a <> e.b;
-  insert into researcher_edges (a, b, type, a_name, b_name, b_institution, joint_papers, last_joint_year, probability, source, evidence_paper_ids)
-  select a, b, type, a_name, b_name, b_institution, joint_papers, last_joint_year, probability, 'connector', evidence_paper_ids from le
+  -- department: the shared department's name on same_department hops, so the path page can name it.
+  insert into researcher_edges (a, b, type, a_name, b_name, b_institution, joint_papers, last_joint_year, probability, source, evidence_paper_ids, department)
+  select a, b, type, a_name, b_name, b_institution, joint_papers, last_joint_year, probability, 'connector', evidence_paper_ids, department from le
   on conflict do nothing;
+  -- Same four arguments refresh_path_edges uses, so a hop's p does not change at the next rebuild.
   insert into path_edges (a, b, type, p, joint_papers, last_joint_year, source, evidence_paper_ids, b_name, b_institution)
-  select a, b, type, hop_probability(type, probability, joint_papers), joint_papers, last_joint_year, 'connector',
+  select a, b, type, hop_probability(type, probability, joint_papers, last_joint_year), joint_papers, last_joint_year, 'connector',
          evidence_paper_ids, b_name, b_institution from le
   on conflict do nothing;
   get diagnostics n = row_count;

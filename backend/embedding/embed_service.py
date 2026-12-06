@@ -1,7 +1,7 @@
 """The researcher-matcher model on Modal, private: callable only through the Modal SDK, plus the Supabase backfill.
 
   uv run python -m modal deploy embedding/embed_service.py            # app "hackai-embed", class "Embedder"
-  uv run python -m embedding.embed_service backfill                   # researchers.embedding for every row
+  uv run python -m embedding.embed_service backfill [--stale]         # rows with no vector (--stale: and re-fetched ones)
 
 Callers use embedding/remote.py: modal.Cls.from_name("hackai-embed", "Embedder")().embed_texts.remote(texts)
 -> [[768 floats]...]. That needs a Modal login in the deploying workspace (`uv run modal token new`).
@@ -45,52 +45,58 @@ class Embedder:
         return self._vecs(texts)
 
 
-def backfill(cache_path: str = "data/raw/supa_researchers_live.jsonl", batch: int = 20, start: int = 0,
-             vec_path: str = "data/raw/researcher_vectors_e8.jsonl") -> None:
-    """Embed every cached researcher row and write it with set_embeddings (service role).
-    Vectors are saved to vec_path first, so a failed write resumes with --start N without re-embedding;
-    set_embeddings is idempotent, so overlapping a batch is harmless. Retries back off on a busy DB."""
-    import json
+# What render_stored reads (stored_profiles.NEVER is left out, so the big jsonb columns never travel).
+RENDER_COLS = ("author_id,first_paper_year,papers,papers_last_2y,coauthors_per_paper,institution,past_institutions,"
+               "role,role_inferred,topics,venues,recent_papers,students,group_size,openings,upcoming_talk,works_count,"
+               "cited_by_count,h_index,i10_index,research_topics,department,coauthors")
+
+
+def backfill(page: int = 500, batch: int = 50, stale: bool = False) -> None:
+    """Embed the researchers rows that have no vector, read from the LIVE table (rows the crawler loaded since
+    the last run), and write them with set_embeddings, which stamps embedded_at. --stale also redoes rows
+    the crawler re-fetched after their vector was made (fetched_at > embedded_at). Pages by author_id, so it
+    resumes by just running again. One page at a time, small write batches with backoff: the instance is small
+    and a loader may be writing too."""
     import time
-    from pathlib import Path
 
     import httpx
 
-    from .stored_profiles import load_cache, render_stored
+    from .remote import embed
+    from .stored_profiles import render_stored
     from .supabase_import import _env
 
-    vp = Path(vec_path)
-    if vp.exists():
-        pairs = [json.loads(line) for line in vp.open(encoding="utf-8")]
-    else:
-        rows = list(load_cache(Path(cache_path)).values())
-        with app.run():
-            vecs = Embedder().embed_texts.remote([render_stored(r) for r in rows])
-        pairs = [{"author_id": r["author_id"], "v": v} for r, v in zip(rows, vecs)]
-        with vp.open("w", encoding="utf-8") as f:
-            f.writelines(json.dumps(p) + "\n" for p in pairs)
     env = _env()
     url, key = env["SUPABASE_URL"].rstrip("/"), env["SUPABASE_SERVICE_ROLE_KEY"]
-    done = 0
+    gone = "or=(embedding.is.null,embedded_at.is.null,fetched_at.gt.embedded_at)" if stale else "embedding=is.null"
+
+    def retry(fn):
+        for attempt in range(6):
+            try:
+                return fn()
+            except httpx.HTTPError as e:
+                if attempt == 5:
+                    raise SystemExit(f"stopped: {e}; run again to resume")
+                time.sleep(10 * 2 ** attempt)
+
+    done, last = 0, ""
     with httpx.Client(timeout=180, headers={"apikey": key, "Authorization": f"Bearer {key}"}) as c:
-        for i in range(start, len(pairs), batch):
-            for attempt in range(6):
-                try:
-                    r = c.post(f"{url}/rest/v1/rpc/set_embeddings", json={"rows": pairs[i:i + batch]})
-                    r.raise_for_status()
-                    done += int(r.json())
-                    break
-                except httpx.HTTPError as e:
-                    if attempt == 5:
-                        raise SystemExit(f"stopped at --start {i}: {e}")
-                    time.sleep(10 * 2 ** attempt)
-            if (i // batch) % 25 == 0:
-                print(f"  {i + batch}/{len(pairs)} written", flush=True)
-    print(f"done: {done} rows updated (of {len(pairs)} vectors)")
+        while True:
+            q = f"{url}/rest/v1/researchers?select={RENDER_COLS}&{gone}&author_id=gt.{last}&order=author_id&limit={page}"
+            rows = retry(lambda: c.get(q).raise_for_status().json())
+            if not rows:
+                break
+            vecs = embed([render_stored(r) for r in rows])
+            pairs = [{"author_id": r["author_id"], "v": v} for r, v in zip(rows, vecs)]
+            for k in range(0, len(pairs), batch):
+                done += int(retry(lambda: c.post(f"{url}/rest/v1/rpc/set_embeddings",
+                                                 json={"rows": pairs[k:k + batch]}).raise_for_status().json()))
+            last = rows[-1]["author_id"]
+            print(f"  {done} written (through {last})", flush=True)
+    print(f"done: {done} rows embedded")
 
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["backfill"]:
-        backfill(start=int(sys.argv[3]) if sys.argv[2:3] == ["--start"] else 0)
+        backfill(stale="--stale" in sys.argv)
     else:
         print(__doc__)
