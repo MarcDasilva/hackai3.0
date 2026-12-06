@@ -388,6 +388,10 @@ $$;
 
 grant execute on function hop_probability(text, numeric, int) to anon, authenticated;
 grant execute on function find_path(text, text, int, text[], int, int) to anon, authenticated;
+-- The UI runs the pipeline's depth (max_hops 6, look_further 1), which takes ~10 s cold for distant pairs;
+-- Supabase's 8 s default for signed-in users cut those off. PostgREST picks up role settings on reload.
+alter role authenticated set statement_timeout = '30s';
+notify pgrst, 'reload config';
 
 
 -- Network integration (pipeline/connect.py): the connector from a web-found candidate, who is off the

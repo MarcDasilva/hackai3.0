@@ -167,7 +167,7 @@ function Leaderboard({ rows, onPick }) {
 
 /**
  * Degrees of separation between the signed-in user and `target`: find_path from the user's own author id
- * (or their anchor) with the same 4-hop cap as the path page. Only for a session: the anonymous role's 3 s
+ * (or their anchor) with the same 6-hop search as the path page. Only for a session: the anonymous role's 3 s
  * statement timeout is too short for the search.
  */
 function Degrees({ target, onPick }) {

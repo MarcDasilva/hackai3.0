@@ -3,14 +3,14 @@ import { findPath, getJointPaper, getPapersByIds, getResearchersByIds, getStub }
 
 /**
  * Queries the path page needs beyond atlas-data.js. Everything here runs in the browser under the
- * user's session; authenticated calls get the 8 s statement timeout, anon only 3 s.
+ * user's session; authenticated calls get the 30 s statement timeout, anon only 3 s.
  */
 
 const fail = ({ data, error }) => { if (error) throw error; return data; };
 
 /**
  * Most likely path plus up to two alternatives, each found with the previous paths' middles excluded.
- * ONLY the first call may throw. A failed alternative (usually the 8 s timeout, since a growing
+ * ONLY the first call may throw. A failed alternative (usually the 30 s timeout, since a growing
  * exclude list pushes the search wider) ends the hunt and resolves `{ altFailed: true }` — the
  * paths already shown stay. `alive()` stops the loop once the page is gone.
  */
