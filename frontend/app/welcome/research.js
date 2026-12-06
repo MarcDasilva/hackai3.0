@@ -73,7 +73,7 @@ export default function Research({ payload, onStatus }) {
     };
     (async () => {
       try {
-        const res = await fetch("/api/research", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload), signal: ctrl.signal });
+        const res = await fetch(`${process.env.NEXT_PUBLIC_API_ORIGIN || ""}/api/research`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload), signal: ctrl.signal });
         if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
         const reader = res.body.getReader(), dec = new TextDecoder();
         let buf = "";
@@ -193,7 +193,7 @@ export default function Research({ payload, onStatus }) {
     <aside className={`research research--left${showAgents ? " research--agents" : " research--split"}`} aria-label="Research" data-phase={phase}>
       {showAgents ? agents.slice(0, half).map(panel) : (<>
         <Steps steps={steps} running={running} />
-        <Stats stats={stats} elapsed={elapsed} found={found.length} ranked={rankedCount} sent={sent} agents={agents} running={running} />
+        <Stats stats={stats} elapsed={elapsed} found={found.length} ranked={rankedCount} people={Object.values(ranked || {}).filter(p => p.rank)} sent={sent} agents={agents} running={running} />
       </>)}
     </aside>
     <aside className={`research research--right${showAgents ? " research--agents" : ""}`} aria-label="People" data-phase={phase}>
@@ -238,7 +238,14 @@ function Steps({ steps, running }) {
 }
 
 /** The run in numbers: what it searched, judged, sent, read and wrote, and what each agent contributed. */
-function Stats({ stats, elapsed, found, ranked, sent, agents, running }) {
+function Stats({ stats, elapsed, found, ranked, people = [], sent, agents, running }) {
+  // Four more tiles read off the ranked list itself, so the grid fills the panel without new pipeline events.
+  const institutions = new Set(people.map(p => p.institution).filter(Boolean)).size || null;
+  const hiring = people.filter(p => p.openings).length;
+  const professors = people.filter(p => /prof/i.test(p.role || "")).length;
+  const topicCounts = {};
+  for (const p of people) for (const t of p.topics || []) topicCounts[t] = (topicCounts[t] || 0) + 1;
+  const [topTopic, topN] = Object.entries(topicCounts).sort((a, b) => b[1] - a[1])[0] || [null, 0];
   const tile = (label, value, note) => (
     <div className="stat"><b>{value ?? "–"}</b><span>{label}</span>{note && <small>{note}</small>}</div>
   );
@@ -249,16 +256,18 @@ function Stats({ stats, elapsed, found, ranked, sent, agents, running }) {
       <div className="panel-body">
       <h3>Run{running ? <small> · {elapsed}s and counting</small> : <small> · {elapsed}s</small>}</h3>
       <div className="stat-grid">
-        {tile("queries", stats.queries, stats.source)}
+        {/* The funnel only: how wide the net was, who came back, who made the cut, how deeply they were checked.
+            Queries, judged, pitches and saved are constants or duplicates of these and were cut (2026-12-06). */}
         {tile("papers searched", stats.papers, `${stats.searches} searches`)}
-        {tile("judged", stats.judged, fitPct != null ? `${fitPct}% fit` : null)}
-        {tile("sent by agents", stats.sent, found ? `${found} after merge` : null)}
+        {tile("sent by agents", stats.sent, [found ? `${found} after merge` : null, fitPct != null ? `${fitPct}% judged a fit` : null].filter(Boolean).join(" · ") || null)}
         {tile("ranked", ranked || null, ranked ? "by the matcher model" : null)}
-        {tile("homepages read", stats.readLocal + stats.readSonnet || null, `${stats.readLocal} desktop · ${stats.readSonnet} sonnet · ${stats.pages} pages`)}
-        {tile("pitches", stats.pitched || null, "sonnet")}
-        {tile("saved", stats.saved, stats.spent != null ? `$${stats.spent.toFixed(2)}` : null)}
+        {tile("homepages read", stats.readLocal + stats.readSonnet || null, `${stats.pages} pages`)}
+        {tile("institutions", institutions, institutions ? "among the ranked" : null)}
+        {tile("professors", people.length ? professors : null, people.length ? `${people.length - professors} other roles` : null)}
+        {tile("hiring now", people.length ? hiring : null, hiring ? "openings found on their pages" : people.length ? "no openings posted" : null)}
+        {tile("top topic", topN ? topN : null, topTopic ? `${topTopic}` : null)}
       </div>
-      {agents.some(a => a.label) && (
+      {running && agents.some(a => a.label) && (
         <ol className="stat-agents" aria-label="Sent per agent">
           {agents.map(a => (
             <li key={a.agent}><span>{a.label || PERSONALITIES[a.agent % PERSONALITIES.length].name}</span><i style={{ "--w": `${100 * (sent[a.agent] || 0) / maxSent}%` }} /><b>{sent[a.agent] || 0}</b></li>
@@ -282,8 +291,10 @@ function AgentPanel({ agent, lines, sent, summary, mood, side, headRef }) {
   const list = useRef(null);
   useEffect(() => { const el = list.current; if (el) el.scrollTop = el.scrollHeight; }, [lines]);
   return (
-    <div className={`agent agent--${side}`} data-mood={mood}>
-      <img key={mood} ref={headRef} src={`/miis/${who.id}-${mood}.png`} alt={`${who.name}, ${mood}`} width={88} height={88} className="agent-face" />
+    // --order staggers the arrival: faces pop in one by one, top to bottom, alternating sides; the glass follows
+    // once the last face is in (welcome.css, .agent-face-wrap / .agent .panel).
+    <div className={`agent agent--${side}`} data-mood={mood} style={{ "--order": (agent.agent % 5) * 2 + (side === "right" ? 1 : 0) }}>
+      <span className="agent-face-wrap"><img key={mood} ref={headRef} src={`/miis/${who.id}-${mood}.png`} alt={`${who.name}, ${mood}`} width={88} height={88} className="agent-face" /></span>
       <GlassSurface {...PANEL} className="research-glass agent-glass">
         <div className="agent-body" data-done={!!summary}>
           <header className="agent-head">

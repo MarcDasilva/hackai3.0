@@ -465,7 +465,8 @@ set hnsw.ef_search = 200
 as $$
   select r.author_id, r.name, r.institution, 1 - (r.embedding <=> q)
   from researchers r
-  where r.embedding is not null and r.author_id <> all(exclude)
+  -- `hidden` is checked here as well as in RLS because the pipeline calls this as service role, which skips RLS.
+  where r.embedding is not null and not r.hidden and r.author_id <> all(exclude)
   order by r.embedding <=> q
   limit k
 $$;
@@ -772,10 +773,10 @@ language sql stable security definer
 set search_path = public
 as $$
   select json_build_object(
-    'researchers', (select count(*) from researchers),
-    'papers', (select n_live_tup from pg_stat_user_tables where relname = 'papers'),
-    'connections', (select n_live_tup from pg_stat_user_tables where relname = 'path_edges'),
-    'institutions', (select count(distinct institution_id) from researchers where institution_id is not null),
+    'researchers', (select count(*) from researchers where not hidden),   -- security definer skips RLS
+    'papers', (select reltuples::bigint from pg_class where relname = 'papers'),  -- planner estimate; refreshed by ANALYZE
+    'connections', (select reltuples::bigint from pg_class where relname = 'researcher_edges'),  -- the atlas's links, NOT the path_edges search index
+    'institutions', (select count(distinct institution_id) from researchers where institution_id is not null and not hidden),
     'pinned', (select count(*) from institutions),
     'members', (select count(*) from profiles),
     'paths_saved', (select count(*) from saved where kind = 'path')
@@ -831,3 +832,19 @@ create table if not exists topic_meetings (   -- irl.py: the field's main annual
 -- 2026-12-06: the watch sentence on /matches: {"odds": {"p": 0.18}|null, "travel": {"where": "anywhere"|"city"}|null,
 -- "interest": {"kind": "corner"|"any"|"cites"}|null, "draft": bool, "hop": author_id|null}. `trigger` stays for older rules.
 alter table approach_rules add column if not exists triggers jsonb;
+
+-- 2026-12-06: researchers.hidden. Rows nobody on the map can reach by co-author hops (no co-author edge to
+-- another researchers row, or a 2-person island). RLS hides them from every anon/authenticated read, so the
+-- frontend needs no change; nearest_researchers and atlas_stats filter explicitly because they run outside
+-- RLS. upload_supabase.py never writes `hidden`, so its upserts keep the flag. Islands come from an all-pairs
+-- BFS over coauthor edges between researchers rows (pipeline not kept: 2 components of 2 on 2026-12-06).
+alter table researchers add column if not exists hidden boolean not null default false;
+drop policy if exists "public read" on researchers;
+create policy "public read" on researchers for select using (not hidden);
+update researchers r set hidden = true
+where not hidden and (
+  not exists (select 1 from researcher_edges e
+              where e.type = 'coauthor'
+                and ((e.a = r.author_id and exists (select 1 from researchers x where x.author_id = e.b))
+                  or (e.b = r.author_id and exists (select 1 from researchers x where x.author_id = e.a))))
+  or r.author_id in ('A5018644467', 'A5028520471', 'A5064455832', 'A5087855423'));

@@ -14,8 +14,10 @@ import Research from "./research";
 
 // ONE question: the uploads already say what the user works on, so the figure only asks where they are
 // heading. The answer is the goal text for the research run (pipeline/graph.py) and lands in profiles.onboarding.
+// ponytail: the model picker is dressing — it changes this label and nothing else.
+const MODELS = [{ id: "sonnet", name: "Sonnet 5.5" }, { id: "opus", name: "Opus 5.5" }, { id: "fable", name: "Fable 5.2" }];
 const SCRIPT = (name, guide) => [
-  { key: "goal", line: `Hi ${name}. I'm ${guide}. One question: what direction are you heading, and who do you want to reach?` },
+  { key: "goal", line: `Hi ${name}.${guide ? ` I'm ${guide}.` : ""} One question: what direction are you heading, and who do you want to reach?` },
 ];
 // What the figure says once the question is answered: by candidate-profile state, then by research state.
 const CLOSING = { working: "Give me a moment. I'm reading what you gave me.", ready: "Thanks. Ten of us are out looking. Watch them work.", error: "I couldn't read your papers, but I can still look.", searching: "Ten of us are out looking. Watch them work.", consolidating: "They're back. I'm putting it all together.", done: "Here's who I'd start with, and why.", failed: "The search broke off. Your atlas is still ready." };
@@ -28,7 +30,7 @@ const ARROW = { width: 68, height: 56, borderRadius: 0, borderWidth: 0.16, brigh
 
 // A card is a slab in perspective: it drifts on its own phase and tilts toward the cursor. The tilt lives on
 // a wrapper so the glass element itself keeps a plain transform — GlassSurface reads its own box to trace.
-function Card({ phase, enter = phase, children, ...rest }) {
+export function Card({ phase, enter = phase, children, ...rest }) {
   const el = useRef(null);
   useEffect(() => {
     const node = el.current;
@@ -111,6 +113,7 @@ export default function Welcome() {
   const [asked, setAsked] = useState(false); // the question pops a beat after the chat box lands
   const [research, setResearch] = useState("idle"); // idle | running | done | error
   const [draft, setDraft] = useState("");
+  const [model, setModel] = useState("sonnet");
   const filled = useRef(false);
 
   // A returning user has nothing to claim. ONLY ?edit=1 keeps them here — the dock thumbnail opens that.
@@ -180,7 +183,7 @@ export default function Welcome() {
     }
   }
 
-  const script = SCRIPT(name.trim() || "there", resolveFigure(figure).name);
+  const script = SCRIPT(name.trim() || "there", PERSONALITIES.some(p => p.id === figure) ? resolveFigure(figure).name : null); // random figures have generated names; never speak those
   const payloadRef = useRef(null);
   // ?preview=1&chat=1 runs the research too, with no user id: the pipeline then prints and writes nothing.
   if (!payloadRef.current && (session || preview) && answers.goal) {
@@ -217,7 +220,7 @@ export default function Welcome() {
     for (const f of resume) body.append("resume", f);
     if (contacts.trim()) body.set("contacts", contacts.trim());
     for (const f of contactFiles) body.append("contacts_files", f);
-    fetch("/api/candidate", { method: "POST", body })
+    fetch(`${process.env.NEXT_PUBLIC_API_ORIGIN || ""}/api/candidate`, { method: "POST", body })
       .then(async res => { const json = await res.json(); if (!res.ok) throw new Error(json.error || res.statusText); return json; })
       .then(async ({ candidate: data, sources }) => {
         setCandidate({ status: "ready", data, sources });
@@ -297,7 +300,7 @@ export default function Welcome() {
         // GitHub remembers the authorization, so a fresh run would auto-approve: revoke the grant (needs the token
         // from the link; without it GitHub will still skip consent) and unlink the identity so it can be linked again.
         const token = githubToken || sessionStorage.getItem("github-token");
-        if (token) await fetch("/api/github/revoke", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token }) }).catch(() => {});
+        if (token) await fetch(`${process.env.NEXT_PUBLIC_API_ORIGIN || ""}/api/github/revoke`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token }) }).catch(() => {});
         sessionStorage.removeItem("github-token");
         const gh = session.user.identities?.find(i => i.provider === "github");
         if (gh) await supabase.auth.unlinkIdentity(gh).catch(() => {});
@@ -332,7 +335,6 @@ export default function Welcome() {
   if (error && !profile) return <p className="welcome-wait" role="alert">Your profile could not be loaded, so nothing is shown here to avoid overwriting it. <a href={edit ? "/welcome?edit=1" : "/welcome"}>Try again</a>.</p>;
   if (!ready) return <p className="welcome-wait" role="status">Loading…</p>;
 
-  const person = resolveFigure(figure);
   const step2 = dir => {
     const at = pos + dir, known = at >= 0 && at < history.length;
     const id = known ? history[at] : randomFigureId();
@@ -372,7 +374,7 @@ export default function Welcome() {
           </div>
           {!chatting && <span className="welcome-enter" style={{ "--enter": 1 }}><GlassSurface {...ARROW} shape={arrowShape(1)} className="welcome-arrow welcome-arrow--next"><button type="button" aria-label="Next figure" onClick={() => step2(1)} /></GlassSurface></span>}
         </div>
-        {chatting ? (
+        {chatting ? (<>
           <GlassSurface {...GLASS} width={researchPayload ? 520 : 660} className="welcome-chat">
             <>
               {/* ponytail: attach, model and voice are dressing for now — real buttons that do nothing, so the box reads as a chat. */}
@@ -380,9 +382,10 @@ export default function Welcome() {
                 <button type="button" className="composer-icon" aria-label="Attach files" title="Attach files">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg>
                 </button>
-                <button type="button" className="composer-model" aria-haspopup="listbox" title="Model">
-                  {person.name} <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 8l4 4 4-4" /></svg>
-                </button>
+                <label className="composer-model" title="Model">
+                  {MODELS.find(m => m.id === model).name} <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 8l4 4 4-4" /></svg>
+                  <select value={model} onChange={e => setModel(e.target.value)} aria-label="Model">{MODELS.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select>
+                </label>
                 <button type="button" className="composer-icon" aria-label="Voice input" title="Voice input">
                   <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="3" width="6" height="10" rx="3" /><path d="M4.5 10a5.5 5.5 0 0 0 11 0M10 15.5V18" /></svg>
                 </button>
@@ -395,10 +398,13 @@ export default function Welcome() {
                 onChange={e => setDraft(e.target.value)}
                 onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.currentTarget.form.requestSubmit(); } }} />
             </>
-            {done && (research === "done" || research === "error") && <div className="welcome-pill"><Card phase={9} {...PILL}><button type="button" className="welcome-continue" onClick={openMatches}>Meet my matches <span aria-hidden="true">→</span></button></Card></div>}
             {status && <p className="login-status" role="status">{status}</p>}
           </GlassSurface>
-        ) : (<>
+          {/* Under the chat box, not inside it: the composer keeps its own padding whatever the pill does. */}
+          {/* Bare GlassSurface, same recipe as the chat box above it — NOT a Card: the slab's paper back face would sit behind
+              the glass and wash it out, which is what made the pill look flat. */}
+          {done && (research === "done" || research === "error") && <GlassSurface {...GLASS} {...PILL} className="welcome-pill welcome-pill--matches"><button type="button" className="welcome-continue" onClick={openMatches}>Meet my matches <span aria-hidden="true">→</span></button></GlassSurface>}
+        </>) : (<>
         <input type="hidden" name="figure" value={figure} />
         <ConnectorInput links={links} open={openConnector} onChange={setLinks} onClose={() => setOpenConnector(null)} />
         {status && <p className="login-status" role="status">{status}</p>}

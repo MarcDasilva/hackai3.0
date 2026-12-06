@@ -31,6 +31,8 @@ alter table researcher_faces add column if not exists storage_path text;
 -- want: the foreign key goes, and the row carries its own name and institution so a match can be labelled.
 alter table researcher_faces drop constraint if exists researcher_faces_author_id_fkey;
 alter table researcher_faces add column if not exists name text, add column if not exists institution text;
+-- Public URL of the pixelated copy in bucket blurred-faces, the ONLY form of the headshot a browser may see. Written by pipeline/blur_faces.py.
+alter table researcher_faces add column if not exists blurred_face text;
 create index if not exists researcher_faces_embedding_idx
   on researcher_faces using hnsw (embedding vector_cosine_ops);
 

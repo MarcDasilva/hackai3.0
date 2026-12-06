@@ -3,7 +3,6 @@
 import { useState } from "react";
 import Brand from "./brand";
 import GlassSurface from "./glass/GlassSurface";
-import { Figure } from "./figure";
 import { signInWithGoogle } from "./google-login";
 import { supabase } from "./supabase";
 import { useSession } from "./use-session";
@@ -36,9 +35,6 @@ export default function Dock() {
               <a href="/graph">Graph</a>
               <a href="/prospects">Prospects</a>
               <a href="/mii">Figures</a>
-              <a className="dock-figure" href="/welcome?edit=1" aria-label="Edit your profile" title={profile?.display_name}>
-                <Figure id={profile?.figure} size={28} />
-              </a>
               <button type="button" className="dock-logout" onClick={logOut}>{logOutFailed ? "Log out failed, retry" : "Log out"}</button>
             </>
           ) : (

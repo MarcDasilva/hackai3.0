@@ -4,7 +4,8 @@ import os from "node:os";
 import path from "node:path";
 
 export const runtime = "nodejs";
-export const maxDuration = 600;
+// Vercel Hobby caps functions at 300 s; the route only runs on the local server, where Node ignores this.
+export const maxDuration = 300;
 
 /**
  * Runs pipeline/graph.py for one user and streams its events to the page as server-sent events.
@@ -68,6 +69,9 @@ async function start(body) {
     let i;
     while ((i = buf.indexOf("\n")) >= 0) {
       const line = buf.slice(0, i).trim();
+      // graph.py announces the agents at its own start too (for the desktop grid and CLI runs); the page already
+      // has them from the lines sent above, so its warm-up copies are dropped here rather than shown twice.
+      if (/"name": ?"boot"/.test(line) || /warming up/.test(line)) { buf = buf.slice(i + 1); continue; }
       buf = buf.slice(i + 1);
       if (line.startsWith("{")) {
         send(line);

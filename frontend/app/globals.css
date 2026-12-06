@@ -61,8 +61,9 @@ h1 { margin: 0; font: 500 clamp(88px, 11.8vw, 183px)/.90 var(--display); letter-
    in the HTML and styled before hydration. globe.js sets [data-intro] on <html> as the globe starts to spin. */
 html { --intro: 0; }
 html[data-intro] { --intro: 1; }
-.title-block h1, .globe-frame { opacity: var(--intro); transition: opacity 1.6s ease-out; }
-@media (prefers-reduced-motion: reduce) { .title-block h1, .globe-frame { transition: none; } }
+/* The Google pill rides the SAME fade as the title; two classes so it outranks GlassSurface's own .26s pop-in. */
+.title-block h1, .globe-frame, .title-block .google-login { opacity: var(--intro); transition: opacity 1.6s ease-out; }
+@media (prefers-reduced-motion: reduce) { .title-block h1, .globe-frame, .title-block .google-login { transition: none; } }
 /* The dither mask punches holes in the ink; an orange copy of the SAME word shares the grid cell underneath so the
    holes read orange. Both spans MUST be in one cell — any offset shows as a coloured fringe on the glyph edges. */
 .title-block h1 { display: grid; justify-items: center; }

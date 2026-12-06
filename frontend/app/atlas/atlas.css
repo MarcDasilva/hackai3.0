@@ -1,22 +1,67 @@
-/* /atlas — search on top, orbit in the middle, saved below. Stacked; the orbit owns its own styles. */
-.atlas-wait { color: var(--muted); font-size: 14px; text-align: center; padding: 20vh 0; }
-.atlas-page {
-  display: grid; gap: clamp(28px, 5vh, 56px); width: min(100%, 880px); margin: 0 auto;
-  padding: clamp(24px, 6vh, 64px) 0 clamp(48px, 10vh, 120px);
+/* /atlas: two figures flank a die (then the path map) with the search underneath. */
+.pair { display: grid; justify-items: center; align-content: center; gap: 10px; min-height: calc(100svh - 84px); padding: 0 0 32px; text-align: center; }
+.pair-title { margin: 0 0 8px; font: 500 clamp(28px, 3.2vw, 44px)/1.05 var(--display); letter-spacing: -.05em; }
+/* The grid never changes (a grid cannot animate between fr and px tracks, it snaps): the figures ALWAYS own a
+   200px column at each edge and are pulled in toward the die with a transform, which does animate. --in is how far
+   a figure's column centre (100px from the stage edge) travels to sit 360px from the stage's centre. */
+/* cqw on an element resolves against its nearest ANCESTOR container, so the container is .pair (the stage is its full
+   width), not the stage itself: on the stage it fell back to the viewport and the pull was wrong once .shell's
+   max-width capped the page, leaving the figures unevenly spaced on wide screens. */
+.pair { container-type: inline-size; }
+.pair-stage { --in: max(0px, 50cqw - 460px); display: grid; grid-template-columns: 200px minmax(0, 1fr) 200px; gap: 8px; align-items: center; width: 100%; }
+.pair-person { display: grid; justify-items: center; gap: 2px; width: 100%; transition: transform .7s cubic-bezier(.2, .7, .2, 1); }
+.pair-person--left { transform: translateX(var(--in)); }
+.pair-person--right { transform: translateX(calc(-1 * var(--in))); }
+/* The figure and the slab are 300px in a 200px column; negative inline margins centre them over it (the grid
+   start-aligns an overflowing item, which put both 50px right of centre and made the spacing uneven). */
+/* The canvas is NEVER resized by the shrink (a width transition re-allocated the WebGL buffer every frame, 70 times a
+   slide); the box scales with a transform and the layout gap it leaves is closed with a margin. */
+.pair-figure { width: 300px; margin-inline: -50px; aspect-ratio: 1; transform-origin: 50% 100%; transition: transform .7s cubic-bezier(.2, .7, .2, 1), margin-top .7s cubic-bezier(.2, .7, .2, 1); will-change: transform; }
+.pair-glass { margin-inline: -50px; }
+.pair-figure .figure-wrap { position: relative; width: 100%; height: 100%; }
+.pair-figure canvas { display: block; width: 100%; height: 100%; }
+.pair-figure .figure-bubble { display: none; }
+.pair-name { margin: -18px 0 0; font: 500 22px/1.15 var(--display); letter-spacing: -.04em; }
+.pair-name a { color: var(--ink); } .pair-name a:hover { color: var(--orange); }
+.pair-inst { margin: 0; font-size: 13px; color: var(--muted); min-height: 1.4em; }
+.pair-clear { margin-top: 4px; border: 0; background: none; padding: 0; font: 400 12px var(--body); color: var(--muted); cursor: pointer; }
+.pair-clear:hover { color: var(--orange); }
+/* Each side's own search, under its figure, in the welcome page's glass slab; the suggestion list drops below it. */
+.pair-glass { margin-top: -10px; }
+.pair-glass .glass-surface__content { padding: 12px 18px 12px; text-align: left; }
+.pair-glass .researcher-search { width: 100%; }
+.pair-glass .researcher-search-label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.pair-glass .researcher-field [role="listbox"] { top: calc(100% + 10px); z-index: 30; }
+/* The slab's perspective clips and flattens anything that overflows it; a slab with an open list rises above
+   its neighbours and lets the list escape. */
+.pair-glass .welcome-float, .pair-glass .welcome-tilt, .pair-glass .welcome-slab, .pair-glass .glass-surface, .pair-glass .glass-surface__content { overflow: visible; }
+.pair-person:has([aria-expanded="true"]) { position: relative; z-index: 20; }
+/* Random pair: the glass capsule under the die. */
+.pair-random { display: grid; justify-items: center; margin-top: -6px; }
+.pair-random .welcome-continue { font-size: 14px; }
+.pair-middle { min-width: 0; align-self: center; display: grid; }
+.pair-middle > * { grid-area: 1 / 1; }
+.pair-dice-wrap { display: grid; justify-items: center; align-self: center; }
+.pair-dice { width: min(100%, 300px); aspect-ratio: 1; margin: 0 auto; }
+.dice-stage { display: block; width: 100%; height: 100%; }
+/* Once the route is in: the figures shrink and slide to the edges, the map takes the middle. */
+.pair[data-spread="true"] .pair-person { transform: translateX(0); }
+.pair[data-spread="true"] .pair-figure { transform: scale(.6667); margin-top: -100px; }
+/* Bigger map: it owns the middle, as tall as the viewport allows. Drag turns it, wheel zooms, a grey route or figure switches course. */
+.pair-middle .map-wrap { aspect-ratio: auto; height: min(68vh, 760px); min-height: 480px; }
+/* Fades for the hand-over; the slide itself is the stage's grid transition. */
+.pair-dice-wrap, .pair-map { transition: opacity .3s ease; }
+.pair-dice-wrap[data-in="false"], .pair-map[data-in="false"] { opacity: 0; pointer-events: none; }
+.pair-map[data-in="true"], .pair-dice-wrap[data-in="true"] { animation: pair-fade .4s ease both; }
+@keyframes pair-fade { from { opacity: 0; } }
+.pair-note { margin: 10px 0 0; font-size: 14px; color: var(--muted); }
+.pair-after { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: center; margin: 6px 0 0; font-size: 14px; color: var(--muted); }
+.pair-again { border: 0; border-radius: 999px; padding: 9px 16px; background: var(--ink); color: var(--paper); font: inherit; font-size: 14px; cursor: pointer; }
+.pair-again:hover { background: var(--orange); }
+@media (prefers-reduced-motion: reduce) { .pair-person, .pair-figure, .pair-dice-wrap, .pair-map { transition: none; animation: none; } }
+@media (max-width: 900px) {
+  .pair-stage { grid-template-columns: 1fr 1fr; --in: 0px; }
+  .pair-middle { grid-column: 1 / -1; order: 1; }
+  .pair-figure, .pair[data-spread="true"] .pair-figure { width: 160px; margin-inline: 0; transform: none; margin-top: 0; }
+  .pair-glass { margin-inline: 0; }
 }
-
-.atlas-search { width: min(100%, 560px); justify-self: center; }
-.atlas-search h1.researcher-search-label {
-  margin: 0 0 10px; font: 500 clamp(36px, 5vw, 60px)/1 var(--display); letter-spacing: -.06em; color: var(--ink);
-}
-.atlas-search .researcher-field input { font-size: 17px; padding: 10px 0; }
-.atlas-via { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
-
-.atlas-saved { border-top: 1px solid var(--line); padding-top: 20px; }
-.atlas-saved h2 { margin: 0 0 14px; font: 500 24px/1 var(--display); letter-spacing: -.04em; }
-.atlas-saved-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 24px 48px; }
-.atlas-saved h3 { margin: 0 0 8px; font: 500 13px var(--body); color: var(--muted); }
-.atlas-saved ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; }
-.atlas-saved li a { display: block; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 15px; transition: color .15s; }
-.atlas-saved li a:hover { color: var(--orange); }
-.atlas-empty { margin: 0; font-size: 14px; color: var(--muted); }

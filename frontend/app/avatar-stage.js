@@ -8,6 +8,7 @@ import { buildFigure, FINISHES, FLOOR, EYE } from "./mii/build";
 import { resolveFigure } from "./mii/personalities";
 
 const FELT = FINISHES.find(f => f.id === "felt");
+const FADE = 0.45; // seconds for a figure to fade out, and again for the next to fade in
 export const STATES = ["idle", "listening", "thinking", "happy", "surprised", "sad"];
 
 // The SAME state vocabulary as the orb in avatar/avatars.js, spoken through a different body. A pose
@@ -77,7 +78,8 @@ const onHead = (x, y) => [x, y, Math.sqrt(Math.max(0, 1 - x * x - y * y))];
  * `say` shows a speech bubble beside the head: the SAME GlassSurface as the welcome cards, pinned to
  * the projected anchor of two glass beads that rise from the head inside the scene.
  */
-export default function AvatarStage({ figure, state = "idle", turn = 0, far = false, say = null }) {
+/** `ghost` renders the figure as a grey silhouette: a placeholder for a person not yet chosen (the /atlas pair). */
+export default function AvatarStage({ figure, state = "idle", turn = 0, far = false, say = null, ghost = false }) {
   const canvas = useRef(null), scene = useRef(null), rig = useRef(null), label = useRef(null);
   const view = useRef({ far, say, popAt: -10 });
   useEffect(() => { if (view.current.say !== say) view.current.popAt = performance.now() / 1000; view.current.far = far; view.current.say = say; }, [far, say]);
@@ -215,14 +217,23 @@ export default function AvatarStage({ figure, state = "idle", turn = 0, far = fa
           part.rotation.z = rz - side * cur.eyeTilt;
         });
       }
+      if (f?.fadeIn) { const k = Math.min(1, Math.max(0, (t - f.bornAt) / FADE)); for (const m of f.mats) m.opacity = k; if (k >= 1) { for (const m of f.mats) m.transparent = false; f.fadeIn = false; } }
+      leaving.current = leaving.current.filter(l => {
+        const k = (t - l.leaveAt) / FADE;
+        if (k < 1) { for (const m of l.mats) m.opacity = 1 - k; return true; }
+        sc.remove(l.pivot); l.group.traverse(o => o.material?.dispose?.()); return false;
+      });
       renderer.render(sc, cam);
     });
-    return () => { ro.disconnect(); window.removeEventListener("pointermove", follow); renderer.setAnimationLoop(null); renderer.dispose(); };
+    return () => { ro.disconnect(); window.removeEventListener("pointermove", follow); renderer.setAnimationLoop(null); sc.traverse(o => o.material?.dispose?.()); leaving.current = []; renderer.dispose(); };
   }, []);
 
+  // Figures leaving the stage: each fades out over FADE seconds, then is disposed (see the render loop).
+  const leaving = useRef([]);
   useEffect(() => {
     const sc = scene.current; if (!sc) return;
-    const person = resolveFigure(figure);
+    // A ghost is a bald, featureless grey figure: no hair shells or accessories, so it reads as "nobody yet".
+    const person = ghost ? { ...resolveFigure(figure), features: [] } : resolveFigure(figure);
     const group = buildFigure(person, FELT);
     const torso = group.children[1]; // buildFigure adds the head sphere first, then the torso lathe
     const head = new T.Group();
@@ -230,12 +241,26 @@ export default function AvatarStage({ figure, state = "idle", turn = 0, far = fa
     group.add(head);
     // eyeMeshes, not eyes: `eyes` is the prop (the chosen eye style) and a same-named const here is in its TDZ at line 207.
     const eyeMeshes = head.children.filter(o => o.userData.eye), eyeParts = head.children.filter(o => o.userData.eyePart);
+    if (ghost) group.traverse(o => { if (o.isMesh && o.material) { const m = o.material.clone(); m.color.set("#b4b8ae"); if ("sheenColor" in m) m.sheenColor.set("#c9ccc4"); o.material = m; } });
     const pivot = new T.Group(); pivot.position.y = 1.5 + FLOOR; group.position.y = -FLOOR; pivot.add(group);
     spin.current = turn * 1.3;
-    rig.current = { pivot, group, head, eyes: eyeMeshes, eyeParts, gateAt: performance.now() / 1000 + (turn ? 1.6 : 0) }; // ~1 s settle + a short hold
+    // A figure replacing another does so in the same scene: no second renderer, no second environment or shader
+    // compile (each cost 50-150 ms and froze the page on every pick). The old one fades OUT fully first, then the
+    // new one fades IN (Marc: a fade out then in, not a cross-fade). Materials go transparent for the fades and
+    // back to opaque after, so depth sorting is only loose while they run.
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const mats = []; group.traverse(o => { if (o.isMesh && o.material) mats.push(o.material); });
+    const prev = rig.current, now = performance.now() / 1000;
+    let bornAt = now;
+    if (prev && !still) {
+      for (const m of prev.mats) m.transparent = true;
+      leaving.current.push({ ...prev, leaveAt: now });
+      for (const m of mats) { m.transparent = true; m.opacity = 0; }
+      bornAt = now + FADE; // the new one starts fading in when the old one has gone
+    } else if (prev) { sc.remove(prev.pivot); prev.group.traverse(o => o.material?.dispose?.()); }
+    rig.current = { pivot, group, head, eyes: eyeMeshes, eyeParts, mats, bornAt, fadeIn: !!prev && !still, gateAt: now + (turn ? 1.6 : 0) }; // ~1 s settle + a short hold
     sc.add(pivot);
-    return () => { rig.current = null; sc.remove(pivot); group.traverse(o => o.material?.dispose?.()); };
-  }, [figure]); // eslint-disable-line react-hooks/exhaustive-deps -- turn is read once, when the figure changes
+  }, [figure, ghost]); // eslint-disable-line react-hooks/exhaustive-deps -- turn is read once, when the figure changes
 
   return (
     <div className="figure-wrap">

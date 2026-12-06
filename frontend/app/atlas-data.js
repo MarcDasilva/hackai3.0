@@ -29,6 +29,23 @@ export async function searchResearchers(term, limit = 8) {
   }
 }
 
+/**
+ * Two different researchers at random for the /atlas "random pair" button. Drawn from the 1,700-odd people with
+ * at least five atlas connections so the pair usually has a route; a random offset into that set keeps it one
+ * cheap indexed read instead of an order-by-random scan.
+ */
+export async function randomPair() {
+  const base = () => supabase.from("researchers").select("author_id,name,institution", { count: "exact", head: false }).gte("coauthors", 5).not("institution", "is", null);
+  const { count, error } = await supabase.from("researchers").select("author_id", { count: "exact", head: true }).gte("coauthors", 5).not("institution", "is", null);
+  if (error) throw new Error(error.message);
+  const n = count || 0;
+  if (n < 2) throw new Error("Not enough researchers to pick from.");
+  let i = Math.floor(Math.random() * n), j = Math.floor(Math.random() * (n - 1));
+  if (j >= i) j += 1;
+  const [a, b] = await Promise.all([i, j].map(k => base().order("author_id").range(k, k).single().then(fail)));
+  return [a, b];
+}
+
 export async function getResearcher(id) {
   return fail(await supabase.from("researchers").select(RESEARCHER_CARD).eq("author_id", id).maybeSingle());
 }

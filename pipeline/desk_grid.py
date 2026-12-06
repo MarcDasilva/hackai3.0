@@ -13,7 +13,7 @@ open windows on the screen, so the server runs from a scheduled task marked inte
 
     schtasks /Run /TN ProspectGrid     # start (or restart after a reboot); ProspectShot screenshots, ProspectWhere lists windows
 
-Each `agents` event closes the previous run's consoles and opens fresh ones. Consoles size and place
+The first `agents` event of a run closes the previous run's consoles and opens fresh ones; a second re-briefs them. Consoles size and place
 THEMSELVES after setting their font (conhost undoes outside moves), inside the work area above the
 taskbar (a taller request is clamped and dropped at the cascade position).
 """
@@ -205,6 +205,7 @@ def serve(port: int):
     while True:
         conn, addr = srv.accept()
         print("run from", addr, flush=True)
+        opened = False   # consoles open on the FIRST agents event of a run; later ones only re-brief them
         with conn, conn.makefile("r", encoding="utf-8", errors="replace") as f:
             for raw in f:
                 raw = raw.strip()
@@ -215,13 +216,22 @@ def serve(port: int):
                 except json.JSONDecodeError:
                     continue
                 if ev.get("type") == "agents":
-                    grid.close()
-                    grid.open("main", "Main agent  -  Prospect", 1, 0, rows=1)   # not "Prospect...": the server's own window starts with that
-                    half = (len(ev["agents"]) + 1) // 2
-                    for a in ev["agents"]:
-                        i = a["agent"]
-                        grid.open(f"agent{i}", f"{i + 1}. {a['label']}  -  {NAMES[i % len(NAMES)]}", 0 if i < half else 2, i if i < half else i - half)
-                        grid.write(f"agent{i}", f"{GREY}{a['query']}{RESET}\n")
+                    # graph.py sends agents TWICE: ten placeholders the instant it starts, so the consoles are on
+                    # screen while the models load and the plan is written, then the real briefs. Reopening on the
+                    # second would blank the grid mid-run, so the second only writes the brief into each console.
+                    if not opened:
+                        grid.close()
+                        grid.open("main", "Main agent  -  Prospect", 1, 0, rows=1)   # not "Prospect...": the server's own window starts with that
+                        half = (len(ev["agents"]) + 1) // 2
+                        for a in ev["agents"]:
+                            i = a["agent"]
+                            grid.open(f"agent{i}", f"{i + 1}. {a['label']}  -  {NAMES[i % len(NAMES)]}", 0 if i < half else 2, i if i < half else i - half)
+                            if a.get("query"):
+                                grid.write(f"agent{i}", f"{GREY}{a['query']}{RESET}\n")
+                        opened = True
+                    else:
+                        for a in ev["agents"]:
+                            grid.write(f"agent{a['agent']}", f"{BOLD}{a['label']}{RESET}\n{GREY}{a.get('query', '')}{RESET}\n")
                     continue
                 line = line_for(ev)
                 if not line:

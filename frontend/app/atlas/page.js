@@ -1,14 +1,17 @@
 import Dock from "../dock";
-import Atlas from "./atlas";
+import Pair from "./pair";
+import "../welcome/welcome.css"; // the glass slabs (Card) and the capsule button are styled there
 import "./atlas.css";
 
-export const metadata = { title: "Your atlas — Prospect" };
+export const metadata = { title: "Atlas — Prospect" };
 
+// The earlier atlas (orbit and saved lists, atlas.js) is kept on disk but not mounted: Marc asked for it to be
+// hidden for now while this pair finder takes the page.
 export default function AtlasPage() {
   return (
     <main className="shell">
       <Dock />
-      <Atlas />
+      <Pair />
     </main>
   );
 }
