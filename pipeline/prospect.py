@@ -25,7 +25,9 @@ from pathlib import Path
 
 import httpx
 
-from graph import BudgetExceeded, _sb, llm_enrich, oa, sb_get
+from pydantic import BaseModel, Field
+
+from graph import BudgetExceeded, _call, _sb, llm_enrich, oa, sb_get
 
 RULES = json.load(open(Path(__file__).resolve().parent.parent / "frontend" / "app" / "prospects" / "signal-rules.json"))
 W = RULES["weights"]
@@ -59,7 +61,8 @@ def db_delete(table: str, **params) -> None:
 
 
 def today() -> dt.date:
-    return dt.date.today()
+    # UTC, like Postgres' current_date and the timestamps in every row; the machine's local date would trail it by an evening.
+    return dt.datetime.now(dt.timezone.utc).date()
 
 
 def ts(s: str | None) -> dt.datetime | None:
@@ -194,6 +197,130 @@ def openalex_signals(author_id: str, my_author_id: str | None) -> tuple[list[dic
     return out, history
 
 
+# --- the verdict, as the page computes it (frontend/app/prospects/verdict.js) ------------------------
+
+GOALS, NO_DECAY, HALF_LIFE, TH, SEASON = RULES["goals"], RULES["no_decay"], RULES["half_life_months"], RULES["thresholds"], RULES["season"]
+
+
+def goal_type(g: str | None) -> str:
+    return g if g in ("supervisor", "job") else "collaboration"
+
+
+def decayed(sig: dict, day: dt.date) -> float:
+    if sig["kind"] in NO_DECAY or not sig.get("happened_on"):
+        return float(sig["weight"])
+    months = max(0.0, (day - dt.date.fromisoformat(sig["happened_on"][:10])).days / 30.44)
+    return float(sig["weight"]) * 0.5 ** (months / HALF_LIFE)
+
+
+def season_rows(goal: str, day: dt.date) -> list[dict]:
+    s = SEASON.get(goal)
+    if not s:
+        return []
+    if day.month in s["open"]:
+        return [{"kind": "season", "key": "open", "weight": W["season"], "title": "Application season is open", "happened_on": None}]
+    if day.month in s["closed"]:
+        return [{"kind": "season", "key": "closed", "weight": W["season_closed"], "title": "Between application cycles", "happened_on": None}]
+    return []
+
+
+def verdict(signals: list[dict], goal: str, day: dt.date) -> tuple[str, float, list[dict]]:
+    """(level, score, reasons): the SAME numbers the page shows, so a rule fires exactly when the user sees 'Approach now'."""
+    g = goal_type(goal)
+    scored = [{**x, "value": decayed(x, day)} for x in signals if not GOALS.get(x["kind"]) or g in GOALS[x["kind"]]]
+    hold = next((x for x in scored if x["kind"] == "status"), None)
+    score = sum(x["value"] for x in scored)
+    reasons = ([hold] if hold else []) + sorted((x for x in scored if x is not hold), key=lambda x: -abs(x["value"]))[:3]
+    level = "hold" if hold or score < TH["wait"] else "now" if score >= TH["now"] else "soon" if score >= TH["soon"] else "wait"
+    return level, score, reasons[:3]
+
+
+# --- automations: what the user asked Prospect to wait for --------------------------------------------
+
+class Draft(BaseModel):
+    """The user's first message to the first hop, asking for the introduction."""
+    subject: str = Field(description="Under eight words")
+    body: str = Field(description="Under 120 words, plain, specific, no flattery; cites the shared paper if one is given")
+
+
+TRIGGER_TEXT = {"approach_now": "the verdict turned to approach now", "opening": "an opening was posted", "talk": "a talk is coming up",
+                "new_paper": "a new paper came out", "date": "the date you chose arrived"}
+
+
+def fires(rule: dict, signals: list[dict], level: str, day: dt.date) -> str | None:
+    """The reason a rule fires today, or None. Signal rows are the prospect's current ones."""
+    since = rule["created_at"][:10]
+    newer = lambda kind: [x for x in signals if x["kind"] == kind and ((x.get("happened_on") or "") >= since or (x.get("created_at") or "") >= rule["created_at"])]
+    t = rule["trigger"]
+    if t == "approach_now":
+        return "The verdict is approach now." if level == "now" else None
+    if t == "opening":
+        hit = newer("opening")
+        return f"Opening posted: {hit[0].get('detail') or hit[0]['title']}" if hit else None
+    if t == "talk":
+        hit = [x for x in signals if x["kind"] == "talk" and x.get("happened_on") and day.isoformat() <= x["happened_on"][:10] <= (day + dt.timedelta(days=90)).isoformat()]
+        return f"{hit[0]['title']} on {hit[0]['happened_on'][:10]}" if hit else None
+    if t == "new_paper":
+        hit = newer("new_paper")
+        return hit[0]["title"] if hit else None
+    if t == "date":
+        return "The date you chose arrived." if rule.get("on_date") and day.isoformat() >= rule["on_date"] else None
+    return None
+
+
+def draft_message(profile: dict, prospect: dict, cand: dict | None, reason: str) -> Draft:
+    path = (cand or {}).get("path") or []
+    hop = path[1] if len(path) > 1 else None
+    if hop and hop["author_id"] == prospect["author_id"]:
+        hop = None                                   # one degree: write to the target directly
+    to = f"{hop['name']} ({hop.get('institution') or 'institution unknown'})" if hop else f"{prospect['label']} ({prospect.get('institution') or ''})"
+    tie = ""
+    if hop and hop.get("via_type") == "coauthor":
+        tie = f"The user and {hop['name']} co-authored {hop.get('joint_papers') or 'some'} paper(s), last in {hop.get('last_joint_year') or 'unknown year'}."
+    elif hop and hop.get("via_type") == "same_department":
+        tie = f"The user and {hop['name']} are in the same department."
+    ask = (f"ask {hop['name']} for an introduction to {prospect['label']}" if hop else f"introduce themselves to {prospect['label']}")
+    goal = (profile.get("onboarding") or {}).get("goal") or profile.get("interests") or ""
+    prompt = (f"You are {profile.get('display_name')}, {profile.get('career_stage') or 'a researcher'} at {profile.get('institution') or 'a university'}, "
+              f"working on: {goal}. Write the email you would send to {to} to {ask}, who works at {prospect.get('institution') or 'their institution'}. "
+              f"{tie} The moment: {reason} Say in one sentence why {prospect['label']}'s work matters to what you do, then make the ask in one "
+              f"sentence, and offer to send a short note they can forward. Under 110 words. Warm but plain. No flattery, no exclamation "
+              f"marks, no meta-commentary about the request itself, and do not list your interests at the end; sign with your first name.")
+    try:
+        return _call(prompt, Draft)
+    except Exception as ex:                          # budget or model trouble: a plain template still ships
+        print("draft fell back to the template:", ex, file=sys.stderr)
+        name = hop["name"] if hop else prospect["label"]
+        return Draft(subject=f"Introduction to {prospect['label']}" if hop else "Reaching out",
+                     body=f"Hi {name.split()[0]},\n\n{reason} Would you be open to {'introducing me to ' + prospect['label'] if hop else 'a short conversation'}? "
+                          f"I work on {profile.get('interests') or 'related questions'} at {profile.get('institution') or 'my institution'}.\n\nThanks,\n{profile.get('display_name')}")
+
+
+def automations(user_id: str, profile: dict, prospects: dict[str, dict], candidates: dict[str, dict]) -> int:
+    """Fire every unfired rule whose moment has come. Returns how many fired."""
+    r = _sb().get("/approach_rules", params={"user_id": f"eq.{user_id}", "fired_at": "is.null"})
+    r.raise_for_status()
+    fired = 0
+    day = today()
+    goal = profile.get("goal_type") or ("supervisor" if re.search(r"undergrad|master|phd|student", profile.get("career_stage") or "", re.I) else None)
+    for rule in r.json():
+        p = prospects.get(rule["author_id"])
+        if not p:
+            continue
+        sigs = sb_get("signals", user_id=user_id, author_id=rule["author_id"]) + season_rows(goal_type(goal), day)
+        level, _, _ = verdict(sigs, goal, day)
+        reason = fires(rule, sigs, level, day)
+        if not reason:
+            continue
+        upd = {"fired_at": dt.datetime.now(dt.timezone.utc).isoformat(), "fired_reason": reason}
+        if rule.get("draft"):
+            d = draft_message(profile, p, candidates.get(rule["author_id"]), reason)
+            upd |= {"draft_subject": d.subject, "draft_body": d.body}
+        db_patch("approach_rules", upd, user_id=user_id, author_id=rule["author_id"])
+        fired += 1
+    return fired
+
+
 # --- the stage ---------------------------------------------------------------------------------
 
 def seed(user_id: str, candidates: list[dict], existing: dict[str, dict]) -> dict[str, dict]:
@@ -251,7 +378,10 @@ def refresh(user_id: str, p: dict, cand: dict | None, profile: dict, force: bool
         if (r["kind"], r["key"]) not in seen:
             seen.add((r["kind"], r["key"]))
             out.append({"user_id": user_id, "author_id": aid, **r})
-    db_delete("signals", user_id=f"eq.{user_id}", author_id=f"eq.{aid}", kind=f"not.in.({','.join(KEEP_KINDS)})")
+    # A full refresh (web + OpenAlex ran) replaces every recomputed kind. A graph-only pass must NOT: it would wipe the
+    # OpenAlex new_paper and cites_you rows it cannot rebuild, so it only upserts over what is there.
+    if fresh or stale:
+        db_delete("signals", user_id=f"eq.{user_id}", author_id=f"eq.{aid}", kind=f"not.in.({','.join(KEEP_KINDS)})")
     db_post("signals", out, merge=True)
     if fresh or stale:
         db_patch("prospects", {"checked_at": dt.datetime.now(dt.timezone.utc).isoformat()}, user_id=user_id, author_id=aid)
@@ -267,7 +397,8 @@ def run(user_id: str, force: bool = False) -> dict:
     existing = {p["author_id"]: p for p in sb_get("prospects", user_id=user_id)}
     prospects = seed(user_id, list(candidates.values()), existing)
     written = {aid: refresh(user_id, p, candidates.get(aid), profile, force) for aid, p in prospects.items() if p.get("status") != "closed"}
-    summary = {"user_id": user_id, "prospects": len(prospects), "signals": sum(written.values())}
+    fired = automations(user_id, profile, prospects, candidates)
+    summary = {"user_id": user_id, "prospects": len(prospects), "signals": sum(written.values()), "fired": fired}
     print(json.dumps(summary))
     return summary
 

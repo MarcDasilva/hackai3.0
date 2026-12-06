@@ -26,6 +26,7 @@ connect.py then joins the written candidates to the graph and routes to them.
 """
 import contextvars
 import datetime as dt
+import itertools
 import json
 import math
 import os
@@ -714,8 +715,21 @@ def search(state: State) -> State:
     def lookup(i, query):
         local, hits = Counter(), defaultdict(int)
         if _source == "atlas":
-            rows, ms = timed(sb_get, "papers", select="paper_id,title,year,cited_by_count,author_ids", title=f"plfts(english).{query}",
+            # Strict first (every word), then any-of-the-words when the corpus is thin for the phrase: the
+            # atlas holds 49 cochlear-implant papers but 2,700 on reinforcement learning.
+            rows, ms = timed(sb_get, "papers", select="paper_id,year,cited_by_count,author_ids", title=f"plfts(english).{query}",
                              year=f"gte.{SINCE - 2}", order="cited_by_count.desc.nullslast", limit="100")
+            if len(rows) < 20:
+                # Any TWO of the words, still sorted by citations. Any single word ("learning|model") matches a
+                # hundred thousand rows: unsortable in time, and unsorted it returned an arbitrary off-topic
+                # hundred that the judge then rejected wholesale.
+                words = [w for w in re.findall(r"[A-Za-z][A-Za-z-]{2,}", query) if w.lower() not in ("and", "the", "for", "with")]
+                pairs = "|".join(f"({x}&{y})" for x, y in itertools.combinations(words, 2)) if len(words) > 1 else "&".join(words)
+                more, ms2 = timed(sb_get, "papers", select="paper_id,year,cited_by_count,author_ids", title=f"fts(english).{pairs}",
+                                  year=f"gte.{SINCE - 2}", order="cited_by_count.desc.nullslast", limit="100") if pairs else ([], 0)
+                seen = {w["paper_id"] for w in rows}
+                rows += [w for w in more if w["paper_id"] not in seen]
+                ms += ms2
             for w in rows:
                 auths = w.get("author_ids") or []
                 for n, aid in enumerate(auths):

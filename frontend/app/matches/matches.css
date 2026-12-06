@@ -112,3 +112,22 @@
 
 .mt-foot { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 14px; color: var(--muted); }
 .mt-foot a:hover { color: var(--ink); }
+
+/* The automation under the verdict: a quiet form, an armed note, or the fired message. */
+.mt-auto { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line); display: grid; gap: 12px; justify-items: start; }
+.mt-auto h3 { margin: 0; font: 500 16px/1.2 var(--display); letter-spacing: -.02em; }
+.mt-auto p { margin: 0; font-size: 14px; color: var(--muted); line-height: 1.5; }
+.mt-auto-row { display: flex; flex-wrap: wrap; gap: 10px 18px; }
+.mt-auto label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.mt-auto select, .mt-auto input[type="date"] { font: 400 14px var(--body); padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--ink); }
+.mt-auto-check { display: flex !important; align-items: center; gap: 8px; font-size: 14px !important; color: var(--ink) !important; }
+.mt-auto-check input { width: 15px; height: 15px; accent-color: var(--orange); }
+.mt-auto--fired h3 { color: var(--orange); }
+.mt-auto-why { color: var(--ink) !important; font-size: 15px !important; }
+.mt-auto-why small { color: var(--muted); font-size: 13px; }
+.mt-draft { display: grid; gap: 6px; width: 100%; max-width: 560px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; }
+.mt-draft-to { font-size: 12px !important; text-transform: uppercase; letter-spacing: .08em; }
+.mt-draft-subject { font: 500 16px/1.3 var(--display) !important; color: var(--ink) !important; letter-spacing: -.02em; }
+.mt-draft-body { white-space: pre-wrap; color: var(--ink) !important; font-size: 15px !important; }
+.mt-text-btn { padding: 0; border: 0; background: none; font: inherit; font-size: 13px; color: var(--muted); cursor: pointer; border-bottom: 1px solid transparent; }
+.mt-text-btn:hover { color: var(--ink); border-color: var(--ink); }

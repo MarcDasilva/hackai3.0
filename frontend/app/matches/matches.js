@@ -7,7 +7,7 @@ import { Figure, figureFor } from "../figure";
 import { supabase } from "../supabase";
 import { useSession } from "../use-session";
 import { useRun } from "../runs";
-import { addProspect, listProspects, listSignals, setStatus } from "../prospects/data";
+import { addProspect, armRule, clearRule, listProspects, listRules, listSignals, setStatus } from "../prospects/data";
 import { goalType, seasonSignals, verdict } from "../prospects/verdict";
 import PathMap from "../r/[authorId]/path/path-map";
 import { Evidence, hopShort } from "../r/[authorId]/path/path";
@@ -19,6 +19,8 @@ const TOP = 10;   // the pipeline's TARGET (graph.py): the ten best fits, two ro
 const STATUSES = ["watching", "approached", "replied", "meeting", "closed"];
 const LEVEL_WORD = { now: "Approach now", soon: "Approach soon", wait: "Not yet", hold: "Hold off" };
 const PANES = [["reach", "How you reach them"], ["when", "When to approach"]];
+const TRIGGERS = [["approach_now", "the verdict turns to approach now"], ["opening", "an opening is posted"], ["talk", "a talk is coming up"], ["new_paper", "a new paper comes out"], ["date", "a date I pick"]];
+const TRIGGER_PAST = { approach_now: "the verdict turned to approach now", opening: "an opening was posted", talk: "a talk is coming up", new_paper: "a new paper came out", date: "the date you chose arrived" };
 const fail = ({ data, error }) => { if (error) throw new Error(error.message); return data ?? []; };
 const pathKey = rows => rows.map(r => r.author_id).join(">");
 const chance = hops => { const pct = hops.reduce((p, h) => p * h.probability, 1) * 100; return pct < 1 ? "under 1%" : `${Math.round(pct)}%`; };
@@ -41,6 +43,7 @@ export default function Matches() {
   const [people, setPeople] = useState(null);
   const [signals, setSignals] = useState([]);
   const [prospects, setProspects] = useState([]);
+  const [rules, setRules] = useState([]);
   const [error, setError] = useState(null);
   const [picked, setPicked] = useState(null);   // author_id
   const [alive, setAlive] = useState(false);    // the picked still has landed; the 3D figure takes over
@@ -53,10 +56,10 @@ export default function Matches() {
     let live = true;
     Promise.all([
       supabase.from("candidates").select("rank,name,author_id,profile,path,path_p").eq("user_id", userId).order("rank").limit(TOP).then(fail),
-      listSignals(userId), listProspects(userId),
+      listSignals(userId), listProspects(userId), listRules(userId),
       // connect.py fills author_id when it routes; before that the profile's OpenAlex id stands in, so the page works
       // straight after graph.py (no path yet, but a figure, a name and a watch button).
-    ]).then(([c, s, p]) => { if (live) { setPeople(c.map(x => ({ ...x, author_id: x.author_id || x.profile?.openalex_id })).filter(x => x.author_id)); setSignals(s); setProspects(p); } })
+    ]).then(([c, s, p, r]) => { if (live) { setPeople(c.map(x => ({ ...x, author_id: x.author_id || x.profile?.openalex_id })).filter(x => x.author_id)); setSignals(s); setProspects(p); setRules(r); } })
       .catch(e => live && setError(e.message));
     return () => { live = false; };
   }, [userId]);
@@ -90,6 +93,20 @@ export default function Matches() {
   const goal = goalType(profile?.goal_type || (/undergrad|master|phd|student/i.test(profile?.career_stage || "") ? "supervisor" : null));
   const chosen = people?.find(p => p.author_id === picked) || null;
   const prospect = prospects.find(p => p.author_id === picked) || null;
+  const rule = rules.find(r => r.author_id === picked) || null;
+  async function arm(form) {
+    try {
+      // An automation implies watching: a person not yet a prospect becomes one first, so the pipeline refreshes them.
+      if (!prospect) { await addProspect(userId, { author_id: chosen.author_id, label: chosen.name, institution: chosen.profile?.institution }); setProspects(await listProspects(userId)); }
+      const r = await armRule(userId, chosen.author_id, form);
+      setRules(rs => rs.filter(x => x.author_id !== picked).concat(r));
+    } catch (e) { setError(`Could not set the automation: ${e.message}`); }
+  }
+  async function disarm() {
+    const prev = rules;
+    setRules(rs => rs.filter(x => x.author_id !== picked));
+    try { await clearRule(userId, picked); } catch (e) { setRules(prev); setError(`Could not remove the automation: ${e.message}`); }
+  }
   const source = profile ? profile.author_id || profile.anchor_author_id : null;
   const anchored = !!profile && !profile.author_id;
   // The route connect.py stored draws at once; the live search then adds alternatives in grey, as the path page does.
@@ -260,6 +277,7 @@ export default function Matches() {
                       <button type="button" className="mt-watch" onClick={watch}>Watch {first(chosen.name)} for the right moment</button>
                     )}
                   </div>
+                  <Automation rule={rule} chosen={chosen} onArm={arm} onClear={disarm} />
                 </section>
               )}
             </article>
@@ -271,5 +289,72 @@ export default function Matches() {
         <a href="/prospects">Prospects</a> · <a href="/atlas">Atlas</a>
       </footer>
     </section>
+  );
+}
+
+/**
+ * The automation under the verdict: what to wait for, and whether to draft the first message when it comes.
+ * Armed rules are checked by prospect.py after every signal refresh; a fired one shows why and the draft.
+ */
+function Automation({ rule, chosen, onArm, onClear }) {
+  const [trigger, setTrigger] = useState("approach_now");
+  const [onDate, setOnDate] = useState("");
+  const [draft, setDraft] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const hop = chosen.path && chosen.path.length > 2 ? chosen.path[1] : null;
+  const recipient = hop ? hop.name : chosen.name;
+
+  async function submit(e) {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    try { await onArm({ trigger, on_date: trigger === "date" ? onDate : null, draft }); } finally { setBusy(false); }
+  }
+  async function copy() {
+    await navigator.clipboard.writeText(`${rule.draft_subject}\n\n${rule.draft_body}`).catch(() => {});
+    setCopied(true); setTimeout(() => setCopied(false), 1500);
+  }
+
+  if (rule?.fired_at) {
+    return (
+      <div className="mt-auto mt-auto--fired">
+        <h3>It is time</h3>
+        <p className="mt-auto-why">{rule.fired_reason} <small>· {new Date(rule.fired_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</small></p>
+        {rule.draft_body ? (
+          <div className="mt-draft">
+            <p className="mt-draft-to">To {recipient}</p>
+            <p className="mt-draft-subject">{rule.draft_subject}</p>
+            <p className="mt-draft-body">{rule.draft_body}</p>
+            <div className="mt-actions">
+              <button type="button" className="mt-watch" onClick={copy}>{copied ? "Copied" : "Copy the message"}</button>
+              <button type="button" className="mt-text-btn" onClick={onClear}>Clear</button>
+            </div>
+          </div>
+        ) : <button type="button" className="mt-text-btn" onClick={onClear}>Clear</button>}
+      </div>
+    );
+  }
+  if (rule) {
+    return (
+      <div className="mt-auto">
+        <h3>Automation armed</h3>
+        <p>Prospect checks after every signal run. When {TRIGGER_PAST[rule.trigger]}{rule.trigger === "date" && rule.on_date ? ` (${rule.on_date})` : ""}, it will tell you here{rule.draft ? ` and draft your note to ${recipient}` : ""}.</p>
+        <button type="button" className="mt-text-btn" onClick={onClear}>Remove</button>
+      </div>
+    );
+  }
+  return (
+    <form className="mt-auto" onSubmit={submit}>
+      <h3>Automate it</h3>
+      <div className="mt-auto-row">
+        <label>Tell me when
+          <select value={trigger} onChange={e => setTrigger(e.target.value)}>{TRIGGERS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
+        </label>
+        {trigger === "date" && <label>Date<input type="date" required value={onDate} onChange={e => setOnDate(e.target.value)} /></label>}
+      </div>
+      <label className="mt-auto-check"><input type="checkbox" checked={draft} onChange={e => setDraft(e.target.checked)} /> Draft my first message to {recipient}{hop ? ", asking for the introduction" : ""}</label>
+      <button type="submit" className="mt-watch" disabled={busy}>{busy ? "Setting up…" : "Set it up"}</button>
+    </form>
   );
 }

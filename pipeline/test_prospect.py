@@ -8,8 +8,9 @@ import prospect
 
 TODAY = dt.date(2026, 12, 5)
 prospect.today = lambda: TODAY
-db = {"prospects": {("u1", "P1"): {"user_id": "u1", "author_id": "P1", "label": "Old", "status": "approached", "note": "sent", "checked_at": "2026-12-05T10:00:00+00:00"}},
-      "signals": {("u1", "P1", "opening", "2026-10-01"): {"kind": "opening"}, ("u1", "P1", "same_venue", "JASA"): {"kind": "same_venue"}}}
+db = {"approach_rules": {("u1", "P1"): {}, ("u1", "P3"): {}}, "prospects": {("u1", "P1"): {"user_id": "u1", "author_id": "P1", "label": "Old", "status": "approached", "note": "sent", "checked_at": "2026-12-05T10:00:00+00:00"}},
+      "signals": {("u1", "P1", "opening", "2026-10-01"): {"kind": "opening", "key": "2026-10-01", "weight": 4, "happened_on": "2026-10-01", "title": "Open position posted"},
+                  ("u1", "P1", "same_venue", "JASA"): {"kind": "same_venue", "key": "JASA", "weight": 1, "happened_on": "2026-01-01", "title": "venue"}}}
 log = []
 
 
@@ -76,6 +77,32 @@ def fake_oa(path, **params):
     raise AssertionError(path)
 
 
+rules = [{"user_id": "u1", "author_id": "P1", "trigger": "approach_now", "draft": True, "created_at": "2026-12-01T00:00:00+00:00"},
+         {"user_id": "u1", "author_id": "P3", "trigger": "opening", "draft": False, "created_at": "2026-12-01T00:00:00+00:00"}]
+
+
+class _Resp:
+    def __init__(self, data): self.data = data
+    def raise_for_status(self): pass
+    def json(self): return self.data
+
+
+class _Sb:
+    def get(self, path, params=None): return _Resp(rules if path == "/approach_rules" else [])
+
+
+prospect._sb = lambda: _Sb()
+prospect._call = lambda prompt, schema: schema(subject="Intro to Anna Levin", body="Hi Marc, could you introduce me?")
+_real_sb_get = fake_sb_get
+
+
+def fake_sb_get2(table, **params):
+    if table == "signals":   # the rows written so far for that prospect
+        return [v for k, v in db["signals"].items() if k[1] == params["author_id"]]
+    return _real_sb_get(table, **params)
+
+
+fake_sb_get = fake_sb_get2
 prospect.sb_get, prospect.rpc, prospect.db_post, prospect.db_patch, prospect.db_delete, prospect.oa = fake_sb_get, fake_rpc, fake_post, fake_patch, fake_delete, fake_oa
 prospect.llm_enrich = lambda prompt: (_ for _ in ()).throw(AssertionError("fresh candidates must not be read twice"))
 
@@ -99,5 +126,15 @@ assert ("P1", "same_venue", "JASA") not in sig                                  
 assert ("P3", "talk", "2026-11-01") not in sig and sig[("P3", "status", "current")]["title"] == "Retired"
 assert not any(k[1] == "P3" and k[2] == "moved" for k in sig)
 assert all(r["checked_at"] for r in db["prospects"].values())
+# P1 (supervisor goal): opening 4 + talk 4 + cites 3 + ... is well past the approach-now threshold -> the rule fires with a draft.
+assert out["fired"] == 1, out
+assert db["approach_rules"][("u1", "P1")]["fired_reason"] == "The verdict is approach now." and db["approach_rules"][("u1", "P1")]["draft_subject"] == "Intro to Anna Levin"
+assert "fired_at" not in db["approach_rules"][("u1", "P3")]          # retired, no opening: nothing fires
+# The Python verdict agrees with verdict-check.mjs: status holds, capacity kinds ignored for collaboration, December is open for supervisors.
+sig = lambda kind, w, on=None: {"kind": kind, "key": kind, "weight": w, "happened_on": on, "title": kind}
+assert prospect.verdict([sig("opening", 4, "2026-11-14"), sig("moved", 2, "2025-01-01"), sig("new_paper", 2, "2026-11-20")], "supervisor", TODAY)[0] == "now"
+assert prospect.verdict([sig("opening", 4, "2026-11-14"), sig("moved", 2, "2025-01-01"), sig("new_paper", 2, "2026-11-20")], "collaboration", TODAY)[0] == "wait"
+assert prospect.verdict([sig("opening", 4), sig("status", 0)], "supervisor", TODAY)[0] == "hold"
+assert prospect.season_rows("supervisor", TODAY)[0]["key"] == "open" and prospect.season_rows("collaboration", TODAY) == []
 assert prospect.iso("Nov 2026") is None and prospect.iso("2026-11") == "2026-11-01" and prospect.iso("2026-02-30") is None
 print("ok")

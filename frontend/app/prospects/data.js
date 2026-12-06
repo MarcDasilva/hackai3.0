@@ -49,3 +49,17 @@ export async function addAttending(userId, row) {
 export async function removeAttending(id) {
   fail(await supabase.from("attending").delete().eq("id", id));
 }
+
+/** The one automation per prospect (approach_rules). The browser arms and clears it; the pipeline fires it. */
+export async function listRules(userId) {
+  return fail(await supabase.from("approach_rules").select("author_id,trigger,on_date,draft,created_at,fired_at,fired_reason,draft_subject,draft_body").eq("user_id", userId));
+}
+
+export async function armRule(userId, authorId, { trigger, on_date, draft }) {
+  return fail(await supabase.from("approach_rules").upsert({ user_id: userId, author_id: authorId, trigger, on_date: on_date || null, draft, fired_at: null, fired_reason: null, draft_subject: null, draft_body: null }, { onConflict: "user_id,author_id" })
+    .select("author_id,trigger,on_date,draft,created_at,fired_at,fired_reason,draft_subject,draft_body").single());
+}
+
+export async function clearRule(userId, authorId) {
+  fail(await supabase.from("approach_rules").delete().match({ user_id: userId, author_id: authorId }));
+}

@@ -764,3 +764,27 @@ as $$
   );
 $$;
 grant execute on function atlas_stats() to anon, authenticated;
+
+/**
+ * One automation per prospect, set under "When to approach" on /matches: what Prospect should wait for and
+ * what to do then. prospect.py checks every unfired rule after each signal refresh (same verdict rules as the
+ * page, frontend/app/prospects/signal-rules.json) and, when it fires, records why and drafts the user's first
+ * message to the first hop of the stored route. The browser inserts and deletes rows; ONLY the pipeline sets
+ * fired_at, fired_reason and draft_*.
+ */
+create table if not exists approach_rules (
+  user_id      uuid not null references auth.users on delete cascade,
+  author_id    text not null,
+  trigger      text not null check (trigger in ('approach_now', 'opening', 'talk', 'new_paper', 'date')),
+  on_date      date,                      -- trigger = 'date' only
+  draft        boolean not null default true,
+  created_at   timestamptz not null default now(),
+  fired_at     timestamptz,
+  fired_reason text,
+  draft_subject text,
+  draft_body   text,
+  primary key (user_id, author_id)
+);
+alter table approach_rules enable row level security;
+drop policy if exists "own rules" on approach_rules;
+create policy "own rules" on approach_rules for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
