@@ -338,7 +338,8 @@ def write(state: State) -> State:
 
 def build():
     g = StateGraph(State)
-    steps = [("load", load), ("match", match), ("connect", connect), ("route", route), ("faces", faces), ("write", write)]
+    # write BEFORE faces: /matches polls for the stored paths, and the headshot scrape is minutes of Modal time.
+    steps = [("load", load), ("match", match), ("connect", connect), ("route", route), ("write", write), ("faces", faces)]
     for name, fn in steps:
         g.add_node(name, fn)
     g.add_edge(START, steps[0][0])

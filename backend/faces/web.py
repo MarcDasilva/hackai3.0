@@ -151,8 +151,11 @@ def create_app() -> FastAPI:
         names = {}
         if matches:
             ids = ",".join(sorted({a for a, _ in matches.values()}))
-            names = {r["author_id"]: r for r in sb.select("researchers", {"select": "author_id,name,institution",
-                                                                           "author_id": f"in.({ids})"})}
+            # Off-map people (the pipeline's candidates) have no researchers row: their name lives on the face row.
+            names = {r["author_id"]: r for r in sb.select("researcher_faces", {"select": "author_id,name,institution",
+                                                                                "author_id": f"in.({ids})"}) if r.get("name")}
+            names.update({r["author_id"]: r for r in sb.select("researchers", {"select": "author_id,name,institution",
+                                                                                "author_id": f"in.({ids})"})})
         for r in rows:
             if r["author_id"]:
                 r["name"] = names.get(r["author_id"], {}).get("name")

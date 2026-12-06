@@ -52,18 +52,31 @@ export default function Matches() {
   const [searching, setSearching] = useState(false);
   const [searchTick, setSearchTick] = useState(0);  // bumped when a photo adds a hop, so the route search runs again
 
+  // connect.py fills author_id when it routes; before that the profile's OpenAlex id stands in, so the page works
+  // straight after graph.py (no path yet, but a figure, a name and a watch button). `routed` is that distinction.
+  const shape = c => c.map(x => ({ ...x, routed: !!x.author_id, author_id: x.author_id || x.profile?.openalex_id })).filter(x => x.author_id);
+  const readPeople = () => supabase.from("candidates").select("rank,name,author_id,profile,path,path_p").eq("user_id", userId).order("rank").limit(TOP).then(fail).then(shape);
   useEffect(() => {
     if (!userId) return;
     let live = true;
-    Promise.all([
-      supabase.from("candidates").select("rank,name,author_id,profile,path,path_p").eq("user_id", userId).order("rank").limit(TOP).then(fail),
-      listSignals(userId), listProspects(userId), listRules(userId),
-      // connect.py fills author_id when it routes; before that the profile's OpenAlex id stands in, so the page works
-      // straight after graph.py (no path yet, but a figure, a name and a watch button).
-    ]).then(([c, s, p, r]) => { if (live) { setPeople(c.map(x => ({ ...x, author_id: x.author_id || x.profile?.openalex_id })).filter(x => x.author_id)); setSignals(s); setProspects(p); setRules(r); } })
+    Promise.all([readPeople(), listSignals(userId), listProspects(userId), listRules(userId)])
+      .then(([c, s, p, r]) => { if (live) { setPeople(c); setSignals(s); setProspects(p); setRules(r); } })
       .catch(e => live && setError(e.message));
     return () => { live = false; };
-  }, [userId]);
+  }, [userId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The research route starts connect.py the moment the list is written; its routes arrive a minute or so
+  // later. Poll until every shown person is routed (or ten minutes pass), then stop: a page left open costs nothing.
+  const routing = !!people?.length && people.some(p => !p.routed);
+  useEffect(() => {
+    if (!routing) return;
+    const t0 = Date.now();
+    const t = setInterval(() => {
+      if (Date.now() - t0 > 600_000) return clearInterval(t);
+      readPeople().then(c => setPeople(prev => (c.some(x => x.routed) || !prev ? c : prev))).catch(() => {});
+    }, 5000);
+    return () => clearInterval(t);
+  }, [routing, userId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // FLIP: remember where every figure was, then after the layout change slide each from there to here. Keyed by
   // author id, so a figure may change parent between the row and the two columns and still slide.
@@ -113,7 +126,7 @@ export default function Matches() {
   // The route connect.py stored draws at once; the live search then adds alternatives in grey, as the path page does.
   useEffect(() => {
     setPaths([]); setPane("reach");
-    if (!chosen || !source || source === chosen.author_id) return;
+    if (!chosen || !chosen.routed || !source || source === chosen.author_id) return;   // off the map until connect.py links them: nothing to search
     let live = true;
     const seen = new Set();
     const add = rows => {
@@ -129,7 +142,12 @@ export default function Matches() {
     setSearching(true);
     findPaths(source, chosen.author_id, rows => add(rows), () => live).catch(e => console.error(e)).finally(() => live && setSearching(false));
     return () => { live = false; };
-  }, [chosen?.author_id, source, searchTick]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [chosen?.author_id, chosen?.routed, source, searchTick]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Best route first, as the path page orders them once found: the stored route draws at once, and a stronger live
+  // one (a photo hop, for instance) takes the ink when it lands.
+  const views = useMemo(() => paths.filter(p => p?.view).map(p => p.view).sort((a, b) => a.hops.reduce((x, h) => x * h.probability, 1) < b.hops.reduce((x, h) => x * h.probability, 1) ? 1 : -1), [paths]);
+  const best = views[0] || null;
 
   const view = useMemo(() => {
     if (!chosen) return null;
@@ -217,8 +235,8 @@ export default function Matches() {
                   <h1 id="mt-title">{chosen.name}</h1>
                   <p className="mt-sub">{[chosen.profile?.role, chosen.profile?.institution].filter(Boolean).join(" · ")}</p>
                   <ul className="mt-facts">
-                    {chosen.path && <li>Degrees of separation<strong>{chosen.path.length - 1}</strong></li>}
-                    {chosen.path_p != null && <li>Chance<strong>{pct(Number(chosen.path_p))}</strong></li>}
+                    {(best || chosen.path) && <li>Degrees of separation<strong>{best ? best.nodes.length - 1 : chosen.path.length - 1}</strong></li>}
+                    {(best || chosen.path_p != null) && <li>Chance<strong>{best ? chance(best.hops) : pct(Number(chosen.path_p))}</strong></li>}
                     <li data-level={view.level}>When<strong>{LEVEL_WORD[view.level]}</strong></li>
                   </ul>
                   <p className="mt-summary">{chosen.profile?.summary || `${chosen.name}, ${chosen.profile?.institution || "institution unknown"}.`}</p>
@@ -239,14 +257,16 @@ export default function Matches() {
                 <section className="mt-band mt-reach">
                   {paths.some(p => p?.view) ? (
                     <>
-                      <PathMap views={paths.filter(p => p?.view).map(p => p.view)} sel={0} profile={profile} anchored={anchored} short={hopShort} Evidence={Evidence} />
+                      <PathMap views={views} sel={0} profile={profile} anchored={anchored} short={hopShort} Evidence={Evidence} />
                       <p className="mt-chance">
-                        Overall chance <strong>{chance(paths.find(p => p?.view).view.hops)}</strong>
-                        {paths.filter(p => p?.view).length > 1 && <> · {paths.filter(p => p?.view).length - 1} alternative{paths.filter(p => p?.view).length === 2 ? "" : "s"} in grey</>}
+                        Overall chance <strong>{chance(best.hops)}</strong>
+                        {views.length > 1 && <> · {views.length - 1} alternative{views.length === 2 ? "" : "s"} in grey</>}
                         {searching && <> · looking for more…</>}
                         {" · "}<a href={`/r/${encodeURIComponent(chosen.author_id)}/path`}>Open the full path</a>
                       </p>
                     </>
+                  ) : !chosen.routed ? (
+                    <p className="mt-quiet" role="status">Connecting them to your network and finding a route…</p>
                   ) : searching || paths.length ? (
                     <p className="mt-quiet" role="status">Searching four steps out…</p>
                   ) : (

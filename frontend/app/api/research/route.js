@@ -72,6 +72,21 @@ async function start(body) {
   child.stderr.on("data", chunk => { for (const line of String(chunk).split("\n")) if (line.trim()) send({ type: "log", text: line.trim() }); });
   const finish = obj => { if (run.done) return; send(obj); run.done = true; for (const c of run.closers) c(); run.subs.clear(); };
   child.on("error", err => finish({ type: "error", text: err.message }));
-  child.on("close", code => finish({ type: "exit", code }));
+  child.on("close", code => { finish({ type: "exit", code }); if (code === 0 && body.user_id) connect(body.user_id, python, root); });
   return run;
+}
+
+/**
+ * The candidates are written; now route them. connect.py joins the top ten to the atlas and stores each path
+ * on its `candidates` row, which /matches polls for. ONE per user at a time: a second research run while the
+ * first is still routing would race on the same rows.
+ */
+const connects = (globalThis.__connectRuns ||= new Map());
+function connect(userId, python, root) {
+  if (connects.has(userId)) return;
+  const child = spawn(python, [path.join(root, "connect.py"), userId], { cwd: root, env: { ...process.env, TOKENIZERS_PARALLELISM: "false", PYTHONUNBUFFERED: "1" } });
+  connects.set(userId, child);
+  child.stderr.on("data", c => process.stderr.write(`[connect ${userId.slice(0, 8)}] ${c}`));
+  child.on("close", code => { connects.delete(userId); console.log(`[connect ${userId.slice(0, 8)}] exit ${code}`); });
+  child.on("error", err => { connects.delete(userId); console.error("[connect]", err.message); });
 }

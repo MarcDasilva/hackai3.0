@@ -21,7 +21,6 @@ from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
 import httpx
-from pydantic import BaseModel, Field
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 from faces import core  # noqa: E402  thresholds and the one-clear-face rule live with the model
@@ -92,8 +91,13 @@ def image_urls(html: str, base: str, name: str) -> list[str]:
 
 # --- external seams (swapped by the test) ------------------------------------------------------
 
+# Wikimedia refuses browser-looking agents from scripts and asks for a descriptive one with a contact instead.
+WIKI_UA = {"User-Agent": "prospect-faces/0.1 (https://github.com/MarcDasilva/hackai3.0; marcdasilva234@gmail.com) httpx"}
+
+
 def fetch(url: str) -> bytes:
-    r = _http.get(url)
+    host = urlparse(url).hostname or ""
+    r = _http.get(url, headers=WIKI_UA if host.endswith(("wikimedia.org", "wikipedia.org", "wikidata.org")) else None)
     r.raise_for_status()
     return r.content
 
@@ -110,9 +114,30 @@ def fetch_page(url: str) -> str:
         return re.sub(r"!\[([^\]]*)\]\((\S+?)\)", lambda m: f'<img src="{m.group(2)}" alt="{m.group(1)}">', md)
 
 
-class Portraits(BaseModel):
-    """Direct image URLs of a named person, found on the web."""
-    urls: list[str] = Field(default_factory=list, description="Up to four direct URLs of JPEG or PNG photos showing ONLY this person's face; empty if unsure")
+def search_pages(name: str, institution: str | None) -> list[str]:
+    """Pages likely to carry the person's portrait when the profile has none: the pipeline's own page search
+    (DuckDuckGo, no key) for the name and institution. The model decides which image, if any, is a face."""
+    from graph import web_search
+    q = f"{name} {institution or ''}".strip()
+    return [u for u in web_search(q, n=3) if not u.lower().endswith(".pdf")]
+
+
+def wikidata_portrait(name: str) -> list[str]:
+    """Wikidata's image (P18) for a person of that exact name, as a 600 px Commons file: the last resort,
+    and only when the match is a single human, so a namesake cannot slip in."""
+    try:
+        hits = _http.get("https://www.wikidata.org/w/api.php", headers=WIKI_UA, params={"action": "wbsearchentities", "search": name, "language": "en",
+                                                                        "type": "item", "limit": 3, "format": "json"}).json().get("search", [])
+        for hit in hits:   # the first hit that is a human with a photo; the description must not say it is someone else's field
+            ent = _http.get("https://www.wikidata.org/wiki/Special:EntityData/" + hit["id"] + ".json", headers=WIKI_UA).json()["entities"][hit["id"]]
+            claims = ent.get("claims", {})
+            human = any(c["mainsnak"].get("datavalue", {}).get("value", {}).get("id") == "Q5" for c in claims.get("P31", []))
+            img = claims.get("P18", [{}])[0].get("mainsnak", {}).get("datavalue", {}).get("value")
+            if human and img:
+                return ["https://commons.wikimedia.org/wiki/Special:FilePath/" + img.replace(" ", "_") + "?width=600"]
+        return []
+    except Exception:
+        return []
 
 
 def search_portraits(name: str, institution: str | None) -> list[str]:
@@ -182,6 +207,14 @@ def _upload(path: str, data: bytes, mime: str) -> None:
 _model_down = False
 
 
+def _upscale(data: bytes, mime: str) -> bytes:
+    import io
+    from PIL import Image
+    im = Image.open(io.BytesIO(data)).convert("RGB")
+    im = im.resize((im.width * 2, im.height * 2), Image.LANCZOS)
+    out = io.BytesIO(); im.save(out, format="PNG"); return out.getvalue()
+
+
 def have_faces(author_ids: list[str]) -> set[str]:
     """Who already has a gallery row: a run never pays to scrape them again."""
     if not author_ids:
@@ -210,6 +243,16 @@ def _try_images(author_id: str, name: str, institution: str | None, urls: list[s
                   f"From backend/: uv run modal token new, and pick the workspace that deployed {MODEL_APP}.", file=sys.stderr)
             return None
         face = core.pick_gallery_face(res["faces"])
+        if face is None and len(res["faces"]) == 1 and core.face_px(res["faces"][0]) < 200:
+            # One face, just too small for the detector to be sure: a 2x upscale usually lifts it over the bar.
+            try:
+                data2 = _upscale(data, mime)
+                res2 = embed(data2)
+                face = core.pick_gallery_face(res2["faces"])
+                if face is not None:
+                    data, mime = data2, "image/png"
+            except Exception:
+                face = None
         if face is None:
             continue
         sha = hashlib.sha256(data).hexdigest()
@@ -227,12 +270,14 @@ def _try_images(author_id: str, name: str, institution: str | None, urls: list[s
 
 def harvest(author_id: str, name: str, pages: list[str], institution: str | None = None) -> int:
     """Scrape, embed and store ONE headshot for a researcher; returns rows stored (0 or 1). Pages first (the
-    homepage, then the sources the research run read), the reader proxy when a site blocks us, and a web search
-    for a portrait when the pages gave nothing or there were none (connector hops only have a name). Never
+    homepage, then the sources the research run read), the reader proxy when a site blocks us, a page search when
+    the profile has none (connector hops only have a name), and Wikidata's portrait as the last resort. Never
     raises for a bad page or image. A model failure (no Modal login, app not found) disables the step for the run."""
     if _model_down:
         return 0
     pages = [u for u in dict.fromkeys(p for p in pages if p) if "openalex.org" not in u and not u.lower().endswith(".pdf")][:PAGES]
+    if not pages:
+        pages = search_pages(name, institution)   # a connector hop, or a profile the research run left without a page
     row = None
     for page in pages:
         try:
@@ -244,7 +289,7 @@ def harvest(author_id: str, name: str, pages: list[str], institution: str | None
         if row or _model_down:
             break   # the first page with a portrait is the person's own; later pages are mostly other people
     if row is None and not _model_down:
-        row = _try_images(author_id, name, institution, search_portraits(name, institution), None)
+        row = _try_images(author_id, name, institution, wikidata_portrait(name), "https://www.wikidata.org/")
     if row:
         store([row])
     return 1 if row else 0

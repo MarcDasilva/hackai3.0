@@ -802,11 +802,14 @@ def search(state: State) -> State:
         vecs = embed(texts) if texts else []
         ms = int((time.monotonic() - t0) * 1000)
         out = []
-        for a, v in zip(authors, vecs):
-            score = cosine(query_vec, v)
+        scores = [cosine(query_vec, v) for v in vecs]
+        # "Fits" is relative to the search: the best FLOOR_SEND of a batch fit even under FIT_MIN, or a topic the
+        # matcher scores low (neuroscience + RL sat at 0.2-0.45) shows ten panels saying "no" to everyone.
+        floor = sorted(scores, reverse=True)[:FLOOR_SEND]
+        for a, score in zip(authors, scores):
             topics = [t["display_name"] for t in (a.get("topics") or [])[:5]]
             shared = [t for t in topics if t.lower() in user_topics] or topics[:2]
-            fit = score >= FIT_MIN
+            fit = score >= FIT_MIN or score in floor
             why = f"fit {score:.2f} · {', '.join(shared[:2])}" if shared else f"fit {score:.2f}"
             emit(type="tool", agent=i, name="judge", input=a["display_name"], fit=fit, why=why, ms=ms)
             out.append((a, Judgment(fit=fit, why=why), score))
@@ -823,10 +826,8 @@ def search(state: State) -> State:
                     break
                 aid = short(a["id"])
                 inst = (a.get("last_known_institutions") or [{}])[0].get("display_name")
-                if by_inst[inst] >= 2 or (not j.fit and sent >= FLOOR_SEND):
+                if by_inst[inst] >= 2 or not j.fit:
                     continue
-                if not j.fit:
-                    j = Judgment(fit=False, why=f"{j.why} · best of this search")
                 with lock:
                     total[aid] += local[aid] * (1 + score)
                     first = aid not in claimed
@@ -835,7 +836,7 @@ def search(state: State) -> State:
                     reasons[aid].append(f"{q['label']}: {j.why}")
                 if first:
                     sent += 1
-                    good += j.fit
+                    good += score >= FIT_MIN   # the rewrite keys on the absolute floor, not the relative one
                     by_inst[inst] += 1
                     url = a.get("profile_url") or f"https://openalex.org/{aid}"
                     emit(type="finding", agent=i, why=j.why, person={"name": a["display_name"], "openalex_id": aid, "institution": inst, "url": url})
