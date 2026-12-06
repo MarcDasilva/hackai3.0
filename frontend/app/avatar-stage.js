@@ -79,7 +79,9 @@ const onHead = (x, y) => [x, y, Math.sqrt(Math.max(0, 1 - x * x - y * y))];
  * the projected anchor of two glass beads that rise from the head inside the scene.
  */
 /** `ghost` renders the figure as a grey silhouette: a placeholder for a person not yet chosen (the /atlas pair). */
-export default function AvatarStage({ figure, state = "idle", turn = 0, far = false, say = null, ghost = false }) {
+/** `fade`: a figure change fades the old one out, then the new one in (the /atlas pair). Off by default: the welcome
+ *  selector swaps at once and keeps its turn-in entrance. */
+export default function AvatarStage({ figure, state = "idle", turn = 0, far = false, say = null, ghost = false, fade = false }) {
   const canvas = useRef(null), scene = useRef(null), rig = useRef(null), label = useRef(null);
   const view = useRef({ far, say, popAt: -10 });
   useEffect(() => { if (view.current.say !== say) view.current.popAt = performance.now() / 1000; view.current.far = far; view.current.say = say; }, [far, say]);
@@ -252,13 +254,13 @@ export default function AvatarStage({ figure, state = "idle", turn = 0, far = fa
     const mats = []; group.traverse(o => { if (o.isMesh && o.material) mats.push(o.material); });
     const prev = rig.current, now = performance.now() / 1000;
     let bornAt = now;
-    if (prev && !still) {
+    if (prev && fade && !still) {
       for (const m of prev.mats) m.transparent = true;
       leaving.current.push({ ...prev, leaveAt: now });
       for (const m of mats) { m.transparent = true; m.opacity = 0; }
       bornAt = now + FADE; // the new one starts fading in when the old one has gone
     } else if (prev) { sc.remove(prev.pivot); prev.group.traverse(o => o.material?.dispose?.()); }
-    rig.current = { pivot, group, head, eyes: eyeMeshes, eyeParts, mats, bornAt, fadeIn: !!prev && !still, gateAt: now + (turn ? 1.6 : 0) }; // ~1 s settle + a short hold
+    rig.current = { pivot, group, head, eyes: eyeMeshes, eyeParts, mats, bornAt, fadeIn: !!prev && fade && !still, gateAt: now + (turn ? 1.6 : 0) }; // ~1 s settle + a short hold
     sc.add(pivot);
   }, [figure, ghost]); // eslint-disable-line react-hooks/exhaustive-deps -- turn is read once, when the figure changes
 

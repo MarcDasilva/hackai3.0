@@ -164,7 +164,7 @@ function Person({ who, side, busy, onPick, onClear }) {
   return (
     <div className={`pair-person pair-person--${side}`} data-picked={!!who}>
       {/* ONE stage per side for the whole visit: the ghost and the chosen figure cross-fade inside it (avatar-stage.js). */}
-      <div className="pair-figure"><AvatarStage figure={who ? figureFor(who.author_id) : "newcomer"} ghost={!who} turn={who ? (side === "left" ? -1 : 1) : 0} /></div>
+      <div className="pair-figure"><AvatarStage figure={who ? figureFor(who.author_id) : "newcomer"} ghost={!who} fade turn={who ? (side === "left" ? -1 : 1) : 0} /></div>
       {who ? (<>
         <p className="pair-name"><a href={`/r/${who.author_id}`}>{who.name}</a></p>
         <p className="pair-inst">{full?.institution || who.institution || ""}</p>
