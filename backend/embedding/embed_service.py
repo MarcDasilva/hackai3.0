@@ -1,14 +1,12 @@
-"""EMBED_URL: the researcher-matcher model as a web endpoint, plus the Supabase backfill.
+"""The researcher-matcher model on Modal, private: callable only through the Modal SDK, plus the Supabase backfill.
 
-  uv run python -m modal deploy embedding/embed_service.py            # prints the endpoint URL
+  uv run python -m modal deploy embedding/embed_service.py            # app "hackai-embed", class "Embedder"
   uv run python -m embedding.embed_service backfill                   # researchers.embedding for every row
 
-POST body (JSON), one of:
-  {"texts": [...]}                         raw texts, embedded as-is (pipeline/graph.py, connect.py today)
-  {"researchers": [<researchers row>...]}  rendered with stored_profiles.render_stored (the trained format)
-  {"users": [<profiles row>...], "goal": "collaboration|supervisor|job", "stage": optional}
-                                           rendered with match_user.to_view + views.render_query
-Response: {"vectors": [[768 floats]...], "dim": 768, "model": ..., "texts": [...rendered, users/researchers only]}
+Callers use embedding/remote.py: modal.Cls.from_name("hackai-embed", "Embedder")().embed_texts.remote(texts)
+-> [[768 floats]...]. That needs a Modal login in the deploying workspace (`uv run modal token new`).
+There is no web endpoint: users and researchers are rendered by the caller (views.render_query,
+stored_profiles.render_stored) before embedding.
 
 Vectors are L2-normalized, so cosine = dot product. Scales to zero when idle.
 """
@@ -24,7 +22,7 @@ HF_REPO = "helperfci/researcher-matcher-bge-base-v5"
 VOL = modal.Volume.from_name("hackai-embedding")
 
 image = (modal.Image.debian_slim(python_version="3.12")
-         .uv_pip_install("sentence-transformers>=5", "fastapi[standard]", "httpx", "pydantic")
+         .uv_pip_install("sentence-transformers>=5", "httpx", "pydantic")
          .add_local_python_source("embedding"))
 app = modal.App("hackai-embed", image=image)
 
@@ -45,33 +43,6 @@ class Embedder:
     @modal.method()
     def embed_texts(self, texts: list[str]) -> list[list[float]]:
         return self._vecs(texts)
-
-    @modal.fastapi_endpoint(method="POST")
-    def embed(self, body: dict) -> dict:
-        from fastapi import HTTPException
-
-        from embedding.match_user import to_view
-        from embedding.stored_profiles import render_stored
-        from embedding.views import render_query
-
-        rendered = None
-        if body.get("texts") is not None:
-            texts = [str(t) for t in body["texts"]]
-        elif body.get("researchers") is not None:
-            texts = rendered = [render_stored(r) for r in body["researchers"]]
-        elif body.get("users") is not None:
-            goal = body.get("goal")
-            if goal not in (None, "collaboration", "supervisor", "job"):
-                raise HTTPException(422, "goal must be collaboration, supervisor or job")
-            texts = rendered = [render_query(to_view(u, goal, body.get("stage"))) for u in body["users"]]
-        else:
-            raise HTTPException(422, 'send one of "texts", "researchers", "users"')
-        if len(texts) > 2000:
-            raise HTTPException(413, "at most 2000 items per request")
-        out = {"vectors": self._vecs(texts) if texts else [], "dim": 768, "model": HF_REPO}
-        if rendered is not None:
-            out["texts"] = rendered
-        return out
 
 
 def backfill(cache_path: str = "data/raw/supa_researchers_live.jsonl", batch: int = 20, start: int = 0,

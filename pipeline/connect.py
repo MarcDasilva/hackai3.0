@@ -1,11 +1,11 @@
 """Network integration: builds the connector from each web-found candidate, who is off the map, to the map.
 
-    cd pipeline && EMBED_URL=... SUPABASE_URL=... SUPABASE_SERVICE_KEY=... .venv/bin/python connect.py <user_id>
+    cd pipeline && SUPABASE_URL=... SUPABASE_SERVICE_KEY=... .venv/bin/python connect.py <user_id>
 
 The embedding is the map-wide search. Jeremy fills `researchers.embedding` with his model (see
 supabase_users.sql, network integration), so "where does this candidate belong" is one nearest_researchers
-query; this script embeds ONLY the candidate text, through the SAME model at EMBED_URL (POST {"texts"} ->
-{"vectors"}). The graph is then walked locally: one OpenAlex call for the candidate's coauthors, one `meet`
+query; this script embeds ONLY the candidate text, through the SAME model on Modal
+(backend embedding/remote.py, Modal SDK). The graph is then walked locally: one OpenAlex call for the candidate's coauthors, one `meet`
 query for which of them are the nearest researchers or one map hop from them. If none, one level of off-map
 coauthors is scored by the same embedding and expanded. If still none, a soft `similar` hop to the nearest
 researcher, so the user is always told whom to ask. Hops are written by link_edges, then find_path routes.
@@ -27,6 +27,7 @@ from langgraph.graph import END, START, StateGraph
 
 import headshots
 from graph import EMBED_URL, sb_get, _sb  # also puts backend/ on sys.path
+from embedding import remote as remote_embed  # noqa: E402  the matcher model on Modal (SDK, no public URL)
 from embedding.stored_profiles import render_stored  # noqa: E402  the format researchers.embedding was built from
 
 OA = "https://api.openalex.org"
@@ -82,9 +83,7 @@ def sb_patch(table: str, row: dict, **eq) -> None:
 
 def embed_dense(texts: list[str]) -> list[list[float]]:
     """Jeremy's model. Nothing else may stand in: the vectors are compared against his column."""
-    if not texts:
-        return []
-    return httpx.post(EMBED_URL, json={"texts": texts}, timeout=300).raise_for_status().json()["vectors"]
+    return remote_embed.embed(texts, EMBED_URL)
 
 
 # --- text --------------------------------------------------------------------------------------

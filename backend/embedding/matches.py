@@ -1,7 +1,7 @@
 """Top researchers for a user: the map (every `researchers` row, pgvector) plus the people the web
 pipeline (pipeline/graph.py) found for them (`candidates`), scored by ONE model in ONE space.
 
-  1. One call to EMBED_URL embeds the user (render_query) and that user's web-found candidates
+  1. One call to the matcher model on Modal (embedding/remote.py) embeds the user (render_query) and that user's web-found candidates
      (render_stored of their profile). Candidates are re-embedded every time: 20 short texts, and
      their score always matches the goal asked for now, not the one of the run that found them.
   2. nearest_researchers gives the closest `pool` researchers on the map.
@@ -18,13 +18,11 @@ from __future__ import annotations
 
 import json
 
-import httpx
-
+from . import remote
 from .match_user import to_view
 from .stored_profiles import _names, _txt, render_stored
 from .views import render_query
 
-EMBED_URL = "https://jeremy-siu1234567890--hackai-embed-embedder-embed.us-east.modal.run"
 GOALS = ("collaboration", "supervisor", "job")
 LEAD_WORDS = ("professor", "principal", "lead", "head", "director", "chair", "group leader", "investigator")
 FIELDS = "author_id,name,institution,role,role_inferred,h_index,students,topics,research_topics,openings,upcoming_talk"
@@ -44,10 +42,9 @@ def leads_group(r: dict) -> bool:
     return any(w in role for w in LEAD_WORDS) or has_students or h >= 15
 
 
-def embed(texts: list[str], url: str = EMBED_URL) -> list[list[float]]:
-    r = httpx.post(url, json={"texts": texts}, timeout=120)
-    r.raise_for_status()
-    return r.json()["vectors"]
+def embed(texts: list[str], url: str | None = None) -> list[list[float]]:
+    """The model on Modal; `url` only for a self-hosted server (pipeline/embed_server.py)."""
+    return remote.embed(texts, url, timeout=120)
 
 
 def _card(r: dict, source: str, sim: float) -> dict:
@@ -58,7 +55,7 @@ def _card(r: dict, source: str, sim: float) -> dict:
 
 
 def find_matches(sb, user_id: str, goal: str | None = None, k: int = 15, pool: int = 100,
-                 embed_url: str = EMBED_URL) -> dict:
+                 embed_url: str | None = None) -> dict:
     """`sb` is a faces.supa.Supa (service role). Returns {user_text, goal, matches: [...]}."""
     prof = sb.select("profiles", {"select": "*", "user_id": f"eq.{user_id}"})
     if not prof:
@@ -174,7 +171,7 @@ def main() -> None:
     a = ap.parse_args()
     env = {**env_from_dotenv(".env"), **os.environ}
     res = find_matches(Supa(env["SUPABASE_URL"], env["SUPABASE_SERVICE_ROLE_KEY"]), a.user_id, a.goal, a.k,
-                       embed_url=env.get("EMBED_URL", EMBED_URL))
+                       embed_url=env.get("EMBED_URL"))
     print(f"goal={res['goal']}  pool={res['pool']}\n{res['user_text']}\n")
     for i, m in enumerate(res["matches"], 1):
         print(f"{i:2}. {m['similarity']:.3f}  [{m['source']:7}] {m['name']} | {m['institution'] or '?'} | "
