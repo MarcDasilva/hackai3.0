@@ -28,21 +28,21 @@ export default function Dice({ rolling = false, settled = false }) {
     renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.VSMShadowMap;
     const sc = new T.Scene();
     sc.environment = new T.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
-    sc.environmentIntensity = 0.9; // glass wants more to reflect
+    sc.environmentIntensity = 0.5;
     sc.add(new T.HemisphereLight("#ffffff", "#c9cfc4", 1.3));
     const key = new T.DirectionalLight("#fff6ea", 0.9); key.position.set(3, 6, 4); key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024); key.shadow.radius = 8; key.shadow.blurSamples = 16; key.shadow.bias = -0.0005;
     Object.assign(key.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 1, far: 30 }); key.shadow.camera.updateProjectionMatrix();
     sc.add(key, new T.DirectionalLight("#fff6ea", 0.35).translateX(-4).translateY(2).translateZ(3));
-    const ground = new T.Mesh(new T.PlaneGeometry(20, 20), new T.ShadowMaterial({ opacity: 0.14 })); // a glass die throws a light shadow
+    const ground = new T.Mesh(new T.PlaneGeometry(20, 20), new T.ShadowMaterial({ opacity: 0.22 }));
     ground.rotation.x = -Math.PI / 2; ground.position.y = -1.9; ground.receiveShadow = true; sc.add(ground);
 
     const die = new T.Group();
-    // Glass: alpha-blended clearcoat (transmission needs an opaque backdrop to refract, and this canvas is clear),
-    // drawn after the pips so the dots on the far faces show through the near ones. Pips are dark discs.
-    const body = new T.Mesh(new RoundedBoxGeometry(2, 2, 2, 6, 0.32), new T.MeshPhysicalMaterial({ color: "#ffffff", transparent: true, opacity: 0.28, roughness: 0.05, metalness: 0,
-      clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.8, side: T.DoubleSide, depthWrite: false }));
-    body.castShadow = true; body.renderOrder = 2; die.add(body);
+    // Solid white with a soft clearcoat (Marc, 2026-12-06: solid, not see-through). Pips are dark discs set just
+    // inside each face.
+    const body = new T.Mesh(new RoundedBoxGeometry(2, 2, 2, 6, 0.32), new T.MeshPhysicalMaterial({ color: "#ffffff", roughness: 0.35, metalness: 0,
+      clearcoat: 0.6, clearcoatRoughness: 0.25, envMapIntensity: 0.9 }));
+    body.castShadow = true; die.add(body);
     const pip = new T.MeshStandardMaterial({ color: "#242922", roughness: 0.6 });
     const disc = new T.CylinderGeometry(0.17, 0.17, 0.04, 24);
     const o = 0.52; // pip spread on a face
@@ -51,10 +51,10 @@ export default function Dice({ rolling = false, settled = false }) {
     const place = [[1, [0, 1, 0], [0, 0, 0]], [6, [0, -1, 0], [Math.PI, 0, 0]], [2, [0, 0, 1], [Math.PI / 2, 0, 0]], [5, [0, 0, -1], [-Math.PI / 2, 0, 0]], [3, [1, 0, 0], [0, 0, -Math.PI / 2]], [4, [-1, 0, 0], [0, 0, Math.PI / 2]]];
     for (const [n, [nx, ny, nz], rot] of place) {
       for (const [u, v] of faces[n]) {
-        const m = new T.Mesh(disc, pip); m.rotation.set(...rot); m.renderOrder = 1;
+        const m = new T.Mesh(disc, pip); m.rotation.set(...rot);
         // u,v are the face's local axes: pick two axes perpendicular to the normal
         const ax = nx ? [0, 0, 1] : [1, 0, 0], ay = ny ? [0, 0, 1] : [0, 1, 0];
-        m.position.set(nx * 0.98 + ax[0] * u + ay[0] * v, ny * 0.98 + ax[1] * u + ay[1] * v, nz * 0.98 + ax[2] * u + ay[2] * v); // just inside the glass
+        m.position.set(nx * 1.0 + ax[0] * u + ay[0] * v, ny * 1.0 + ax[1] * u + ay[1] * v, nz * 1.0 + ax[2] * u + ay[2] * v); // flush with the face
         die.add(m);
       }
     }
