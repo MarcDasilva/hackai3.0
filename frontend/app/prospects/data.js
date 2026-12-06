@@ -63,3 +63,27 @@ export async function armRule(userId, authorId, { trigger, on_date, draft }) {
 export async function clearRule(userId, authorId) {
   fail(await supabase.from("approach_rules").delete().match({ user_id: userId, author_id: authorId }));
 }
+
+/**
+ * The face service (backend/faces/web.py): the user's own face once, then group photos. Both take the Supabase
+ * session so the service can write under the user. Local by default; set NEXT_PUBLIC_FACES_URL when deployed.
+ */
+const FACES = process.env.NEXT_PUBLIC_FACES_URL || "http://localhost:8001";
+
+async function postPhoto(path, file) {
+  const { data: { session } } = await supabase.auth.getSession();
+  const body = new FormData();
+  body.append("file", file);
+  const res = await fetch(`${FACES}${path}`, { method: "POST", body, headers: { authorization: `Bearer ${session?.access_token || ""}` } });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.detail || res.statusText);
+  return json;
+}
+
+export const enrollSelf = file => postPhoto("/self", file);
+export const uploadGroupPhoto = file => postPhoto("/photos", file);
+
+export async function hasSelfFace(userId) {
+  const { data, error } = await supabase.from("user_faces").select("user_id").eq("user_id", userId).limit(1);
+  return !error && (data || []).length > 0;
+}

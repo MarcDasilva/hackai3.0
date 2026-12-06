@@ -131,3 +131,10 @@
 .mt-draft-body { white-space: pre-wrap; color: var(--ink) !important; font-size: 15px !important; }
 .mt-text-btn { padding: 0; border: 0; background: none; font: inherit; font-size: 13px; color: var(--muted); cursor: pointer; border-bottom: 1px solid transparent; }
 .mt-text-btn:hover { color: var(--ink); border-color: var(--ink); }
+
+/* The photo link under the map: one quiet file picker, a note beside it. */
+.mt-photo { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; margin-top: 10px; font-size: 14px; }
+.mt-photo-pick { color: var(--ink); cursor: pointer; border-bottom: 1px solid var(--line); }
+.mt-photo-pick:hover { border-color: var(--ink); }
+.mt-photo-pick input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.mt-photo-note { color: var(--muted); }

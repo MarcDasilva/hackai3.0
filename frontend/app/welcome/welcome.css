@@ -224,7 +224,7 @@
    under the dock. From the top the asides' own max-height keeps everything inside one screen. */
 .welcome-scene--research { grid-template-columns: minmax(320px, 1fr) minmax(420px, 520px) minmax(320px, 1fr); justify-items: stretch; gap: 0 clamp(16px, 2.5vw, 40px); width: 100%; align-self: start; margin-top: 92px; }
 .welcome-scene--chat.welcome-scene--research .welcome-center h1 { margin-top: 44px; } /* level with the asides' headings, clear of the dock */
-.welcome-scene--research .pick a { grid-template-columns: 20px 30px minmax(0, 1fr) 72px; }
+
 .welcome-scene--research .pick-bar { display: none; } /* the number carries the score; the bar cost the name its room */
 .welcome-scene--research .research h3 { display: block; }
 .welcome-scene--research .research h3 .research-live { display: inline-block; margin-left: 8px; vertical-align: middle; }
@@ -234,14 +234,36 @@
 .research--left { order: -1; }
 .research--right { order: 1; }
 .research-wait { margin: 0; font: 400 13px/1.5 var(--body); color: #8a9087; }
-.research-glass { animation: chat-in .5s cubic-bezier(.2, .7, .2, 1) both; }
-.research-glass .glass-surface__content { display: block; padding: 14px 16px 16px; text-align: left; }
-.research-glass + .research-glass { margin-top: 0; }
+.research-stats { overflow-y: auto; scrollbar-width: thin; }
+.stat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.stat { padding: 8px 10px; border-radius: 12px; background: rgb(253 253 249 / .6); display: grid; gap: 1px; }
+.stat b { font: 500 22px/1.1 var(--display); letter-spacing: -.03em; color: var(--ink); }
+.stat span { font: 400 10.5px/1.5 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.stat small { font: 400 11px/1.4 var(--body); color: #8a9087; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stat-agents { margin: 12px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.stat-agents li { display: grid; grid-template-columns: minmax(0, 1fr) 90px 22px; gap: 8px; align-items: center; font: 400 11.5px/1.3 var(--body); color: var(--ink); }
+.stat-agents span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stat-agents i { height: 4px; border-radius: 2px; background: rgb(36 41 34 / .1); position: relative; overflow: hidden; }
+.stat-agents i::after { content: ""; position: absolute; inset: 0; width: var(--w); background: var(--orange); transition: width .4s; }
+.stat-agents b { font: 500 11px var(--mono); color: var(--muted); text-align: right; }
+/* Every research panel is a GlassSurface (the look is the point). .panel-body is the flex column inside it so the
+   step log can scroll within the glass; the glass itself must not clip to its first measured height. */
+.panel { animation: chat-in .5s cubic-bezier(.2, .7, .2, 1) both; min-height: 0; }
+.panel .glass-surface__content { display: block; padding: 0; text-align: left; height: 100%; }
+.panel-body { display: flex; flex-direction: column; min-height: 0; height: 100%; padding: 14px 16px 16px; }
+.panel-body > h3 { flex: none; }
+.research--split .panel { height: 100%; }
+.agent-glass .glass-surface__content { display: block; text-align: left; padding: 8px 12px 8px; }
+.agent--left .agent-glass .glass-surface__content { padding-right: 58px; }
+.agent--right .agent-glass .glass-surface__content { padding-left: 58px; }
+/* Results layout on the left: the step log takes the top half and scrolls inside it, the run's numbers the bottom. */
+.research--split { display: grid; grid-template-rows: 1fr 1fr; gap: 12px; height: calc(100vh - 112px); overflow: hidden; }
+.research--split .panel { overflow: hidden; height: 100% !important; }
 .research h3 { margin: 0 0 10px; font: 400 11px/1.6 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); display: flex; align-items: center; gap: 8px; }
 .research h3 small { font: inherit; letter-spacing: inherit; text-transform: none; color: #8a9087; }
 .research-live { width: 7px; height: 7px; border-radius: 50%; background: var(--orange); animation: live 1.2s ease-in-out infinite; }
 @keyframes live { 50% { transform: scale(.5); opacity: .4; } }
-.research-steps ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; }
+.research-steps ol { margin: 0; padding: 0 4px 8px 0; list-style: none; display: grid; gap: 5px; align-content: start; flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
 .step { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; align-items: baseline; font: 400 12.5px/1.5 var(--body); color: var(--ink); animation: step-in .35s cubic-bezier(.2, .7, .2, 1) both; }
 .step code { font: 400 11px/1.6 var(--mono); color: var(--orange); white-space: nowrap; }
 .step--node { grid-template-columns: 1fr; color: var(--muted); margin-top: 6px; font-family: var(--mono); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
@@ -261,29 +283,35 @@
 .found--out { opacity: .32; transform: scale(.96); }
 .research-ranked ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
 .pick { animation: pick-in .5s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(min(var(--i), 12) * 50ms); transition: opacity .5s; }
-.pick a { display: grid; grid-template-columns: 20px 30px minmax(0, 1fr) 56px 36px; gap: 0 10px; align-items: center; padding: 6px 8px; border-radius: 12px; background: rgb(253 253 249 / .55); color: inherit; text-decoration: none; transition: background .15s, transform .15s; }
-.pick a:hover { background: rgb(253 253 249 / .95); transform: translateX(2px); }
+.pick-row { width: 100%; display: grid; grid-template-columns: 20px 30px minmax(0, 1fr) 14px; gap: 0 10px; align-items: center; padding: 6px 8px; border: 0; border-radius: 12px; background: rgb(253 253 249 / .55); color: inherit; font: inherit; text-align: left; cursor: pointer; transition: background .15s; }
+.pick-row:hover { background: rgb(253 253 249 / .95); }
+.pick-row:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
 .pick--out { opacity: .38; }
-.pick--ranked a { background: rgb(253 253 249 / .8); }
+.pick--ranked .pick-row { background: rgb(253 253 249 / .8); }
+.pick-chevron { width: 7px; height: 7px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(45deg); transition: transform .2s; justify-self: end; margin-right: 4px; }
+.pick--open .pick-chevron { transform: rotate(-135deg); }
+.pick-more { padding: 4px 10px 8px 68px; display: grid; gap: 6px; animation: step-in .25s ease-out both; }
+.pick-fact { margin: 0; font: 400 12px/1.4 var(--body); color: var(--orange); }
+.pick-link { font: 400 11.5px var(--mono); color: var(--muted); text-decoration: none; width: fit-content; }
+.pick-link:hover { color: var(--ink); }
 .pick-works { font-size: 10.5px; white-space: nowrap; }
 .pick b { font: 500 12px var(--mono); color: var(--muted); text-align: right; }
 .pick img { width: 30px; height: 30px; border-radius: 50%; background: rgb(36 41 34 / .06); }
 .pick-who { display: grid; gap: 1px; min-width: 0; }
 .pick-who strong { font-weight: 500; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pick-who span, .pick-who em { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pick a { align-items: start; }
+
 .pick-who em { color: var(--orange); font-style: normal; }
-/* The consolidator's pitch takes a full row under the name line, so it wraps across the whole card. */
-.pick-pitch { grid-column: 1 / -1; margin: 4px 0 0; font: 400 12px/1.4 var(--body); color: var(--ink); animation: step-in .4s ease-out both; }
+.pick-pitch { margin: 0; font: 400 12px/1.45 var(--body); color: var(--ink); display: grid; gap: 3px; }
 .pick-pitch span, .pick-pitch small { display: block; white-space: normal; }
 .pick-pitch small { font-size: 11.5px; color: var(--orange); margin-top: 2px; }
 .pick-bar { height: 4px; border-radius: 2px; background: rgb(36 41 34 / .1); position: relative; overflow: hidden; }
 .pick-bar::after { content: ""; position: absolute; inset: 0; background: var(--orange); transform-origin: left; transform: scaleX(calc(var(--score) * 1.6)); animation: bar-in .8s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(var(--i) * 60ms + .2s); }
-.pick code { font: 400 11px var(--mono); color: var(--muted); text-align: right; grid-column: -2 / -1; }
+
 @keyframes pick-in { from { opacity: 0; transform: translateX(-10px); } }
 @keyframes bar-in { from { transform: scaleX(0); } }
 @media (max-width: 1000px) { .welcome-scene--research { grid-template-columns: 1fr; } .research { position: static; max-height: none; } .research--left { order: 1; } .research--right { order: 2; } .research-steps ol { max-height: 220px; } .pick { grid-template-columns: 18px 30px minmax(0, 1fr) 40px; } .pick-bar { display: none; } }
-@media (prefers-reduced-motion: reduce) { .research, .research-glass, .step, .found, .pick, .pick-bar::after, .research-live { animation: none; } .found, .pick, .found a, .pick a { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .research, .panel, .step, .found, .pick, .pick-more, .research-live { animation: none; } .pick-row, .pick-chevron, .stat-agents i::after { transition: none; } }
 
 /* Chat phase placement (Marc, 2026-12-05): the greeting sits high, the figure between, the composer low and LARGE,
    so the eye runs top to bottom: name, figure and bubble, then the box to type in. */
@@ -304,9 +332,6 @@
 .research--agents { gap: 8px; overflow: visible; }
 /* The head stands half outside the glass on the inner edge, so the glass leaves it room on that side. */
 .agent { position: relative; }
-.agent-glass .glass-surface__content { padding: 8px 12px 8px; }
-.agent--left .agent-glass .glass-surface__content { padding-right: 58px; }
-.agent--right .agent-glass .glass-surface__content { padding-left: 58px; }
 .agent-face { position: absolute; top: 50%; width: 88px; height: 88px; transform: translateY(-50%); z-index: 2; pointer-events: none; filter: drop-shadow(0 6px 10px rgb(36 41 34 / .18)); transition: transform .25s cubic-bezier(.34, 1.56, .64, 1); }
 .agent--left .agent-face { right: -44px; }
 .agent--right .agent-face { left: -44px; }

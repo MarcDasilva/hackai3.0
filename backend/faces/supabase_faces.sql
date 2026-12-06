@@ -27,6 +27,10 @@ create table if not exists researcher_faces (
 -- Our copy of the headshot in the private face-images bucket (researchers/<author_id>/<sha>.<ext>); the
 -- source URL rots. Null when the upload failed. Written by pipeline/headshots.py.
 alter table researcher_faces add column if not exists storage_path text;
+-- The pipeline's candidates are mostly OFF the map (no researchers row), and they are exactly whose faces we
+-- want: the foreign key goes, and the row carries its own name and institution so a match can be labelled.
+alter table researcher_faces drop constraint if exists researcher_faces_author_id_fkey;
+alter table researcher_faces add column if not exists name text, add column if not exists institution text;
 create index if not exists researcher_faces_embedding_idx
   on researcher_faces using hnsw (embedding vector_cosine_ops);
 

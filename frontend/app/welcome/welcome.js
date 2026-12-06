@@ -74,6 +74,7 @@ export default function Welcome() {
   const router = useRouter();
   const query = useSearchParams();
   const edit = query.get("edit") === "1";
+  const blank = query.get("blank") === "1"; // after Shift+P: an empty form, NOT the account's name and email
   const preview = query.get("preview") === "1"; // ponytail: lets the page render without a session for design review; Continue stays disabled
   const { session, profile, loading, error } = useSession(preview ? undefined : "session");
   const resumeChat = query.get("stage") === "chat"; // a run resumed at its chat or candidate checkpoint
@@ -120,10 +121,10 @@ export default function Welcome() {
   useEffect(() => {
     if (preview || loading || !session || leaving || filled.current || error) return;
     filled.current = true;
-    setEmail(profile?.email || session.user.email || "");
+    setEmail(blank ? "" : profile?.email || session.user.email || "");
     if (profile) setWork(w => Object.fromEntries(Object.keys(w).map(k => [k, profile[k] || ""])));
     if (!profile) {
-      setName(session.user.user_metadata?.full_name || session.user.email?.split("@")[0] || "");
+      if (!blank) setName(session.user.user_metadata?.full_name || session.user.email?.split("@")[0] || "");
       setReady(true);
       return;
     }
@@ -134,7 +135,7 @@ export default function Welcome() {
       if (profile.candidate) setCandidate({ status: "ready", data: profile.candidate, sources: profile.candidate.sources || {} });
     }
     setReady(true);
-  }, [preview, loading, session, profile, leaving, error]);
+  }, [preview, loading, session, profile, leaving, error, blank]);
 
   // Run state: a draft of the form while it is being filled (restored for a user without a profile row yet), and
   // the welcome checkpoint itself. Debounced so typing costs one write per pause, not one per keystroke.
@@ -275,10 +276,12 @@ export default function Welcome() {
   }, [query, session, router]);
 
   // The run ends on the five best matches, not the whole atlas: /matches is where prospecting is set up.
-  async function openMatches() {
+  function openMatches() {
     invalidateProfile(); // /matches must read the row written at Continue, not the cached "no profile"
-    await checkpoint("matches", "/matches").catch(() => {});
+    // Navigate FIRST. Awaiting the checkpoint write left the button dead whenever that update stalled
+    // (a locked runs row, an auth refresh in flight); the record is bookkeeping, not a gate.
     router.push("/matches");
+    checkpoint("matches", "/matches").catch(e => console.error("checkpoint", e));
   }
 
   // Shift+P anywhere outside a text field wipes this user's rows and restarts the setup, so the
@@ -298,7 +301,7 @@ export default function Welcome() {
         if (gh) await supabase.auth.unlinkIdentity(gh).catch(() => {});
         await resetUser(session.user.id); invalidateProfile();
         await startRun(name.trim() || session.user.email).catch(() => {}); // the wipe starts the next version; old runs stay in the history
-        window.location.assign("/welcome");
+        window.location.assign("/welcome?blank=1");
       } catch (err) { setStatus(err.message); }
     };
     window.addEventListener("keydown", onKey);

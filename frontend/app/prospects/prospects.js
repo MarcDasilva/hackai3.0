@@ -10,7 +10,7 @@ import "./prospects.css";
 const STATUSES = ["watching", "approached", "replied", "meeting", "closed"];
 const KIND_LABEL = { new_paper: "paper", new_topic: "topic", joint_with_your_side: "your side", cites_you: "cites you", student_left: "lab", moved: "moved",
   promoted_to_pi: "new group", same_venue: "venue", same_city: "city", lab_full: "lab", inactive: "quiet", opening: "opening", grant: "grant", talk: "talk",
-  status: "status", sabbatical: "leave", season: "season", attending_match: "in person" };
+  status: "status", sabbatical: "leave", season: "season", attending_match: "in person", photo: "met" };
 
 const when = d => (d ? new Date(d + (d.length === 10 ? "T00:00:00" : "")).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : null);
 const pct = p => (p == null ? null : p * 100 < 1 ? "under 1%" : `${Math.round(p * 100)}%`);

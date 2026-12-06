@@ -73,7 +73,8 @@ connect.rpc = fake_rpc
 connect.embed_dense = fake_embed
 connect.sb_patch = lambda table, row, **eq: written.append((eq["rank"], row))
 harvested = []
-connect.headshots.harvest = lambda aid, name, pages: harvested.append((aid, name, pages)) or 1
+connect.headshots.harvest = lambda aid, name, pages, institution=None: harvested.append((aid, name, pages, institution)) or 1
+connect.headshots.have_faces = lambda ids: set()   # an empty gallery: everyone is scraped
 connect.sb_get = lambda table, **eq: (
     [{"user_id": "u1", "author_id": "ME", "anchor_author_id": None}] if table == "profiles" else
     [{"author_id": eq["author_id"], "embedding": "[1.0, 0.0]"}] if table == "researchers" else
@@ -108,5 +109,8 @@ assert onmap["connector"] == [] and "M1" not in links and onmap["path"]
 assert sum(1 for c in calls if c[0] == "find_path") == 4
 assert [r for r, _ in written] == [1, 2, 3, 4, 5] and set(written[0][1]) == {"author_id", "nearest", "connector", "path", "path_p"}
 # Headshots only for a routed candidate with an author id AND a page; the homepage is read first.
-assert harvested == [("C", "Cand", ["https://mee.edu/cand", "https://openalex.org/C"])], harvested
+# Every candidate with an author id is scraped from its pages, and the connector hops (no page: a web search) too.
+assert ("C", "Cand", ["https://mee.edu/cand", "https://openalex.org/C"], "MEE") in harvested, harvested
+assert any(h[0] == "X1" and h[2] == [] for h in harvested), harvested   # C's off-map connector hop
+assert len({h[0] for h in harvested}) == len(harvested), harvested      # nobody twice
 print("ok")

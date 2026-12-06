@@ -114,7 +114,14 @@ def graph_signals(author_id: str, user_id: str) -> list[dict]:
     rows = rpc("prospect_graph_signals", target=author_id, me=user_id)
     for r in rows:
         r["weight"] = W["new_preprint"] if r["kind"] == "new_paper" and r["title"].startswith("New preprint") else W[r["kind"]]
-    return rows
+    return rows + photo_signals(author_id, user_id)
+
+
+def photo_signals(author_id: str, user_id: str) -> list[dict]:
+    """A face match from the user's own group photo (faces/web.py -> user_links source 'photo'): they have met."""
+    links = sb_get("user_links", user_id=user_id, author_id=author_id, source="photo", select="strength,updated_at,upload_id")
+    return [row("photo", l.get("upload_id") or "photo", "In a photo with you", W["photo"], (l.get("updated_at") or "")[:10] or None,
+                f"Face match at {float(l['strength']):.2f} similarity in a photo you uploaded.", None) for l in links]
 
 
 def web_signals(e: dict, author_id: str, user_city: str | None, urls: list[str]) -> list[dict]:

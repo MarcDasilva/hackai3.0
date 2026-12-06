@@ -78,6 +78,9 @@ COLLECT = TARGET * 4
 QUERIES = 10
 PER_AGENT = 8             # authors each agent looks up and judges; it sends at most HANDFUL of them
 HANDFUL = 6
+# An agent ALWAYS sends its best few, fit or not: a 10:43 pm run judged 160 authors against FIT_MIN and sent
+# 4 in total, so the main agent ranked 4. The floor is for the page's yes/no; the ranking decides the top 30.
+FLOOR_SEND = 4
 # Fit is judged by the matcher model's cosine, not by the 4B: eighty 4B judgments queue on one GPU for
 # ninety seconds, the embedding scores a hundred texts in under a second. Real fits score ~0.45, noise ~0.2.
 FIT_MIN = float(os.environ.get("FIT_MIN", "0.45"))   # live: real fits 0.5-0.83, fracture-mechanics noise 0.39-0.41
@@ -811,7 +814,7 @@ def search(state: State) -> State:
 
     def agent(job):
         i, q = job
-        sent, by_inst, query, keep, n_works = 0, Counter(), q["query"], [], 0
+        sent, good, by_inst, query, keep, n_works = 0, 0, Counter(), q["query"], [], 0
         for attempt in range(2):
             keep, local, n_works = lookup(i, query)
             judged = sorted(judge(i, keep), key=lambda t: -t[2])   # best fit first, so the handful is the top of the batch
@@ -820,8 +823,10 @@ def search(state: State) -> State:
                     break
                 aid = short(a["id"])
                 inst = (a.get("last_known_institutions") or [{}])[0].get("display_name")
-                if by_inst[inst] >= 2 or not j.fit:
+                if by_inst[inst] >= 2 or (not j.fit and sent >= FLOOR_SEND):
                     continue
+                if not j.fit:
+                    j = Judgment(fit=False, why=f"{j.why} · best of this search")
                 with lock:
                     total[aid] += local[aid] * (1 + score)
                     first = aid not in claimed
@@ -830,12 +835,13 @@ def search(state: State) -> State:
                     reasons[aid].append(f"{q['label']}: {j.why}")
                 if first:
                     sent += 1
+                    good += j.fit
                     by_inst[inst] += 1
                     url = a.get("profile_url") or f"https://openalex.org/{aid}"
                     emit(type="finding", agent=i, why=j.why, person={"name": a["display_name"], "openalex_id": aid, "institution": inst, "url": url})
                     enqueue_read({"name": a["display_name"], "openalex_id": aid, "institution": inst, "_agent": i,
                                   "topics": [t["display_name"] for t in (a.get("topics") or [])[:3]], "source_urls": [url]})
-            if sent >= 2 or attempt:
+            if good >= 2 or attempt:
                 break
             # Too little fit: rewrite the query once, on the child's own model, and search again.
             try:

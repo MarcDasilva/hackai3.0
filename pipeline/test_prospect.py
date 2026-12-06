@@ -33,6 +33,8 @@ def fake_sb_get(table, **params):
         return [dict(v) for v in db["prospects"].values()]
     if table == "papers":
         return [{"paper_id": "W1"}]
+    if table == "user_links":   # P1 was matched in a group photo the user uploaded
+        return [{"strength": 0.81, "updated_at": "2026-12-03T10:00:00+00:00", "upload_id": "up1"}] if params["author_id"] == "P1" else []
     raise AssertionError(table)
 
 
@@ -120,6 +122,7 @@ assert sig[("P1", "grant", "current")]["happened_on"] is None
 assert sig[("P1", "cites_you", "W77")]["weight"] == prospect.W["cites_you"]
 assert sig[("P1", "moved", "2025")]["title"] == "Moved from Toronto to Waterloo in 2025" and sig[("P1", "moved", "2025")]["inferred"]
 assert ("P1", "new_paper", "W2") in sig and ("P1", "new_paper", "W1") not in sig   # W1 is already in papers
+assert sig[("P1", "photo", "up1")]["weight"] == prospect.W["photo"] and sig[("P1", "photo", "up1")]["happened_on"] == "2026-12-03"   # the photo match is a reason
 assert ("P1", "opening", "2026-10-01") in sig                                      # earlier opening survives the refresh
 assert ("P1", "same_venue", "JASA") not in sig                                     # recomputed kinds do not
 # P3: a past talk is no reason; retired is a hold row; same institution twice is not a move.

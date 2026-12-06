@@ -26,7 +26,7 @@ from langchain_core.runnables import RunnableLambda
 from langgraph.graph import END, START, StateGraph
 
 import headshots
-from graph import EMBED_URL, sb_get, _sb  # also puts backend/ on sys.path
+from graph import EMBED_MODEL, EMBED_URL, sb_get, _sb  # also puts backend/ on sys.path
 from embedding.stored_profiles import render_stored  # noqa: E402  the format researchers.embedding was built from
 
 OA = "https://api.openalex.org"
@@ -80,11 +80,25 @@ def sb_patch(table: str, row: dict, **eq) -> None:
                 headers={"Prefer": "return=minimal"}).raise_for_status()
 
 
+_local = None
+
+
 def embed_dense(texts: list[str]) -> list[list[float]]:
-    """Jeremy's model. Nothing else may stand in: the vectors are compared against his column."""
+    """Jeremy's model, served at EMBED_URL; the vectors are compared against his column, so NOTHING of a different
+    model may stand in. When the endpoint is down, the SAME model (graph.EMBED_MODEL) is loaded here instead:
+    identical weights, identical vectors, about a minute of start-up."""
+    global _local
     if not texts:
         return []
-    return httpx.post(EMBED_URL, json={"texts": texts}, timeout=300).raise_for_status().json()["vectors"]
+    url = os.environ.get("EMBED_URL") or EMBED_URL
+    try:
+        return httpx.post(url, json={"texts": texts}, timeout=300).raise_for_status().json()["vectors"]
+    except (httpx.HTTPError, OSError) as ex:
+        print(f"embed endpoint unavailable ({ex}); loading {EMBED_MODEL} locally", file=sys.stderr)
+        if _local is None:
+            from sentence_transformers import SentenceTransformer
+            _local = SentenceTransformer(EMBED_MODEL)
+        return [v.tolist() for v in _local.encode(texts, normalize_embeddings=True)]
 
 
 # --- text --------------------------------------------------------------------------------------
@@ -264,7 +278,12 @@ def route_one(source: str, cand: dict) -> dict:
     if cand["connector"] is None:
         return {**cand, "path": None, "path_p": None}
     # Up to two connector hops beyond the map, and one extra round so a longer, stronger chain can win.
-    rows = sorted(rpc("find_path", source=source, target=cand["author_id"], max_hops=6, look_further=1), key=lambda r: r["step"])
+    try:
+        # 180 s: under a running load one search can take a minute; the search itself is capped server-side.
+        rows = sorted(rpc("find_path", _timeout=180, source=source, target=cand["author_id"], max_hops=6, look_further=1), key=lambda r: r["step"])
+    except Exception as ex:   # a slow database (a load running) costs this ONE route, not the run: faces and prospects still follow
+        print(f"route failed for {cand['name']}: {type(ex).__name__}: {ex}", file=sys.stderr)
+        return {**cand, "path": None, "path_p": None}
     if not rows:
         return {**cand, "path": None, "path_p": None}
     p = math.prod(float(r["probability"]) for r in rows if r["step"] > 0)
@@ -276,19 +295,37 @@ def route(state: State) -> State:
     return {"routed": [route_one(state["source"], c) for c in state["connected"]]}
 
 
+FACES_PER_RUN = 20   # candidates plus connector hops scraped per run; the rest wait for the next run or `headshots.py <user>`
+
+
 def faces(state: State) -> State:
-    """Headshots for every candidate with an author id and a page: the face gallery grows with the links.
-    Sequential like route: the model has two containers and each image is one call."""
+    """Headshots for every candidate with an author id AND for the connector hops that link them to the map:
+    the face gallery grows with the links, so a group photo later can match either end of a new link.
+    People already in the gallery are skipped. Sequential like route: the model has two containers."""
+    people = []
     for c in state["routed"]:
         p = c["profile"]
-        if c["author_id"] and (p.get("homepage") or c.get("source_urls")):
-            try:
-                n = headshots.harvest(c["author_id"], p["name"], [p.get("homepage"), *(c.get("source_urls") or [])])
-            except Exception as e:  # ponytail: a bad page never fails the run; the gallery is best effort
-                print(f"headshots failed for {c['name']}:", e, file=sys.stderr)
-                n = 0
-            if n:
-                print(f"headshots: {c['name']}: {n} stored")
+        if c["author_id"]:
+            people.append((c["author_id"], p["name"], p.get("institution"), [p.get("homepage"), *(c.get("source_urls") or [])]))
+        for h in c.get("connector") or []:
+            if h.get("author_id") and h["author_id"] != c["author_id"]:
+                people.append((h["author_id"], h.get("name") or h["author_id"], h.get("institution"), []))   # no page: a web search finds the portrait
+    seen, todo = set(), []
+    for x in people:
+        if x[0] not in seen:
+            seen.add(x[0]); todo.append(x)
+    try:
+        done = headshots.have_faces([x[0] for x in todo])
+    except Exception as e:
+        print("headshots: gallery check failed:", e, file=sys.stderr)
+        done = set()
+    for aid, name, inst, pages in [x for x in todo if x[0] not in done][:FACES_PER_RUN]:
+        try:
+            n = headshots.harvest(aid, name, pages, inst)
+        except Exception as e:  # ponytail: a bad page never fails the run; the gallery is best effort
+            print(f"headshots failed for {name}:", e, file=sys.stderr)
+            n = 0
+        print(f"headshots: {name}: {'stored' if n else 'none found'}", file=sys.stderr)
     return {}
 
 

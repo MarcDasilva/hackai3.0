@@ -8,6 +8,7 @@ import { PERSONALITIES } from "../mii/personalities";
 // The SAME glass as the welcome cards and the chat box, sized to its column.
 const PANEL = { width: "100%", height: "auto", borderRadius: 22, brightness: 70, opacity: 0.9, blur: 9, displace: 0.4, distortionScale: -110 };
 const TRACE_LINES = 4;
+const STEPS_KEPT = 240;
 // The pipeline searches, judges and sends twenty people in about two seconds; shown at that speed the
 // agents stage is a flicker. Events queue and play at a readable cadence (ms after each kind), so the
 // page runs a few seconds behind the machine and the dots, judgments and hand-off can be watched.
@@ -20,9 +21,12 @@ const PACE = { tool: 80, finding: 260, agent_done: 250, candidates: 400, embed: 
  * Three looks, in order. While the ten researcher agents search, five figures stand either side of
  * the user's, each with its own trace of tool calls, and every person an agent finds flies as a dot
  * from that figure's head to the user's figure. Once the embedding has ranked, the agents step aside:
- * left shows the steps and everyone found, right shows ONE list that was there from the first find
- * and re-sorts itself into the ranked finalists. Every person links out: their homepage once it has been
- * read, else their OpenAlex page.
+ * left shows the full step log (top half) and the run's numbers (bottom half), right shows ONE list
+ * that was there from the first find and re-sorts itself into the ranked finalists. A row opens on
+ * click to show the pitch; nothing scores or descriptions by default.
+ *
+ * Every panel is the same GlassSurface as the chat box (Marc: the glass is the look). The lag came from
+ * rows keyed by position remounting on every event, not from the glass; those keys are stable now.
  */
 export default function Research({ payload, onStatus }) {
   const [steps, setSteps] = useState([]);
@@ -38,6 +42,8 @@ export default function Research({ payload, onStatus }) {
   const [kept, setKept] = useState(null);     // openalex ids the shortlist embedding kept
   const [ranked, setRanked] = useState(null); // openalex id -> {rank, score, role, openings, homepage, ...}
   const [phase, setPhase] = useState("searching"); // searching | embedding | reading | done | error
+  const [stats, setStats] = useState({ queries: 0, searches: 0, papers: 0, judged: 0, fit: 0, sent: 0, readLocal: 0, readSonnet: 0, pitched: 0, pages: 0, source: "OpenAlex", spent: null, saved: null });
+  const [elapsed, setElapsed] = useState(0);
   const started = useRef(false);
   const queue = useRef([]);                   // events waiting to be shown; see PACE
   const draining = useRef(false);
@@ -50,8 +56,11 @@ export default function Research({ payload, onStatus }) {
     if (started.current) return;
     started.current = true;
     const ctrl = new AbortController();
-    const step = s => setSteps(list => [...list.slice(-39), { id: ++seq.current, ...s }]);
+    const t0 = Date.now();
+    const clock = setInterval(() => setElapsed(Math.round((Date.now() - t0) / 1000)), 1000);
+    const step = s => setSteps(list => [...list.slice(-(STEPS_KEPT - 1)), { id: ++seq.current, ...s }]);
     const trace = (agent, line) => setTraces(t => ({ ...t, [agent]: [...(t[agent] || []).slice(-(TRACE_LINES * 3)), { id: ++seq.current, ...line }] }));
+    const bump = patch => setStats(s => ({ ...s, ...Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, typeof v === "number" ? (s[k] || 0) + v : v])) }));
     // A passing feeling (happy at a find, surprised at a rich batch) and the mood it settles back into.
     const feel = (agent, m, back = "thinking", hold = 1500) => {
       setMood(x => ({ ...x, [agent]: m }));
@@ -98,15 +107,19 @@ export default function Research({ payload, onStatus }) {
           step({ kind: "node", text: NODE_LABEL[ev.name] || ev.name });
           if (ev.name === "rank") { setPhase("reading"); status.current?.("consolidating"); }   // reads and pitches now overlap
           break;
-        case "queries": step({ kind: "tool", tool: "claude.plan", text: `${ev.queries.length} search queries · goal ${ev.goal_type} · stage ${ev.stage}`, detail: ev.queries }); break;
+        case "queries": step({ kind: "tool", tool: "claude.plan", text: `${ev.queries.length} search queries · goal ${ev.goal_type} · stage ${ev.stage}`, detail: ev.queries }); bump({ queries: ev.queries.length }); break;
         case "agents": setAgents(ev.agents); setMood(Object.fromEntries(ev.agents.map(a => [a.agent, "thinking"]))); break;
         case "tool": {
           const text = TOOL_TEXT[ev.name]?.(ev) || ev.input;
           step({ kind: "tool", tool: ev.name, text });
+          if (/\.(works\.search|paper\.search|papers\.search)$/.test(ev.name)) bump({ searches: 1, papers: ev.works || 0 });
+          if (ev.name === "judge") bump({ judged: 1, fit: ev.fit ? 1 : 0 });
+          if (ev.name === "web.read") bump({ pages: 1 });
+          if (ev.name === "source") bump({ source: ev.input.split(" (")[0] });
           if (ev.agent != null) {
             trace(ev.agent, { tool: ev.name.split(".").pop(), text, ms: ev.ms, kind: "tool" });
-            if (ev.name === "openalex.authors" && ev.active >= 10) feel(ev.agent, "surprised", "thinking", 1200);
-            else if (ev.name === "openalex.authors" && ev.active === 0) feel(ev.agent, "sad", "thinking", 2000);
+            if (/authors|researchers$/.test(ev.name) && ev.active >= 10) feel(ev.agent, "surprised", "thinking", 1200);
+            else if (/authors|researchers$/.test(ev.name) && ev.active === 0) feel(ev.agent, "sad", "thinking", 2000);
             else feel(ev.agent, "thinking", null);
           }
           break;
@@ -114,6 +127,7 @@ export default function Research({ payload, onStatus }) {
         case "finding":
           trace(ev.agent, { tool: "sent", text: `${ev.person.name} · ${ev.why || ev.person.institution || ""}`, kind: "finding" });
           setSent(s => ({ ...s, [ev.agent]: (s[ev.agent] || 0) + 1 }));
+          bump({ sent: 1 });
           feel(ev.agent, "happy", "thinking", 1400);
           fly(heads.current[ev.agent]);
           break;
@@ -121,17 +135,20 @@ export default function Research({ payload, onStatus }) {
         case "candidates": setFound(ev.people); step({ kind: "list", text: `${ev.people.length} researchers found` }); break;
         case "embed": setPhase("embedding"); step({ kind: "embed", tool: ev.model.split("/").pop(), text: `embedding ${ev.texts} texts (${ev.stage})` }); break;
         case "shortlist": setKept(new Set(ev.kept)); break;
-        case "ranked": setRanked(Object.fromEntries(ev.people.map((p, i) => [p.openalex_id, { ...p, rank: i + 1 }]))); step({ kind: "list", text: `ranked ${ev.people.length} by fit` }); break;
+        case "ranked": setRanked(r => Object.fromEntries(ev.people.map((p, i) => [p.openalex_id, { ...p, ...(r?.[p.openalex_id] || {}), rank: i + 1 }]))); step({ kind: "list", text: `ranked ${ev.people.length} by fit` }); break;
         case "pitched":
-          setRanked(r => (r && r[ev.openalex_id] ? { ...r, [ev.openalex_id]: { ...r[ev.openalex_id], pitch: ev } } : r));
+          setRanked(r => ({ ...(r || {}), [ev.openalex_id]: { ...(r?.[ev.openalex_id] || {}), pitch: ev } }));
           step({ kind: "tool", tool: "sonnet.consolidate", text: ev.who });
+          bump({ pitched: 1 });
           break;
         case "enriched":
-          setRanked(r => (r && r[ev.openalex_id] ? { ...r, [ev.openalex_id]: { ...r[ev.openalex_id], ...ev, role: ev.role || r[ev.openalex_id].role } } : r));
-          step({ kind: "tool", tool: "web.read", text: `${ev.name}${ev.role ? ` · ${ev.role}` : ""}${ev.openings ? " · hiring" : ""}` });
+          // Reads now start before the ranking exists: keep the facts keyed by person and merge at rank time.
+          setRanked(r => ({ ...(r || {}), [ev.openalex_id]: { ...(r?.[ev.openalex_id] || {}), ...ev, role: ev.role || r?.[ev.openalex_id]?.role } }));
+          step({ kind: "tool", tool: ev.via === "sonnet" ? "sonnet.read" : "desktop.read", text: `${ev.name}${ev.role ? ` · ${ev.role}` : ""}${ev.openings ? " · hiring" : ""}` });
+          bump(ev.via === "sonnet" ? { readSonnet: 1 } : { readLocal: 1 });
           if (ev.agent != null) trace(ev.agent, { tool: "read", text: `${ev.name}${ev.role ? ` · ${ev.role}` : ""}`, ms: ev.ms, kind: "tool" });
           break;
-        case "done": setPhase("done"); step({ kind: "done", text: `saved ${ev.written} · $${ev.spent_usd}` }); status.current?.("done"); break;
+        case "done": setPhase("done"); step({ kind: "done", text: `saved ${ev.written} · $${ev.spent_usd}` }); bump({ spent: ev.spent_usd, saved: ev.written }); status.current?.("done"); break;
         case "log": if (/failed|error/i.test(ev.text)) step({ kind: "log", text: ev.text.slice(0, 160) }); break;
         case "error": setPhase("error"); step({ kind: "error", text: ev.text }); status.current?.("error"); break;
         case "exit":
@@ -144,22 +161,24 @@ export default function Research({ payload, onStatus }) {
     }
     // Dev StrictMode mounts, unmounts and mounts again: the first stream is aborted here and the guard is
     // reset so the second mount opens the one that lives.
-    return () => { ctrl.abort(); started.current = false; queue.current = []; draining.current = false; };
+    return () => { ctrl.abort(); clearInterval(clock); started.current = false; queue.current = []; draining.current = false; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => { if (phase === "done" || phase === "error") setElapsed(e => e); }, [phase]);
 
-  // The right-hand list: discovery order until the embedding ranks, then the ranked twenty on top in rank
-  // order and everyone else gone. Shortlist losers dim in place before that.
+  // The right-hand list: discovery order until the embedding ranks, then the ranked finalists on top in
+  // rank order and everyone else gone. Shortlist losers dim in place before that.
   const people = useMemo(() => {
     const rows = found.map(p => ({ ...p, ...(ranked?.[p.openalex_id] || {}), out: kept ? !kept.has(p.openalex_id) : false }));
-    if (!ranked) return rows;
+    if (!ranked || !Object.values(ranked).some(p => p.rank)) return rows;
     return rows.filter(p => p.rank).sort((a, b) => a.rank - b.rank);
   }, [found, kept, ranked]);
+  const rankedCount = ranked ? Object.values(ranked).filter(p => p.rank).length : 0;
 
   const running = phase !== "done" && phase !== "error";
   const link = p => p.homepage || p.url || `https://openalex.org/${p.openalex_id}`;
   // The agents hold the stage until the ranking lands; then the results take their columns.
-  const showAgents = agents.length > 0 && !ranked;
+  const showAgents = agents.length > 0 && !rankedCount;
   const half = Math.ceil(agents.length / 2);
   const panel = a => (
     <AgentPanel key={a.agent} agent={a} lines={traces[a.agent] || []} sent={sent[a.agent] || 0} summary={summary[a.agent]}
@@ -168,46 +187,17 @@ export default function Research({ payload, onStatus }) {
   );
 
   return (<>
-    <aside className={`research research--left${showAgents ? " research--agents" : ""}`} aria-label="Research" data-phase={phase}>
+    <aside className={`research research--left${showAgents ? " research--agents" : " research--split"}`} aria-label="Research" data-phase={phase}>
       {showAgents ? agents.slice(0, half).map(panel) : (<>
-        <GlassSurface {...PANEL} className="research-glass">
-          <div className="research-steps">
-            <h3>Steps{running && <i className="research-live" aria-hidden="true" />}</h3>
-            {/* The last lines only, no scroll box: a scrolling child under the glass's backdrop filter rendered the text as a faded ghost. */}
-            <ol aria-live="polite" aria-busy={running}>
-              {steps.slice(-9).map(s => (
-                <li key={s.id} className={`step step--${s.kind}`}>
-                  {s.tool && <code>{s.tool}</code>}<span>{s.text}</span>
-                  {s.detail && <ul className="step-detail">{s.detail.map((d, j) => <li key={j}>{d}</li>)}</ul>}
-                </li>
-              ))}
-            </ol>
-          </div>
-        </GlassSurface>
-        {found.length > 0 && (
-          <GlassSurface {...PANEL} className="research-glass">
-            <div className="research-found">
-              <h3>{found.length} researchers found{kept && <small> · {kept.size} kept by the embedding</small>}</h3>
-              <ul>
-                {found.map((p, i) => (
-                  <li key={p.openalex_id} className={kept && !kept.has(p.openalex_id) ? "found found--out" : "found"} style={{ "--i": i }}>
-                    <a href={link({ ...p, ...(ranked?.[p.openalex_id] || {}) })} target="_blank" rel="noreferrer" title={(p.why || []).join("\n") || p.topics?.join(" · ")}>
-                      <img src={`/miis/${figureFor(p.openalex_id)}.png`} alt="" width={22} height={22} />
-                      <span>{p.name}</span>{p.institution && <small>{p.institution}</small>}
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </GlassSurface>
-        )}
+        <Steps steps={steps} running={running} />
+        <Stats stats={stats} elapsed={elapsed} found={found.length} ranked={rankedCount} sent={sent} agents={agents} running={running} />
       </>)}
     </aside>
     <aside className={`research research--right${showAgents ? " research--agents" : ""}`} aria-label="People" data-phase={phase}>
       {showAgents ? agents.slice(half).map(panel) : (
-        <GlassSurface {...PANEL} className="research-glass">
-          <div className="research-ranked">
-            <h3>{ranked ? "Best fit" : found.length ? "Found so far" : "People"}{phase === "reading" && <small> · reading homepages</small>}{!ranked && found.length > 0 && <small> · ranking next</small>}</h3>
+        <GlassSurface {...PANEL} className="panel research-ranked">
+          <div className="panel-body">
+            <h3>{rankedCount ? "Best fit" : found.length ? "Found so far" : "People"}{phase === "reading" && <small> · reading homepages</small>}{!rankedCount && found.length > 0 && <small> · ranking next</small>}</h3>
             {people.length > 0
               ? <People people={people} link={link} />
               : <p className="research-wait" role="status">The people it finds land here.</p>}
@@ -216,6 +206,65 @@ export default function Research({ payload, onStatus }) {
       )}
     </aside>
   </>);
+}
+
+/** The full step log, newest at the bottom, scrolling inside the top half of the left column. */
+function Steps({ steps, running }) {
+  const box = useRef(null);
+  const pinned = useRef(true);   // follow the newest line unless the reader has scrolled up to look back
+  useEffect(() => {
+    const el = box.current;
+    if (el && pinned.current) el.scrollTop = el.scrollHeight;
+  }, [steps]);
+  return (
+    <GlassSurface {...PANEL} className="panel research-steps">
+      <div className="panel-body">
+        <h3>Steps{running && <i className="research-live" aria-hidden="true" />}<small> · {steps.length}</small></h3>
+        <ol ref={box} aria-live="polite" aria-busy={running}
+          onScroll={e => { const el = e.currentTarget; pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}>
+          {steps.map(s => (
+            <li key={s.id} className={`step step--${s.kind}`}>
+              {s.tool && <code>{s.tool}</code>}<span>{s.text}</span>
+              {s.detail && <ul className="step-detail">{s.detail.map((d, j) => <li key={j}>{d}</li>)}</ul>}
+            </li>
+          ))}
+        </ol>
+      </div>
+    </GlassSurface>
+  );
+}
+
+/** The run in numbers: what it searched, judged, sent, read and wrote, and what each agent contributed. */
+function Stats({ stats, elapsed, found, ranked, sent, agents, running }) {
+  const tile = (label, value, note) => (
+    <div className="stat"><b>{value ?? "–"}</b><span>{label}</span>{note && <small>{note}</small>}</div>
+  );
+  const fitPct = stats.judged ? Math.round(100 * stats.fit / stats.judged) : null;
+  const maxSent = Math.max(1, ...Object.values(sent));
+  return (
+    <GlassSurface {...PANEL} className="panel research-stats">
+      <div className="panel-body">
+      <h3>Run{running ? <small> · {elapsed}s and counting</small> : <small> · {elapsed}s</small>}</h3>
+      <div className="stat-grid">
+        {tile("queries", stats.queries, stats.source)}
+        {tile("papers searched", stats.papers, `${stats.searches} searches`)}
+        {tile("judged", stats.judged, fitPct != null ? `${fitPct}% fit` : null)}
+        {tile("sent by agents", stats.sent, found ? `${found} after merge` : null)}
+        {tile("ranked", ranked || null, ranked ? "by the matcher model" : null)}
+        {tile("homepages read", stats.readLocal + stats.readSonnet || null, `${stats.readLocal} desktop · ${stats.readSonnet} sonnet · ${stats.pages} pages`)}
+        {tile("pitches", stats.pitched || null, "sonnet")}
+        {tile("saved", stats.saved, stats.spent != null ? `$${stats.spent.toFixed(2)}` : null)}
+      </div>
+      {agents.some(a => a.label) && (
+        <ol className="stat-agents" aria-label="Sent per agent">
+          {agents.map(a => (
+            <li key={a.agent}><span>{a.label || PERSONALITIES[a.agent % PERSONALITIES.length].name}</span><i style={{ "--w": `${100 * (sent[a.agent] || 0) / maxSent}%` }} /><b>{sent[a.agent] || 0}</b></li>
+          ))}
+        </ol>
+      )}
+      </div>
+    </GlassSurface>
+  );
 }
 
 /**
@@ -233,22 +282,22 @@ function AgentPanel({ agent, lines, sent, summary, mood, side, headRef }) {
     <div className={`agent agent--${side}`} data-mood={mood}>
       <img ref={headRef} src={`/miis/${who.id}-${mood}.png`} alt={`${who.name}, ${mood}`} width={88} height={88} className="agent-face" />
       <GlassSurface {...PANEL} className="research-glass agent-glass">
-      <div className="agent-body" data-done={!!summary}>
-        <header className="agent-head">
-          <div>
-            <strong>{agent.label || "Getting the brief…"}</strong>
-            <small>{who.name}</small>
-          </div>
-        </header>
-        <ol ref={list} className="agent-trace" aria-live="polite">
-          {lines.slice(-TRACE_LINES).map(l => (
-            <li key={l.id} className={`trace trace--${l.kind}`}>
-              <code>{l.tool}</code><span>{l.text}</span>{l.ms != null && <em>{(l.ms / 1000).toFixed(1)}s</em>}
-            </li>
-          ))}
-        </ol>
-        <p className="agent-summary">{summary || agent.query || "waiting for the main agent's plan"}</p>
-      </div>
+        <div className="agent-body" data-done={!!summary}>
+          <header className="agent-head">
+            <div>
+              <strong>{agent.label || "Getting the brief…"}</strong>
+              <small>{who.name}</small>
+            </div>
+          </header>
+          <ol ref={list} className="agent-trace" aria-live="polite">
+            {lines.slice(-TRACE_LINES).map(l => (
+              <li key={l.id} className={`trace trace--${l.kind}`}>
+                <code>{l.tool}</code><span>{l.text}</span>{l.ms != null && <em>{(l.ms / 1000).toFixed(1)}s</em>}
+              </li>
+            ))}
+          </ol>
+          <p className="agent-summary">{summary || agent.query || "waiting for the main agent's plan"}</p>
+        </div>
       </GlassSurface>
     </div>
   );
@@ -278,10 +327,14 @@ function fly(from) {
   ], { duration: 1100 + Math.random() * 300, easing: "cubic-bezier(.3,.1,.3,1)" }).onfinish = () => dot.remove();
 }
 
-/** The list with FLIP: when the order changes, each row slides from where it was to where it is now. */
+/**
+ * The list with FLIP: when the order changes, each row slides from where it was to where it is now.
+ * Rows are closed by default and show no score; a click opens the pitch and the facts for that person.
+ */
 function People({ people, link }) {
   const rows = useRef(new Map());
   const before = useRef(new Map());
+  const [open, setOpen] = useState(() => new Set());
   before.current = new Map([...rows.current].map(([id, el]) => [id, el.getBoundingClientRect().top]));
   useLayoutEffect(() => {
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -292,24 +345,35 @@ function People({ people, link }) {
       if (Math.abs(dy) > 1) el.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: 650, easing: "cubic-bezier(.2,.7,.2,1)" });
     }
   });
+  const toggle = id => setOpen(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   return (
     <ol>
-      {people.map((p, i) => (
-        <li key={p.openalex_id} ref={el => (el ? rows.current.set(p.openalex_id, el) : rows.current.delete(p.openalex_id))}
-          className={`pick${p.out ? " pick--out" : ""}${p.rank ? " pick--ranked" : ""}`} style={{ "--i": i }}>
-          <a href={link(p)} target="_blank" rel="noreferrer">
-            <b>{p.rank ?? i + 1}</b>
-            <img src={`/miis/${figureFor(p.openalex_id)}.png`} alt="" width={30} height={30} />
-            <div className="pick-who">
-              <strong>{p.name}</strong>
-              <span title={[p.role, p.institution].filter(Boolean).join(" · ")}>{[p.role, p.institution].filter(Boolean).join(" · ") || p.topics?.slice(0, 2).join(" · ")}</span>
-              {!p.pitch && p.openings && <em>{p.openings}</em>}
-            </div>
-            {p.score != null ? <code>{p.score.toFixed(2)}</code> : <code className="pick-works">{p.works ? `${p.works} papers` : ""}</code>}
-            {p.pitch && <p className="pick-pitch"><span>{p.pitch.why}</span><small>{p.pitch.way_in}</small></p>}
-          </a>
-        </li>
-      ))}
+      {people.map((p, i) => {
+        const isOpen = open.has(p.openalex_id);
+        return (
+          <li key={p.openalex_id} ref={el => (el ? rows.current.set(p.openalex_id, el) : rows.current.delete(p.openalex_id))}
+            className={`pick${p.out ? " pick--out" : ""}${p.rank ? " pick--ranked" : ""}${isOpen ? " pick--open" : ""}`} style={{ "--i": i }}>
+            <button type="button" className="pick-row" onClick={() => toggle(p.openalex_id)} aria-expanded={isOpen}>
+              <b>{p.rank ?? i + 1}</b>
+              <img src={`/miis/${figureFor(p.openalex_id)}.png`} alt="" width={30} height={30} />
+              <div className="pick-who">
+                <strong>{p.name}</strong>
+                <span title={[p.role, p.institution].filter(Boolean).join(" · ")}>{[p.role, p.institution].filter(Boolean).join(" · ") || p.topics?.slice(0, 2).join(" · ")}</span>
+              </div>
+              <i className="pick-chevron" aria-hidden="true" />
+            </button>
+            {isOpen && (
+              <div className="pick-more">
+                {p.pitch ? <p className="pick-pitch"><span>{p.pitch.who}</span><span>{p.pitch.why}</span><small>{p.pitch.way_in}</small></p>
+                  : <p className="pick-pitch"><span>{(p.why || []).join(" · ") || p.topics?.join(", ")}</span></p>}
+                {p.openings && <p className="pick-fact">{p.openings}</p>}
+                {p.upcoming_talk && p.upcoming_talk !== "none" && <p className="pick-fact">Talk: {p.upcoming_talk}</p>}
+                <a href={link(p)} target="_blank" rel="noreferrer" className="pick-link">{p.homepage ? "Homepage" : p.url?.startsWith("/") ? "Atlas profile" : "Record"} ↗</a>
+              </div>
+            )}
+          </li>
+        );
+      })}
     </ol>
   );
 }
@@ -325,5 +389,7 @@ const TOOL_TEXT = {
   "source": ev => ev.input,
   "s2.paper.search": ev => `“${ev.input}” · ${ev.works} papers · ${ev.new_authors} authors`,
   "s2.authors": ev => `${ev.input} → ${ev.active} active, ${ev.dropped} dropped`,
+  "atlas.papers.search": ev => `“${ev.input}” · ${ev.works} papers · ${ev.new_authors} authors`,
+  "atlas.researchers": ev => `${ev.input} → ${ev.active} active, ${ev.dropped} dropped`,
   "refine": ev => `rewrote the search: “${ev.input}”`,
 };

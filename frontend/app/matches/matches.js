@@ -7,7 +7,7 @@ import { Figure, figureFor } from "../figure";
 import { supabase } from "../supabase";
 import { useSession } from "../use-session";
 import { useRun } from "../runs";
-import { addProspect, armRule, clearRule, listProspects, listRules, listSignals, setStatus } from "../prospects/data";
+import { addProspect, armRule, clearRule, enrollSelf, hasSelfFace, listProspects, listRules, listSignals, setStatus, uploadGroupPhoto } from "../prospects/data";
 import { goalType, seasonSignals, verdict } from "../prospects/verdict";
 import PathMap from "../r/[authorId]/path/path-map";
 import { Evidence, hopShort } from "../r/[authorId]/path/path";
@@ -50,6 +50,7 @@ export default function Matches() {
   const [pane, setPane] = useState("reach");    // reach | when
   const [paths, setPaths] = useState([]);       // [{ rows, view }] for the picked person: the stored route first, then alternatives
   const [searching, setSearching] = useState(false);
+  const [searchTick, setSearchTick] = useState(0);  // bumped when a photo adds a hop, so the route search runs again
 
   useEffect(() => {
     if (!userId) return;
@@ -128,7 +129,7 @@ export default function Matches() {
     setSearching(true);
     findPaths(source, chosen.author_id, rows => add(rows), () => live).catch(e => console.error(e)).finally(() => live && setSearching(false));
     return () => { live = false; };
-  }, [chosen?.author_id, source]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [chosen?.author_id, source, searchTick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const view = useMemo(() => {
     if (!chosen) return null;
@@ -251,6 +252,8 @@ export default function Matches() {
                   ) : (
                     <p className="mt-quiet">No route within four steps yet. <a href={`/r/${encodeURIComponent(chosen.author_id)}/path`}>Search further</a></p>
                   )}
+                  {/* A photo can CREATE the route, so the picker is there with or without one. */}
+                  <PhotoLink userId={userId} chosen={chosen} onLinked={() => { setSearchTick(t => t + 1); listSignals(userId).then(setSignals).catch(() => {}); }} />
                 </section>
               ) : (
                 <section className="mt-band mt-prospecting" data-level={view?.level}>
@@ -356,5 +359,46 @@ function Automation({ rule, chosen, onArm, onClear }) {
       <label className="mt-auto-check"><input type="checkbox" checked={draft} onChange={e => setDraft(e.target.checked)} /> Draft my first message to {recipient}{hop ? ", asking for the introduction" : ""}</label>
       <button type="submit" className="mt-watch" disabled={busy}>{busy ? "Setting up…" : "Set it up"}</button>
     </form>
+  );
+}
+
+/**
+ * A photo the user was in with someone on this route becomes a real hop: the face service matches the faces
+ * against the gallery, writes the user -> researcher link and a `photo` edge, and the route search is run again.
+ * The user's own face is needed once first, so they are never matched as a stranger in their own photo.
+ */
+function PhotoLink({ userId, chosen, onLinked }) {
+  const [self, setSelf] = useState(null);     // null unknown | false needs a photo of them | true enrolled
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState(null);
+  useEffect(() => { let live = true; hasSelfFace(userId).then(v => live && setSelf(v)); return () => { live = false; }; }, [userId]);
+
+  async function onSelf(e) {
+    const file = e.target.files?.[0]; if (!file) return;
+    setBusy(true); setNote(null);
+    try { await enrollSelf(file); setSelf(true); setNote("Got your face. Now the photo with them."); }
+    catch (err) { setNote(`Could not use that photo: ${err.message}`); }
+    finally { setBusy(false); e.target.value = ""; }
+  }
+  async function onGroup(e) {
+    const file = e.target.files?.[0]; if (!file) return;
+    setBusy(true); setNote(null);
+    try {
+      const res = await uploadGroupPhoto(file);
+      const matched = (res.faces || []).filter(f => f.status === "matched");
+      setNote(matched.length ? `Matched ${matched.map(f => f.name || f.author_id).join(", ")}. The route now includes that photo.` : `${(res.faces || []).length} face${(res.faces || []).length === 1 ? "" : "s"} found, none matched a known researcher yet.`);
+      if (matched.length) onLinked();
+    } catch (err) { setNote(`Could not read that photo: ${err.message}`); }
+    finally { setBusy(false); e.target.value = ""; }
+  }
+
+  return (
+    <div className="mt-photo">
+      {self === false
+        ? <label className="mt-photo-pick">A photo of you first<input type="file" accept="image/png,image/jpeg" onChange={onSelf} disabled={busy} /></label>
+        : <label className="mt-photo-pick">Were you in a photo with them? Add it<input type="file" accept="image/png,image/jpeg" onChange={onGroup} disabled={busy || self === null} /></label>}
+      {busy && <span className="mt-photo-note" role="status">Reading faces…</span>}
+      {note && !busy && <span className="mt-photo-note" role="status">{note}</span>}
+    </div>
   );
 }
