@@ -30,8 +30,9 @@ const BROWSE = {
     row: p => ({ key: p.paper_id, main: p.title, sub: [p.year, p.venue].filter(Boolean).join(" · "), href: `/p/${p.paper_id}` }) },
   connections: { title: "All connections", page: from => supabase.from("researcher_edges").select("a,b,a_name,b_name,b_institution,joint_papers").order("a").order("probability", { ascending: false }).range(from, from + PAGE - 1).abortSignal(AbortSignal.timeout(10_000)).then(fail),
     row: e => ({ key: `${e.a}-${e.b}`, main: `${e.a_name || e.a} — ${e.b_name || e.b}`, sub: [e.b_institution, e.joint_papers && `${e.joint_papers} joint papers`].filter(Boolean).join(" · "), pick: e.a }) },
-  institutions: { title: "All institutions", page: from => supabase.from("institutions").select("id,name,city,country").order("name").range(from, from + PAGE - 1).abortSignal(AbortSignal.timeout(10_000)).then(fail),
-    row: i => ({ key: i.id, main: i.name, sub: [i.city, i.country].filter(Boolean).join(", ") }) },
+  // institution_counts, NOT the institutions table: that holds only the ~580 with coordinates, this is every institution the cell counts.
+  institutions: { title: "All institutions", page: from => supabase.from("institution_counts").select("id,name,city,country,researchers").order("researchers", { ascending: false }).order("name").range(from, from + PAGE - 1).abortSignal(AbortSignal.timeout(10_000)).then(fail),
+    row: i => ({ key: i.id, main: i.name, sub: [[i.city, i.country].filter(Boolean).join(", "), `${i.researchers.toLocaleString("en-US")} researcher${i.researchers === 1 ? "" : "s"}`].filter(Boolean).join(" · ") }) },
 };
 
 export default function Graph() {
@@ -107,8 +108,8 @@ export default function Graph() {
   );
 }
 
-const fmt = n => (n == null ? "–" : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 10_000 ? `${Math.round(n / 1000)}k` : n.toLocaleString("en-US"));
-/** Live totals from the atlas. Papers and connections are the planner's estimates, refreshed as the crawler loads.
+const fmt = n => (n == null ? "–" : n.toLocaleString("en-US"));
+/** Exact totals from the atlas; papers and connections are the ten-minute pg_cron count (atlas_counts), the rest live.
  *  Each cell opens the full list behind it (BROWSE). */
 function Stats({ stats, onBrowse }) {
   if (stats === false) return null;
@@ -116,7 +117,7 @@ function Stats({ stats, onBrowse }) {
   return (
     <dl className="graph-stats" aria-label="Atlas totals" aria-busy={!stats}>
       {cells.map(([label, key]) => { const n = stats?.[key]; return (
-        <div key={key}><button type="button" onClick={() => onBrowse(key)} title={`See all ${label.toLowerCase()}`}><dt>{label}</dt><dd title={n?.toLocaleString("en-US")}>{fmt(n)}</dd></button></div>
+        <div key={key}><button type="button" onClick={() => onBrowse(key)} title={`See all ${label.toLowerCase()}`}><dt>{label}</dt><dd>{fmt(n)}</dd></button></div>
       ); })}
     </dl>
   );

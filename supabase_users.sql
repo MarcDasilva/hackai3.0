@@ -848,3 +848,54 @@ where not hidden and (
                 and ((e.a = r.author_id and exists (select 1 from researchers x where x.author_id = e.b))
                   or (e.b = r.author_id and exists (select 1 from researchers x where x.author_id = e.a))))
   or r.author_id in ('A5018644467', 'A5028520471', 'A5064455832', 'A5087855423'));
+
+-- 2026-12-06: exact totals on /graph. count(*) over papers (4 s) and researcher_edges (6 s) can NEVER finish inside
+-- the anon role's 3 s statement timeout, so pg_cron counts both every ten minutes into atlas_counts and atlas_stats
+-- reads the stored number — the planner estimate stands in only until the first job has run. The strip's
+-- "Institutions" count is distinct institution_id over visible researchers; institution_counts is the SAME set
+-- as a list, so the cell and the list it opens agree (the institutions table holds only the ~580 with coordinates).
+create table if not exists atlas_counts (
+  name       text primary key,
+  n          bigint not null,
+  counted_at timestamptz not null default now()
+);
+create or replace function refresh_atlas_counts()
+returns void
+language sql security definer
+set search_path = public
+set statement_timeout = '280s'
+as $$
+  insert into atlas_counts (name, n, counted_at)
+  values ('papers',      (select count(*) from papers),           now()),
+         ('connections', (select count(*) from researcher_edges), now())
+  on conflict (name) do update set n = excluded.n, counted_at = excluded.counted_at;
+$$;
+revoke execute on function refresh_atlas_counts() from public, anon, authenticated;
+create extension if not exists pg_cron;
+select cron.schedule('atlas-counts', '*/10 * * * *', $$select refresh_atlas_counts()$$);
+
+create or replace function atlas_stats()
+returns json
+language sql stable security definer
+set search_path = public
+as $$
+  select json_build_object(
+    'researchers', (select count(*) from researchers where not hidden),   -- security definer skips RLS
+    'papers', coalesce((select n from atlas_counts where name = 'papers'),
+                       (select reltuples::bigint from pg_class where relname = 'papers')),
+    'connections', coalesce((select n from atlas_counts where name = 'connections'),   -- researcher_edges, NOT path_edges
+                            (select reltuples::bigint from pg_class where relname = 'researcher_edges')),
+    'counted_at', (select min(counted_at) from atlas_counts),
+    'institutions', (select count(distinct institution_id) from researchers where institution_id is not null and not hidden),
+    'pinned', (select count(*) from institutions),
+    'members', (select count(*) from profiles),
+    'paths_saved', (select count(*) from saved where kind = 'path')
+  );
+$$;
+
+create or replace view institution_counts with (security_invoker = true) as
+  select r.institution_id as id, max(r.institution) as name, i.city, i.country, count(*)::int as researchers
+  from researchers r left join institutions i on i.id = r.institution_id
+  where r.institution_id is not null and not r.hidden
+  group by r.institution_id, i.city, i.country;
+grant select on institution_counts to anon, authenticated;

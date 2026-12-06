@@ -13,6 +13,10 @@ const STEPS_KEPT = 240;
 // agents stage is a flicker. Events queue and play at a readable cadence (ms after each kind), so the
 // page runs a few seconds behind the machine and the dots, judgments and hand-off can be watched.
 const PACE = { tool: 80, finding: 260, agent_done: 250, candidates: 400, embed: 700, shortlist: 900, ranked: 1200, enriched: 300, pitched: 600, node: 120, queries: 300, agents: 200, user: 0 };
+// The pace is for a trickle. The judge now scores a whole batch at once, so a run arrives as bursts of a hundred
+// events; paced one by one they played for a minute after the machine had finished and the agents looked stalled.
+// Once the page falls this far behind, events show as they come until it has caught up.
+const LAG_MAX = 1500;
 
 /**
  * The research run, live. POSTs the user to /api/research and reads the event stream back; the
@@ -95,6 +99,7 @@ export default function Research({ payload, onStatus }) {
     })();
     const instant = matchMedia("(prefers-reduced-motion: reduce)").matches;
     function enqueue(ev) {
+      ev.at = Date.now();
       queue.current.push(ev);
       if (!draining.current) drain();
     }
@@ -103,7 +108,7 @@ export default function Research({ payload, onStatus }) {
       if (!ev) { draining.current = false; return; }
       draining.current = true;
       handle(ev);
-      setTimeout(drain, instant ? 0 : (PACE[ev.type] ?? 0));
+      setTimeout(drain, instant || Date.now() - ev.at > LAG_MAX ? 0 : (PACE[ev.type] ?? 0));
     }
     function handle(ev) {
       switch (ev.type) {
