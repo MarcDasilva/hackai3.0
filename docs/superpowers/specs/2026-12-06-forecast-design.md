@@ -103,3 +103,28 @@ fired ten watches on papers that were not new.
   rolling twelve-month window on both sides; not done.
 - AUC 0.70 to 0.74 is a useful ranking, not a prediction of an individual. The
   page says "typical" next to every number for that reason.
+
+## Shown on the page, and in person (added 2026-12-06, later)
+
+The forecast block on `/matches` ("When to approach") and on `/prospects`
+cards leads with the number, what it is the chance of, the typical rate and
+the lift, over a bar with the base-rate tick. "How this is calculated" opens
+a card with every parameter: its value this year, the weight the model
+learned, and its contribution to the log-odds as a bar, then the intercept,
+the log-odds and the resulting probability, with the model's provenance (rows,
+years, AUC, top decile) and what it cannot see. The pipeline stores all terms
+on `prospects.forecast` for that card.
+
+`pipeline/irl.py` adds an in-person layer per prospect, stored on
+`prospects.irl` and shown as "Meet in person":
+
+| kind | source |
+|---|---|
+| talk | a dated talk or seminar the scraped signals found |
+| conference | the two meetings they publish at most in the last two years, each venue's next edition looked up once through the web plugin and cached for everyone in `venue_events`, dated only when the organisers have announced it |
+| your event | an `attending` row of the user's that overlaps a talk or a shared venue |
+| your city | their institution is in the user's city |
+
+A journal is not a meeting: a venue counts only when its name reads like one.
+When a dated meeting falls within four months and no posting exists, the action
+line becomes "Meet them at X", with the usual advice to write two weeks ahead.

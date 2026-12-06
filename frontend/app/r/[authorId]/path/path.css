@@ -97,14 +97,19 @@
 .map-stub b { color: var(--muted); }
 .map-hop { position: absolute; display: grid; justify-items: center; will-change: left, top; }
 .map-hop .chain-label { position: static; font-size: 12px; }
-.map-hop .chain-evidence { top: calc(100% + 8px); width: 250px; }
-.map-hop:hover .chain-evidence, .map-hop:focus-within .chain-evidence { opacity: 1; pointer-events: auto; }
+/* The card starts where the label ends (no gap to fall through on the way down) and lingers a moment after the
+   pointer leaves, so a link in it can be reached; a click on the label pins it open. */
+.map-hop .chain-evidence { top: 100%; width: 250px; padding-top: 14px; transition: opacity .18s ease .4s; }
+.map-hop .chain-label { cursor: pointer; padding: 6px 8px; margin: -6px -8px; }
+.map-hop:hover .chain-evidence, .map-hop:focus-within .chain-evidence, .map-hop[data-pinned] .chain-evidence { opacity: 1; pointer-events: auto; transition-delay: 0s; }
+.map-hop[data-pinned] .chain-label { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 /* Alternatives share the map in grey; hovering an alternative's hop still opens its evidence. */
 .map-name.map-alt b, .map-name.map-alt small, .map-hop.map-alt .chain-label { color: #a2a69c; }
 .map-hop.map-alt .chain-label { font-size: 11px; opacity: .8; }
 .map-name.map-alt:hover b, .map-name.map-alt.is-hot b, .map-name.map-alt:focus-visible b { color: var(--ink); }
 /* An open evidence card sits above the names and the other labels. */
-.map-hop:hover, .map-hop:focus-within { z-index: 4; }
+.map-hop:hover, .map-hop:focus-within, .map-hop[data-pinned] { z-index: 4; }
+.map-hop.map-alt .chain-label:hover { color: var(--ink); }
 
 /* The ONE motion moment: the timeline draws left to right as it appears, and replays on tab change. */
 @media (prefers-reduced-motion: no-preference) {
@@ -149,3 +154,6 @@
 }
 
 .chain-inferred { border-bottom: 1px dotted var(--muted); cursor: help; }
+
+/* Zoomed far out (path-map.js sets data-far): the alternatives' hop labels go, the lines stay. */
+.map-wrap[data-far] .map-hop.map-alt { opacity: 0; pointer-events: none; }

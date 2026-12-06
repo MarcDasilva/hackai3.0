@@ -61,11 +61,15 @@ export default function Research({ payload, onStatus }) {
     const step = s => setSteps(list => [...list.slice(-(STEPS_KEPT - 1)), { id: ++seq.current, ...s }]);
     const trace = (agent, line) => setTraces(t => ({ ...t, [agent]: [...(t[agent] || []).slice(-(TRACE_LINES * 3)), { id: ++seq.current, ...line }] }));
     const bump = patch => setStats(s => ({ ...s, ...Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, typeof v === "number" ? (s[k] || 0) + v : v])) }));
-    // A passing feeling (happy at a find, surprised at a rich batch) and the mood it settles back into.
+    // Three feelings only (Marc, 2026-12-06): thinking while a tool runs, happy at a find, idle when nothing has
+    // happened for a moment; never scared or sad. A passing feeling holds, then settles back; a settled "thinking"
+    // drifts to idle after a quiet spell, so the heads keep moving between events.
     const feel = (agent, m, back = "thinking", hold = 1500) => {
       setMood(x => ({ ...x, [agent]: m }));
       clearTimeout(moodTimers.current[agent]);
-      if (back) moodTimers.current[agent] = setTimeout(() => setMood(x => (x[agent] === m ? { ...x, [agent]: back } : x)), hold);
+      const rest = () => { moodTimers.current[agent] = setTimeout(() => setMood(x => (x[agent] === "thinking" ? { ...x, [agent]: "idle" } : x)), 2600 + Math.random() * 1400); };
+      if (back) moodTimers.current[agent] = setTimeout(() => { setMood(x => (x[agent] === m ? { ...x, [agent]: back } : x)); if (back === "thinking") rest(); }, hold);
+      else if (m === "thinking") rest();
     };
     (async () => {
       try {
@@ -118,8 +122,7 @@ export default function Research({ payload, onStatus }) {
           if (ev.name === "source") bump({ source: ev.input.split(" (")[0] });
           if (ev.agent != null) {
             trace(ev.agent, { tool: ev.name.split(".").pop(), text, ms: ev.ms, kind: "tool" });
-            if (/authors|researchers$/.test(ev.name) && ev.active >= 10) feel(ev.agent, "surprised", "thinking", 1200);
-            else if (/authors|researchers$/.test(ev.name) && ev.active === 0) feel(ev.agent, "sad", "thinking", 2000);
+            if (ev.name === "judge" && ev.fit) feel(ev.agent, "happy", "thinking", 700);   // a fit: a quick smile, back to work
             else feel(ev.agent, "thinking", null);
           }
           break;
@@ -131,7 +134,7 @@ export default function Research({ payload, onStatus }) {
           feel(ev.agent, "happy", "thinking", 1400);
           fly(heads.current[ev.agent]);
           break;
-        case "agent_done": setSummary(s => ({ ...s, [ev.agent]: ev.summary })); feel(ev.agent, ev.sent ? "happy" : "sad", "idle", 1800); break;
+        case "agent_done": setSummary(s => ({ ...s, [ev.agent]: ev.summary })); feel(ev.agent, ev.sent ? "happy" : "idle", "idle", 2200); break;
         case "candidates": setFound(ev.people); step({ kind: "list", text: `${ev.people.length} researchers found` }); break;
         case "embed": setPhase("embedding"); step({ kind: "embed", tool: ev.model.split("/").pop(), text: `embedding ${ev.texts} texts (${ev.stage})` }); break;
         case "shortlist": setKept(new Set(ev.kept)); break;
@@ -270,7 +273,7 @@ function Stats({ stats, elapsed, found, ranked, sent, agents, running }) {
 /**
  * One researcher agent: its corner of the field, what it has sent, its last tool calls. The figure's head
  * stands OUTSIDE the glass on the edge facing the user's figure, and changes face with the work:
- * thinking while it searches, happy at a find, surprised at a rich batch, sad when a lookup comes back
+ * thinking while it searches, happy at a find, idle in a quiet spell; never surprised or sad
  * empty, idle once done. The heads are pre-rendered stills of the same 3D figure in each AvatarStage
  * state (public/miis/<id>-<state>.png); ten live stages would be ten WebGL contexts.
  */
@@ -280,7 +283,7 @@ function AgentPanel({ agent, lines, sent, summary, mood, side, headRef }) {
   useEffect(() => { const el = list.current; if (el) el.scrollTop = el.scrollHeight; }, [lines]);
   return (
     <div className={`agent agent--${side}`} data-mood={mood}>
-      <img ref={headRef} src={`/miis/${who.id}-${mood}.png`} alt={`${who.name}, ${mood}`} width={88} height={88} className="agent-face" />
+      <img key={mood} ref={headRef} src={`/miis/${who.id}-${mood}.png`} alt={`${who.name}, ${mood}`} width={88} height={88} className="agent-face" />
       <GlassSurface {...PANEL} className="research-glass agent-glass">
         <div className="agent-body" data-done={!!summary}>
           <header className="agent-head">

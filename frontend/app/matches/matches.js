@@ -2,12 +2,13 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { createPortal } from "react-dom";
 import AvatarStage from "../avatar-stage";
 import { Figure, figureFor } from "../figure";
 import { supabase } from "../supabase";
 import { useSession } from "../use-session";
 import { useRun } from "../runs";
-import { Action, Forecast } from "../prospects/prospects";
+import { Action, CalcModal, Forecast, Meet, Seen, Sheet } from "../prospects/prospects";
 import { addProspect, armRule, clearRule, enrollSelf, hasSelfFace, listProspects, listRules, listSignals, setStatus, uploadGroupPhoto } from "../prospects/data";
 import { goalType, seasonSignals, verdict } from "../prospects/verdict";
 import PathMap from "../r/[authorId]/path/path-map";
@@ -20,8 +21,6 @@ const TOP = 10;   // the pipeline's TARGET (graph.py): the ten best fits, two ro
 const STATUSES = ["watching", "approached", "replied", "meeting", "closed"];
 const LEVEL_WORD = { now: "Approach now", soon: "Approach soon", wait: "Not yet", hold: "Hold off" };
 const PANES = [["reach", "How you reach them"], ["when", "When to approach"]];
-const TRIGGERS = [["approach_now", "the verdict turns to approach now"], ["opening", "an opening is posted"], ["talk", "a talk is coming up"], ["new_paper", "a new paper comes out"], ["date", "a date I pick"]];
-const TRIGGER_PAST = { approach_now: "the verdict turned to approach now", opening: "an opening was posted", talk: "a talk is coming up", new_paper: "a new paper came out", date: "the date you chose arrived" };
 const fail = ({ data, error }) => { if (error) throw new Error(error.message); return data ?? []; };
 const pathKey = rows => rows.map(r => r.author_id).join(">");
 const chance = hops => { const pct = hops.reduce((p, h) => p * h.probability, 1) * 100; return pct < 1 ? "under 1%" : `${Math.round(pct)}%`; };
@@ -49,6 +48,8 @@ export default function Matches() {
   const [picked, setPicked] = useState(null);   // author_id
   const [alive, setAlive] = useState(false);    // the picked still has landed; the 3D figure takes over
   const [pane, setPane] = useState("reach");    // reach | when
+  const [sel, setSel] = useState(0);            // which found path is drawn in ink; the toggle changes it
+  const [expanded, setExpanded] = useState(false);   // the map opened large in a modal
   const [paths, setPaths] = useState([]);       // [{ rows, view }] for the picked person: the stored route first, then alternatives
   const [searching, setSearching] = useState(false);
   const [searchTick, setSearchTick] = useState(0);  // bumped when a photo adds a hop, so the route search runs again
@@ -131,7 +132,7 @@ export default function Matches() {
   const anchorWord = source && knownIds.has(source) ? "you know" : "via";
   // The route connect.py stored draws at once; the live search then adds alternatives in grey, as the path page does.
   useEffect(() => {
-    setPaths([]); setPane("reach");
+    setPaths([]); setPane("reach"); setSel(0); setExpanded(false);
     if (!chosen || !chosen.routed || !source || source === chosen.author_id) return;   // off the map until connect.py links them: nothing to search
     let live = true;
     const seen = new Set();
@@ -226,6 +227,12 @@ export default function Matches() {
         </>
       ) : (
         <div className="mt-stage">
+          {expanded && views.length > 0 && (
+            <PathModal title={`How you reach ${chosen.name}`} onClose={() => setExpanded(false)}>
+              <PathBar views={views} sel={Math.min(sel, views.length - 1)} onSel={setSel} searching={searching} />
+              <PathMap views={views} sel={Math.min(sel, views.length - 1)} profile={profile} anchored={anchored} anchorWord={anchorWord} short={hopShort} Evidence={Evidence} spacious onSelect={setSel} />
+            </PathModal>
+          )}
           {/* Left third: the user's figure over the other nine. */}
           <aside className="mt-left">
             {agent}
@@ -233,6 +240,7 @@ export default function Matches() {
           </aside>
 
           {/* Right: the picked figure beside who they are, then the path and the verdict side by side. */}
+          {/* Right: the picked figure beside who they are, then the two panes full width beneath, filling the height. */}
           <div className="mt-right">
             <ol className="mt-top" aria-label="Picked match">
               {slot(chosen, 0)}
@@ -242,7 +250,6 @@ export default function Matches() {
                   <p className="mt-sub">{[chosen.profile?.role, chosen.profile?.institution].filter(Boolean).join(" · ")}</p>
                   <ul className="mt-facts">
                     {(best || chosen.path) && <li>Degrees of separation<strong>{best ? best.nodes.length - 1 : chosen.path.length - 1}</strong></li>}
-                    {(best || chosen.path_p != null) && <li>Chance<strong>{best ? chance(best.hops) : pct(Number(chosen.path_p))}</strong></li>}
                     <li data-level={view.level}>When<strong>{LEVEL_WORD[view.level]}</strong></li>
                   </ul>
                   <p className="mt-summary">{chosen.profile?.summary || `${chosen.name}, ${chosen.profile?.institution || "institution unknown"}.`}</p>
@@ -251,7 +258,6 @@ export default function Matches() {
                 </header>
               </li>
             </ol>
-
             <div className="mt-toggle" role="tablist" aria-label="About this match">
               {PANES.map(([id, label]) => (
                 <button key={id} type="button" role="tab" id={`mt-tab-${id}`} aria-selected={pane === id} aria-controls="mt-pane" onClick={() => setPane(id)}>{label}</button>
@@ -263,13 +269,9 @@ export default function Matches() {
                 <section className="mt-band mt-reach">
                   {paths.some(p => p?.view) ? (
                     <>
-                      <PathMap views={views} sel={0} profile={profile} anchored={anchored} anchorWord={anchorWord} short={hopShort} Evidence={Evidence} />
-                      <p className="mt-chance">
-                        Overall chance <strong>{chance(best.hops)}</strong>
-                        {views.length > 1 && <> · {views.length - 1} alternative{views.length === 2 ? "" : "s"} in grey</>}
-                        {searching && <> · looking for more…</>}
-                        {" · "}<a href={`/r/${encodeURIComponent(chosen.author_id)}/path`}>Open the full path</a>
-                      </p>
+                      <PathBar views={views} sel={Math.min(sel, views.length - 1)} onSel={setSel} searching={searching} onExpand={() => setExpanded(true)} />
+                      {/* The inline map yields to the expanded one: two WebGL maps of the same route, and its labels bled past the backdrop. */}
+                      {!expanded && <PathMap views={views} sel={Math.min(sel, views.length - 1)} profile={profile} anchored={anchored} anchorWord={anchorWord} short={hopShort} Evidence={Evidence} onSelect={setSel} />}
                     </>
                   ) : !chosen.routed ? (
                     <p className="mt-quiet" role="status">Connecting them to your network and finding a route…</p>
@@ -278,37 +280,17 @@ export default function Matches() {
                   ) : (
                     <p className="mt-quiet">No route within four steps yet. <a href={`/r/${encodeURIComponent(chosen.author_id)}/path`}>Search further</a></p>
                   )}
-                  {/* A photo can CREATE the route, so the picker is there with or without one. */}
-                  <PhotoLink userId={userId} chosen={chosen} onLinked={() => { setSearchTick(t => t + 1); listSignals(userId).then(setSignals).catch(() => {}); }} />
                 </section>
               ) : (
                 <section className="mt-band mt-prospecting" data-level={view?.level}>
                   <p className="mt-verdict">{LEVEL_WORD[view.level]}</p>
                   {prospect?.forecast && <Forecast f={prospect.forecast} className="mt-forecast" />}
-                  {prospect?.action && <Action a={prospect.action} className="mt-action" />}
-                  {view.reasons.length ? (
-                    <ul className="mt-reasons">
-                      {view.reasons.map(s => (
-                        <li key={s.kind + s.key} data-neg={s.value < 0 ? "" : undefined}>
-                          {s.source_url ? <a href={s.source_url} target="_blank" rel="noreferrer">{s.title}</a> : s.title}
-                          {s.inferred && <em> · inferred</em>}
-                        </li>
-                      ))}
-                    </ul>
-                  ) : <p className="mt-quiet">Nothing has moved for them yet. Watching them is how you hear first.</p>}
-                  <div className="mt-actions">
-                    {prospect ? (
-                      <>
-                        <label className="mt-status">Watching since {new Date(prospect.added_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })} ·
-                          <select value={prospect.status} onChange={e => changeStatus(e.target.value)}>{STATUSES.map(s => <option key={s} value={s}>{s}</option>)}</select>
-                        </label>
-                        <a className="mt-link" href="/prospects">All prospects</a>
-                      </>
-                    ) : (
-                      <button type="button" className="mt-watch" onClick={watch}>Watch {first(chosen.name)} for the right moment</button>
-                    )}
-                  </div>
-                  <Automation rule={rule} chosen={chosen} onArm={arm} onClear={disarm} />
+                  {prospect ? (
+                    <Watch rule={rule} chosen={chosen} prospect={prospect} profile={profile} signals={signals.filter(s => s.author_id === chosen.author_id)}
+                      onArm={arm} onClear={disarm} />
+                  ) : (
+                    <div className="mt-actions"><button type="button" className="mt-watch" onClick={watch}>Watch {first(chosen.name)} for the right moment</button></div>
+                  )}
                 </section>
               )}
             </article>
@@ -324,69 +306,102 @@ export default function Matches() {
 }
 
 /**
- * The automation under the verdict: what to wait for, and whether to draft the first message when it comes.
- * Armed rules are checked by prospect.py after every signal refresh; a fired one shows why and the draft.
+ * Design D: the automation is ONE sentence whose phrases are selects, then three gauges. "Tell me when the odds pass
+ * 18%, when they're speaking anywhere, or when they publish in my corner, and draft the note to Maud Gorbet." Setting
+ * it writes approach_rules.triggers; prospect.py's fires_sentence checks it after every refresh. A fired watch shows
+ * why and the drafted note. The gauges open the detail they summarise: the places to meet, the recent signals.
  */
-function Automation({ rule, chosen, onArm, onClear }) {
-  const [trigger, setTrigger] = useState("approach_now");
-  const [onDate, setOnDate] = useState("");
-  const [draft, setDraft] = useState(true);
+function Watch({ rule, chosen, prospect, profile, signals, onArm, onClear }) {
+  const f = prospect.forecast, base = f ? f.base_rate : 0.1;
+  const hop = chosen.path && chosen.path.length > 1 ? chosen.path[0] : null;   // the person to ask: the route's first hop (you know them, or the anchor)
+  const t0 = rule?.triggers;
+  const now = f?.p || base;
+  const ladder = [[2, base * 2, "2× typical"], [3, base * 3, "3× typical"], [5, base * 5, "5× typical"]].filter(([, p]) => p > now + 0.02).slice(0, 2);
+  const oddsOpts = [...ladder.map(([k, p, why]) => [k, `the odds pass ${Math.round(p * 100)}% (${why})`]), [0, `the odds rise 15 points (to ${Math.round(Math.min(99, (now + 0.15) * 100))}%)`], [-1, "the odds do whatever"]];
+  const [odds, setOdds] = useState(t0 ? (t0.odds ? (t0.odds.k ?? 0) : -1) : (ladder[0]?.[0] ?? 0));
+  const [travel, setTravel] = useState(t0 ? (t0.travel ? t0.travel.where : "never") : "anywhere");
+  const [interest, setInterest] = useState(t0 ? (t0.interest ? t0.interest.kind : "never") : "corner");
+  const [draft, setDraft] = useState(t0 ? (t0.draft ? (t0.hop ? "hop" : "them") : "none") : (hop ? "hop" : "them"));
   const [busy, setBusy] = useState(false);
+  const [more, setMore] = useState(null);   // "meet" | "seen" | null
   const [copied, setCopied] = useState(false);
-  const hop = chosen.path && chosen.path.length > 2 ? chosen.path[1] : null;
-  const recipient = hop ? hop.name : chosen.name;
+  const today = new Date();
+  const days = iso => Math.round((new Date(iso + "T00:00:00") - today) / 864e5);
+  const dated = (prospect.irl || []).filter(o => o.when && days(o.when) >= 0).sort((a, b) => a.when.localeCompare(b.when));
+  const next = dated[0] || null;
+  const seen = signals.filter(s => s.happened_on).sort((a, b) => b.happened_on.localeCompare(a.happened_on));
+  const last = seen[0] || null;
+  const city = profile?.city ? ` (${profile.city})` : "";
 
-  async function submit(e) {
-    e.preventDefault();
+  async function set() {
     if (busy) return;
     setBusy(true);
-    try { await onArm({ trigger, on_date: trigger === "date" ? onDate : null, draft }); } finally { setBusy(false); }
+    const p = odds > 0 ? base * odds : odds === 0 ? Math.min(0.99, now + 0.15) : null;
+    const triggers = {
+      // armed: today's odds, so "pass X%" means crossing X% from below after today, never firing on where they already stand
+      odds: odds >= 0 ? { k: odds, p: Math.round(p * 1000) / 1000, armed: Math.round(now * 1000) / 1000 } : null,
+      travel: travel === "never" ? null : { where: travel },
+      interest: interest === "never" ? null : { kind: interest },
+      draft: draft !== "none", hop: draft === "hop" && hop ? hop.author_id : null,
+    };
+    try { await onArm({ trigger: "forecast", on_date: null, draft: triggers.draft, triggers }); } finally { setBusy(false); }
   }
   async function copy() {
     await navigator.clipboard.writeText(`${rule.draft_subject}\n\n${rule.draft_body}`).catch(() => {});
     setCopied(true); setTimeout(() => setCopied(false), 1500);
   }
-
-  if (rule?.fired_at) {
-    return (
-      <div className="mt-auto mt-auto--fired">
-        <h3>It is time</h3>
-        <p className="mt-auto-why">{rule.fired_reason} <small>· {new Date(rule.fired_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</small></p>
-        {rule.draft_body ? (
-          <div className="mt-draft">
-            <p className="mt-draft-to">To {recipient}</p>
-            <p className="mt-draft-subject">{rule.draft_subject}</p>
-            <p className="mt-draft-body">{rule.draft_body}</p>
-            <div className="mt-actions">
-              <button type="button" className="mt-watch" onClick={copy}>{copied ? "Copied" : "Copy the message"}</button>
-              <button type="button" className="mt-text-btn" onClick={onClear}>Clear</button>
-            </div>
-          </div>
-        ) : <button type="button" className="mt-text-btn" onClick={onClear}>Clear</button>}
-      </div>
-    );
-  }
-  if (rule) {
-    return (
-      <div className="mt-auto">
-        <h3>Automation armed</h3>
-        <p>Prospect checks after every signal run. When {TRIGGER_PAST[rule.trigger]}{rule.trigger === "date" && rule.on_date ? ` (${rule.on_date})` : ""}, it will tell you here{rule.draft ? ` and draft your note to ${recipient}` : ""}.</p>
-        <button type="button" className="mt-text-btn" onClick={onClear}>Remove</button>
-      </div>
-    );
-  }
+  const Phrase = ({ value, onChange, options, label }) => (
+    <span className="mt-phrase"><select aria-label={label} value={value} onChange={e => onChange(isNaN(Number(e.target.value)) || e.target.value === "" ? e.target.value : Number(e.target.value))}>
+      {options.map(([v, text]) => <option key={String(v)} value={v}>{text}</option>)}
+    </select></span>
+  );
   return (
-    <form className="mt-auto" onSubmit={submit}>
-      <h3>Automate it</h3>
-      <div className="mt-auto-row">
-        <label>Tell me when
-          <select value={trigger} onChange={e => setTrigger(e.target.value)}>{TRIGGERS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
-        </label>
-        {trigger === "date" && <label>Date<input type="date" required value={onDate} onChange={e => setOnDate(e.target.value)} /></label>}
+    <div className="mt-watchbox">
+      <p className="mt-watch-sentence">
+        Tell me when <Phrase label="Odds" value={odds} onChange={setOdds} options={oddsOpts} />, when{" "}
+        <Phrase label="Travel" value={travel} onChange={setTravel} options={[["anywhere", "they're speaking anywhere"], ["city", `they're speaking in my city${city}`], ["never", "they travel, I don't mind"]]} />, or when{" "}
+        <Phrase label="Interest" value={interest} onChange={setInterest} options={[["corner", "they publish in my corner"], ["any", "they publish anything"], ["cites", "they cite me"], ["never", "they publish, I don't mind"]]} />, and{" "}
+        <Phrase label="Draft" value={draft} onChange={setDraft} options={[...(hop ? [["hop", `draft the note to ${hop.name}`]] : []), ["them", `draft the note to ${first(chosen.name)}`], ["none", "just tell me"]]} />.
+      </p>
+      <div className="mt-watch-actions">
+        <button type="button" className="mt-watch-set" disabled={busy} onClick={set}>{busy ? "Setting…" : rule?.triggers ? "Update the watch" : "Set the watch"}</button>
+        {rule ? <button type="button" className="mt-watch-off" onClick={onClear}>Cancel the watch</button> : null}
       </div>
-      <label className="mt-auto-check"><input type="checkbox" checked={draft} onChange={e => setDraft(e.target.checked)} /> Draft my first message to {recipient}{hop ? ", asking for the introduction" : ""}</label>
-      <button type="submit" className="mt-watch" disabled={busy}>{busy ? "Setting up…" : "Set it up"}</button>
-    </form>
+      {rule?.fired_at && (
+        <div className="mt-fired">
+          <p><strong>{rule.fired_reason}</strong> <small>· {new Date(rule.fired_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</small></p>
+          {rule.draft_body && (
+            <div className="mt-draft">
+              <p className="mt-draft-subject">{rule.draft_subject}</p>
+              <p className="mt-draft-body">{rule.draft_body}</p>
+              <button type="button" className="mt-watch-off" onClick={copy}>{copied ? "Copied" : "Copy the message"}</button>
+            </div>
+          )}
+        </div>
+      )}
+      <div className="mt-gauges">
+        <button type="button" className="mt-gauge" data-hot={f && f.lift >= 1.5 ? "" : undefined} onClick={() => setMore("forecast")} disabled={!f}>
+          <h5>Forecast</h5><b>{f ? `${Math.round(f.p * 100)}%` : "–"}</b>
+        </button>
+        <button type="button" className="mt-gauge" data-hot={next && days(next.when) <= 60 ? "" : undefined} onClick={() => setMore("meet")} disabled={!prospect.irl?.length}>
+          <h5>Meet</h5><b>{next ? `${days(next.when)} d` : "–"}</b>
+        </button>
+        <button type="button" className="mt-gauge" onClick={() => setMore("seen")} disabled={!seen.length}>
+          <h5>Seen</h5><b>{last ? `${-days(last.happened_on.slice(0, 10))} d` : "–"}</b>
+        </button>
+      </div>
+      {more === "forecast" && f && <CalcModal f={f} onClose={() => setMore(null)} />}
+      {more === "meet" && (
+        <Sheet title={`Where to meet ${first(chosen.name)}`} onClose={() => setMore(null)}>
+          <Meet irl={prospect.irl} className="mt-meet mt-meet--sheet" />
+        </Sheet>
+      )}
+      {more === "seen" && (
+        <Sheet title={`Recent from ${first(chosen.name)}`} onClose={() => setMore(null)}>
+          <Seen signals={seen.slice(0, 12)} />
+        </Sheet>
+      )}
+    </div>
   );
 }
 
@@ -395,6 +410,47 @@ function Automation({ rule, chosen, onArm, onClear }) {
  * against the gallery, writes the user -> researcher link and a `photo` edge, and the route search is run again.
  * The user's own face is needed once first, so they are never matched as a stranger in their own photo.
  */
+/**
+ * Which route is drawn in ink: one pill per path found, ordered as the map found them, named by their length and
+ * their first person after you. The same bar sits over the inline map and over the large one.
+ */
+function PathBar({ views, sel, onSel, searching, onExpand }) {
+  return (
+    <div className="mt-pathbar">
+      <div role="tablist" aria-label="Routes found">
+        {views.map((v, i) => (
+          <button key={i} type="button" role="tab" aria-selected={i === sel} onClick={() => onSel(i)}>
+            <b>{v.hops.length} step{v.hops.length === 1 ? "" : "s"}</b>{v.nodes[1] && v.nodes.length > 2 && <span> via {first(v.nodes[1].name)}</span>}
+          </button>
+        ))}
+        {searching && <span className="mt-pathbar-more">looking for more…</span>}
+      </div>
+      {onExpand && <button type="button" className="mt-expand" onClick={onExpand} aria-label="Expand the map"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M9.5 2H14v4.5M14 2 9 7M6.5 14H2V9.5M2 14l5-5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>Expand</button>}
+    </div>
+  );
+}
+
+/** The map, large: a dialog over the page. Escape, the backdrop or the close button shut it; the page behind stays put. */
+function PathModal({ title, onClose, children }) {
+  useEffect(() => {
+    const onKey = e => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  // A portal: inside the page tree the inline map's labels painted over the backdrop (their stacking context sits
+  // beside the modal's), and a scroll container above would have clipped it.
+  return createPortal(
+    <div className="mt-modal-back" onClick={onClose}>
+      <section className="mt-modal" role="dialog" aria-modal="true" aria-label={title} onClick={e => e.stopPropagation()}>
+        <header className="mt-modal-head">
+          <h2>{title}</h2>
+          <button type="button" className="mt-modal-close" onClick={onClose} aria-label="Close">×</button>
+        </header>
+        {children}
+      </section>
+    </div>, document.body);
+}
+
 function PhotoLink({ userId, chosen, onLinked }) {
   const [self, setSelf] = useState(null);     // null unknown | false needs a photo of them | true enrolled
   const [busy, setBusy] = useState(false);

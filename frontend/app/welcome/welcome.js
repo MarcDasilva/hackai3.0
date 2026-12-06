@@ -362,7 +362,8 @@ export default function Welcome() {
       </div>}
 
       <div className="welcome-center">
-        <h1 id="welcome-title">{chatting ? (asked ? `Hello, ${name.trim()}` : "") : edit ? "Your figure" : "Welcome"}</h1>
+        {/* No greeting once the ten agents are on screen (Marc, 2026-12-06): the figure's bubble carries the line. */}
+        <h1 id="welcome-title" className={researchPayload ? "visually-hidden" : undefined}>{chatting ? (asked ? `Hello, ${name.trim()}` : "") : edit ? "Your figure" : "Welcome"}</h1>
         <div className="welcome-picker" role="group" aria-label="Pick your figure" onKeyDown={arrowKeys}>
           {!chatting && <span className="welcome-enter" style={{ "--enter": 0 }}><GlassSurface {...ARROW} shape={arrowShape(-1)} className="welcome-arrow welcome-arrow--prev"><button type="button" aria-label="Previous figure" onClick={() => step2(-1)} /></GlassSurface></span>}
           <div className="welcome-avatar">

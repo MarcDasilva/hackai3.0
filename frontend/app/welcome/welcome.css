@@ -336,7 +336,10 @@
 .agent--left .agent-face { right: -44px; }
 .agent--right .agent-face { left: -44px; }
 .agent[data-mood="happy"] .agent-face { transform: translateY(-56%) scale(1.06); }
-.agent[data-mood="surprised"] .agent-face { transform: translateY(-54%) scale(1.08); }
+.agent[data-mood="thinking"] .agent-face { transform: translateY(-52%) rotate(-4deg); }
+/* Each change of feeling is a small nod: the head is re-mounted on mood (key) so the animation runs every time. */
+@media (prefers-reduced-motion: no-preference) { .agent-face { animation: agent-nod .38s cubic-bezier(.34, 1.56, .64, 1) both; } }
+@keyframes agent-nod { from { opacity: .4; transform: translateY(-46%) scale(.92); } to { opacity: 1; } }
 .agent[data-mood="sad"] .agent-face { transform: translateY(-44%) scale(.97); }
 .agent[data-mood="thinking"] .agent-face { animation: agent-think 2.4s ease-in-out infinite; }
 .research--left .agent-glass, .research--right .agent-glass { width: calc(100% - 44px) !important; }

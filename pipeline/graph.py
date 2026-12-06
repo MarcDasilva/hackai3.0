@@ -42,6 +42,53 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from html.parser import HTMLParser
 from typing import TypedDict
 
+# --- first light -------------------------------------------------------------------------------
+# With --events, the ten agents are announced HERE, before the heavy imports below (about 5 s) and the
+# plan step (longer): the page's panels and the desktop grid's consoles come up as the run starts rather
+# than all at once when the briefs land, which looked staged. The grid connection opened here is reused
+# by __main__; plan() re-sends `agents` with the real briefs (desk_grid.py re-briefs, never reopens).
+AGENT_COUNT = 10
+_GRID = None          # subprocess.Popen (ssh -W) or socket, or None
+_GRID_SEND = None     # callable(bytes)
+
+
+def _grid_connect():
+    """DESK_GRID=host:port mirrors events to the desktop's grid of consoles (desk_grid.py); ssh://host:port
+    rides SSH so the desktop's firewall never opens the port. A dead grid must not stop the run."""
+    global _GRID, _GRID_SEND
+    target = os.environ.get("DESK_GRID", "")
+    try:
+        if target.startswith("ssh://"):
+            host, port = target[6:].rsplit(":", 1)
+            proc = subprocess.Popen(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-W", f"127.0.0.1:{port}", host],
+                                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            _GRID, _GRID_SEND = proc, (lambda b: (proc.stdin.write(b), proc.stdin.flush()))
+        elif target:
+            host, port = target.rsplit(":", 1)
+            sock = socket.create_connection((host, int(port)), timeout=3)
+            _GRID, _GRID_SEND = sock, sock.sendall
+    except OSError as ex:
+        print("desk grid unreachable:", ex, file=sys.stderr)
+        _GRID = _GRID_SEND = None
+
+
+def _out(obj) -> None:
+    """One event line to stdout (the Node route) and, when connected, the desktop grid."""
+    line = json.dumps(obj, default=str)
+    print(line, flush=True)
+    if _GRID_SEND is not None:
+        try:
+            _GRID_SEND((line + "\n").encode())
+        except (OSError, ValueError):
+            pass
+
+
+if __name__ == "__main__" and "--events" in sys.argv:
+    _grid_connect()
+    _out({"type": "agents", "agents": [{"agent": i, "label": f"Agent {i + 1} · warming up", "query": ""} for i in range(AGENT_COUNT)]})
+    for _i in range(AGENT_COUNT):
+        _out({"type": "tool", "agent": _i, "name": "boot", "input": "loading the models", "ms": 0})
+
 import httpx
 from langchain_core.runnables import RunnableLambda
 
@@ -77,7 +124,7 @@ TARGET = int(os.environ.get("CANDIDATES", "30"))   # Marc: thirty finalists, not
 # Over-collect so the rank does real work; OpenAlex candidates are free, so collect generously.
 COLLECT = TARGET * 4
 # Ten researcher agents, one query each: the UI shows them as five figures either side of the user's.
-QUERIES = 10
+QUERIES = AGENT_COUNT
 PER_AGENT = 8             # authors each agent looks up and judges; it sends at most HANDFUL of them
 HANDFUL = 6
 # An agent ALWAYS sends its best few, fit or not: a 10:43 pm run judged 160 authors against FIT_MIN and sent
@@ -1175,30 +1222,7 @@ if __name__ == "__main__":
         # desktop's grid of consoles (desk_grid.py). The grid is a mirror: a dead socket must not stop the run.
         # ssh://host:port rides the existing SSH access (ssh -W forwards stdin to the port on the desktop's
         # loopback), so the desktop's firewall never has to open the port; host:port is a plain TCP connect.
-        grid = None
-        target = os.environ.get("DESK_GRID", "")
-        try:
-            if target.startswith("ssh://"):
-                host, port = target[6:].rsplit(":", 1)
-                grid = subprocess.Popen(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-W", f"127.0.0.1:{port}", host],
-                                        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                send = lambda b: (grid.stdin.write(b), grid.stdin.flush())
-            elif target:
-                host, port = target.rsplit(":", 1)
-                sock = socket.create_connection((host, int(port)), timeout=3)
-                grid, send = sock, sock.sendall
-        except OSError as ex:
-            print("desk grid unreachable:", ex, file=sys.stderr)
-            grid = None
-
-        def out(obj):
-            line = json.dumps(obj, default=str)
-            print(line, flush=True)
-            if grid is not None:
-                try:
-                    send((line + "\n").encode())
-                except (OSError, ValueError):
-                    pass
+        out = _out   # stdout plus the desktop grid, connected at import time (see "first light" above)
 
         for mode, chunk in build().stream(start, stream_mode=["updates", "custom"]):
             if mode == "updates":
@@ -1206,9 +1230,9 @@ if __name__ == "__main__":
                     out({"type": "node", "name": node})
             else:
                 out(chunk)
-        if grid is not None:
+        if _GRID is not None:
             try:
-                grid.stdin.close() if isinstance(grid, subprocess.Popen) else grid.close()
+                _GRID.stdin.close() if isinstance(_GRID, subprocess.Popen) else _GRID.close()
             except OSError:
                 pass
         sys.exit(0)

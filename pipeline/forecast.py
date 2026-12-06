@@ -95,8 +95,14 @@ def predict(model: dict, feats: dict, outcome: str) -> dict:
     # among features whose value is non-zero. ponytail: good enough to name what moved the number; SHAP later if asked.
     drivers = [{"feature": k, "value": round(float(feats.get(k, 0)), 2), "effect": round(contrib[k], 3), "text": DRIVER_TEXT.get(k, k)}
                for k in sorted(contrib, key=lambda k: -abs(contrib[k])) if feats.get(k)][:3]
+    # Every term, for the "how this is calculated" card: value, weight, contribution to the log-odds, in words.
+    terms = [{"feature": k, "text": DRIVER_TEXT.get(k, k), "value": round(float(feats.get(k, 0)), 3), "weight": round(c, 3), "effect": round(contrib[k], 3)}
+             for k, c in sorted(m["coef"].items(), key=lambda kv: -abs(contrib[kv[0]]))]
     return {"outcome": outcome, "label": LABEL[outcome], "p": round(p, 3), "base_rate": round(m["base_rate"], 3),
             "lift": round(p / max(m["base_rate"], 1e-9), 2), "auc": round(m["auc"], 3), "horizon_months": 12, "drivers": drivers,
+            "terms": terms, "intercept": round(m["intercept"], 3), "logit": round(z, 3),
+            "model": {"kind": "logistic regression", "train_years": model.get("train_years"), "test_year": model.get("test_year"),
+                      "n_train": m.get("n_train"), "n_test": m.get("n_test"), "top_decile": round((m.get("deciles") or [{}])[0].get("rate", 0), 3)},
             "as_of": dt.date.today().isoformat()}
 
 

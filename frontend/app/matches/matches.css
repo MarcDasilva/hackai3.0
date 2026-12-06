@@ -39,7 +39,41 @@ body:has(.mt-page) { overflow: hidden; }
 .mt-figure:focus-visible { box-shadow: 0 0 0 2px var(--ink); }
 .mt-still { position: relative; width: 100%; aspect-ratio: 1; max-width: min(150px, 14vh); }
 .mt-still img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; transition: opacity .25s, transform .4s cubic-bezier(.2,.7,.2,1); }
-.mt-figure:hover .mt-still img { transform: translateY(-6px) scale(1.04); }
+.mt-figure:hover .mt-still img { transform: translateY(-6px) scale(1.04); } /* reduced motion: a plain lift; otherwise mt-hop below */
+/* Alive while still: every figure wanders its slot on its own slow loop, bobs as it breathes, and hops when pointed at.
+   Wander sits on the wrapper and bob on the image so the hover lift above still composes; --i (slot index) staggers
+   speed and phase so no two move in step, and even slots drift the other way. A soft ground shadow follows the bob. */
+@media (prefers-reduced-motion: no-preference) {
+  .mt-still { animation: mt-wander calc(7s + var(--i, 0) * .9s) ease-in-out calc(var(--i, 0) * -1.7s) infinite; }
+  .mt-slot:nth-child(even) .mt-still { animation-direction: reverse; }
+  .mt-still img { animation: mt-bob calc(2.4s + var(--i, 0) * .23s) ease-in-out calc(var(--i, 0) * -.6s) infinite; }
+  .mt-still::after { content: ""; position: absolute; left: 50%; bottom: 4%; width: 46%; height: 7%; translate: -50% 0; border-radius: 50%; background: radial-gradient(closest-side, rgb(36 41 34 / .16), transparent); animation: mt-ground calc(2.4s + var(--i, 0) * .23s) ease-in-out calc(var(--i, 0) * -.6s) infinite; }
+  .mt-figure:hover .mt-still img, .mt-figure:focus-visible .mt-still img { animation: mt-hop .55s cubic-bezier(.3,1.4,.5,1) both; }
+  /* The live 3D figure moves on its own; the wrapper and shadow stand still under it. */
+  .mt-still[data-alive], .mt-still[data-alive] img, .mt-still[data-alive]::after { animation: none; }
+  .mt-still[data-alive]::after { opacity: 0; }
+}
+@keyframes mt-wander {
+  0%   { transform: translate(0, 0) rotate(0); }
+  25%  { transform: translate(5%, -2%) rotate(1.6deg); }
+  50%  { transform: translate(1%, 2%) rotate(-.8deg); }
+  75%  { transform: translate(-5%, -1%) rotate(-1.8deg); }
+  100% { transform: translate(0, 0) rotate(0); }
+}
+@keyframes mt-bob {
+  0%, 100% { transform: translateY(0) scale(1, 1); }
+  50%      { transform: translateY(-4%) scale(.985, 1.02); }
+}
+@keyframes mt-ground {
+  0%, 100% { transform: scaleX(1); opacity: 1; }
+  50%      { transform: scaleX(.86); opacity: .7; }
+}
+@keyframes mt-hop {
+  0%   { transform: translateY(0) scale(1, 1); }
+  30%  { transform: translateY(-12%) scale(.96, 1.06) rotate(-3deg); }
+  60%  { transform: translateY(-9%) scale(1.03, .98) rotate(3deg); }
+  100% { transform: translateY(-6px) scale(1.04); }
+}
 /* The still fades the moment the live figure mounts, so the swap reads as the same figure waking up. */
 .mt-still[data-alive] img { opacity: 0; }
 /* The stills were cropped from the SAME stage framing (full-stills.cjs), so the live figure lands about where the still stood. */
@@ -52,10 +86,14 @@ body:has(.mt-page) { overflow: hidden; }
 .mt-inst { font-size: 12px; color: var(--muted); line-height: 1.3; }
 
 /* Picked: left third, right two thirds. */
-.mt-stage { display: grid; grid-template-columns: minmax(240px, 1fr) 2fr; column-gap: clamp(24px, 4vw, 56px); align-items: start; flex: 1; min-height: 0; max-height: 100%; }
+/* Picked: three columns across the full shell width (the unpicked grid keeps the 1120px measure for its two rows). The
+   figure and header in the middle, the panes on the right beside them, so the right column fits without scrolling. */
+.mt-page:has(.mt-stage) { width: min(100%, 1600px); }
+.mt-stage { display: grid; grid-template-columns: minmax(240px, .8fr) minmax(560px, 2.2fr); column-gap: clamp(24px, 3.5vw, 64px); align-items: start; flex: 1; min-height: 0; max-height: 100%; }
 .mt-left { max-height: 100%; overflow: hidden; }
 /* The detail column is the one thing allowed to scroll: name, path or verdict, reasons, actions. */
-.mt-right { max-height: calc(100svh - 72px - clamp(16px, 3.5vh, 44px)); overflow-y: auto; min-height: 0; padding-right: 8px; scrollbar-width: thin; scrollbar-color: rgb(36 41 34 / .25) transparent; }
+/* The right section is a fixed-height column: header row on top, the pane fills what is left, nothing scrolls. */
+.mt-right { height: calc(100svh - 72px - clamp(16px, 3.5vh, 44px)); overflow: clip; min-height: 0; isolation: isolate; }
 @media (max-width: 760px) { .mt-stage { grid-template-columns: 1fr; } }
 .mt-left { display: grid; gap: 10px; }
 /* The other nine: a 3 x 3 grid with the figures as large as the column allows, names under them. */
@@ -67,19 +105,20 @@ body:has(.mt-page) { overflow: hidden; }
 .mt-others .mt-inst { display: none; }
 
 /* Right: the picked figure beside their name, then two columns of bands. */
-.mt-right { display: grid; gap: 0; }
-.mt-top { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 200px 1fr; column-gap: 24px; align-items: center; }
+.mt-right { display: flex; flex-direction: column; }
+/* Avatar top-left, large; the header beside it, the two the same height. */
+.mt-top { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: clamp(170px, 24vh, 230px) 1fr; column-gap: clamp(20px, 2.5vw, 36px); align-items: center; flex: none; }
 @media (max-width: 760px) { .mt-top { grid-template-columns: 140px 1fr; } }
 .mt-top .mt-slot--picked .mt-figure { padding: 0; cursor: default; justify-items: start; }
 .mt-top .mt-slot--picked .mt-figure:hover { background: transparent; }
-.mt-top .mt-slot--picked .mt-still { max-width: 200px; }
+.mt-top .mt-slot--picked .mt-still { max-width: none; width: 100%; }
 .mt-top .mt-slot--picked .mt-name, .mt-top .mt-slot--picked .mt-inst { display: none; }
 .mt-top .mt-head { text-align: left; margin: 0; }
 .mt-top .mt-head h1 { font-size: clamp(28px, 3.4vw, 42px); letter-spacing: -.05em; }
 .mt-facts { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 10px 0 0; padding: 0; list-style: none; font-size: 14px; color: var(--muted); }
 .mt-facts strong { font: 500 16px/1 var(--display); color: var(--ink); margin-left: 4px; font-variant-numeric: tabular-nums; }
 .mt-facts [data-level="now"] strong { color: var(--orange); }
-.mt-summary { margin: 10px 0 0; font-size: 15px; line-height: 1.5; }
+.mt-summary { margin: 10px 0 0; font-size: 14px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .mt-topics, .mt-links, .mt-quiet, .mt-chance { margin: 0; font-size: 14px; color: var(--muted); line-height: 1.5; }
 .mt-topics { margin-top: 6px; }
 .mt-links { margin-top: 6px; }
@@ -87,15 +126,20 @@ body:has(.mt-page) { overflow: hidden; }
 .mt-links a:hover, .mt-chance a:hover, .mt-link:hover { border-color: var(--ink); }
 
 /* The toggle: two tabs on one hairline, the path page's tab look. Orange underlines ONLY the open one. */
-.mt-toggle { display: flex; gap: clamp(14px, 3vw, 30px); margin-top: 22px; border-bottom: 1px solid var(--line); }
+.mt-toggle { display: flex; gap: clamp(14px, 3vw, 30px); margin-top: 10px; border-bottom: 1px solid var(--line); flex: none; }
 .mt-toggle button { padding: 0 0 10px; border: 0; background: none; cursor: pointer; font: 500 16px var(--display); letter-spacing: -.02em; color: var(--muted); box-shadow: inset 0 -2px 0 transparent; transition: color .2s, box-shadow .2s; }
 .mt-toggle button:hover { color: var(--ink); }
 .mt-toggle button[aria-selected="true"] { color: var(--ink); box-shadow: inset 0 -2px 0 var(--orange); }
-.mt-detail { display: grid; }
+.mt-detail { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.mt-detail > .mt-band { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.mt-prospecting .mt-gauges { margin-top: auto; }   /* the gauges sit on the pane's floor: the section fills to the bottom */
 @media (prefers-reduced-motion: no-preference) { .mt-band { animation: mt-rise .45s cubic-bezier(.2,.7,.2,1) both; } }
-.mt-band { padding: 18px 0 26px; min-width: 0; }
+.mt-band { padding: 14px 0 6px; min-width: 0; }
 /* The 3D route map from the path page, at the right column's width; names and hop labels are its own HTML. */
-.mt-reach .map-wrap { min-height: 300px; }
+/* The inline map takes the column's height instead of a flat 21:9 strip: a squarer frame draws the figures larger, and
+   clipping keeps a far-flung label from lengthening the column. The modal has the roomy version. */
+.mt-reach .map-wrap { aspect-ratio: auto; height: auto; flex: 1; min-height: 240px; overflow: hidden; }
+.mt-gauge-more { max-height: 28vh; overflow: auto; scrollbar-width: thin; }
 .mt-reach .mt-chance { margin-top: 6px; }
 
 .mt-chance strong { margin: 0 2px 0 4px; font: 500 20px/1 var(--display); letter-spacing: -.03em; color: var(--ink); font-variant-numeric: tabular-nums; }
@@ -144,3 +188,85 @@ body:has(.mt-page) { overflow: hidden; }
 .mt-photo-pick:hover { border-color: var(--ink); }
 .mt-photo-pick input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .mt-photo-note { color: var(--muted); }
+
+/* Route toggle over the map, and the expand control. One pill per found path; the chosen one is ink on orange. */
+.mt-pathbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 10px; }
+.mt-pathbar [role="tablist"] { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.mt-pathbar [role="tab"] { padding: 5px 11px; border: 1px solid var(--line); border-radius: 999px; background: none; cursor: pointer; font: 500 13px var(--body); color: var(--muted); transition: color .2s, border-color .2s, background .2s; }
+.mt-pathbar [role="tab"] b { font-weight: 500; color: inherit; }
+.mt-pathbar [role="tab"] span { opacity: .8; }
+.mt-pathbar [role="tab"]:hover { color: var(--ink); border-color: var(--ink); }
+.mt-pathbar [role="tab"][aria-selected="true"] { color: var(--ink); border-color: var(--orange); box-shadow: inset 0 0 0 1px var(--orange); }
+.mt-pathbar-more { font-size: 13px; color: var(--muted); }
+.mt-expand { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 0; border-radius: 999px; background: none; cursor: pointer; font: 500 13px var(--body); color: var(--muted); transition: color .2s, background .2s; }
+.mt-expand:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 6%, transparent); }
+
+/* The map, large. The backdrop fades; the panel settles from slightly small, both off under reduced motion. */
+.mt-modal-back { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 24px; background: rgb(36 41 34 / .28); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+.mt-modal { width: min(1480px, 100%); height: min(90vh, 960px); display: flex; flex-direction: column; box-sizing: border-box; padding: 18px 24px 22px; border-radius: 26px; background: rgb(253 253 249 / .97); box-shadow: 0 10px 30px rgb(36 41 34 / .14), 0 1px 2px rgb(36 41 34 / .06); }
+.mt-modal-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 10px; }
+.mt-modal-head h2 { margin: 0; font: 500 clamp(22px, 2.4vw, 30px)/1.1 var(--display); letter-spacing: -.04em; }
+.mt-modal-close { width: 36px; height: 36px; border: 0; border-radius: 50%; background: none; cursor: pointer; font: 400 26px/1 var(--display); color: var(--muted); transition: color .2s, background .2s; }
+.mt-modal-close:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.mt-modal .map-wrap { flex: 1; min-height: 0; aspect-ratio: auto; height: auto; }
+.mt-modal .map-name { font-size: 15px; }
+@media (prefers-reduced-motion: no-preference) {
+  .mt-modal-back { animation: mt-fade .28s ease-out both; }
+  .mt-modal { animation: mt-pop .42s cubic-bezier(.2, .7, .2, 1) both; }
+}
+@keyframes mt-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes mt-pop { from { opacity: 0; transform: translateY(14px) scale(.975); } to { opacity: 1; transform: none; } }
+
+/* The watch sentence (design D): one sentence whose phrases are selects, then the gauges. */
+.mt-watchbox { margin: 14px 0 0; }
+.mt-watch-sentence { margin: 0 0 12px; font: 400 clamp(18px, 1.7vw, 22px)/1.55 var(--display); letter-spacing: -.03em; }
+.mt-watch-sentence .mt-phrase { position: relative; display: inline-block; margin: 0 2px; }
+.mt-watch-sentence select { appearance: none; -webkit-appearance: none; padding: 0 22px 1px 6px; border: 0; border-bottom: 1.5px solid var(--orange); border-radius: 0; background: none; cursor: pointer; font-family: inherit; font-size: inherit; font-weight: 500; line-height: inherit; letter-spacing: inherit; color: var(--ink); }
+.mt-watch-sentence select:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ink); border-radius: 4px; }
+.mt-watch-sentence .mt-phrase::after { content: ""; position: absolute; right: 7px; top: 50%; width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 6px solid var(--ink); transform: translateY(-40%); pointer-events: none; }
+.mt-watch-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.mt-watch-set { padding: 9px 16px; border: 1px solid var(--orange); border-radius: 999px; background: var(--orange); color: var(--paper); cursor: pointer; font: 500 14px var(--body); transition: transform .15s, filter .2s; }
+.mt-watch-set:hover { filter: brightness(1.05); } .mt-watch-set:active { transform: scale(.98); } .mt-watch-set[disabled] { opacity: .6; cursor: default; }
+/* "Just the forecast" is the quiet way out: a text link, not a second button. */
+.mt-watch-off { padding: 0; border: 0; background: none; cursor: pointer; font: 500 13px var(--body); color: var(--muted); border-bottom: 1px solid transparent; transition: color .2s, border-color .2s; }
+.mt-watch-off:hover { color: var(--ink); border-bottom-color: var(--ink); }
+/* The state sits at the right: a dot that is lit while a watch is on, the words, and the status as a pill. */
+.mt-watch-state { margin-left: auto; display: inline-flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
+.mt-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line); transition: background .3s, box-shadow .3s; }
+.mt-dot[data-on] { background: var(--orange); box-shadow: 0 0 0 3px rgb(220 85 43 / .16); }
+.mt-status-pill { position: relative; display: inline-block; }
+.mt-status-pill select { appearance: none; -webkit-appearance: none; padding: 5px 26px 5px 12px; border: 1px solid var(--line); border-radius: 999px; background: transparent; cursor: pointer; font: 500 12px var(--body); letter-spacing: .02em; text-transform: capitalize; color: var(--ink); transition: border-color .2s; }
+.mt-status-pill select:hover, .mt-status-pill select:focus-visible { border-color: var(--ink); outline: none; }
+.mt-status-pill::after { content: ""; position: absolute; right: 11px; top: 50%; width: 6px; height: 6px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: translateY(-70%) rotate(45deg); pointer-events: none; }
+/* Design A: three numbers, one-word captions; each opens its dialog. */
+.mt-gauges { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin: 18px 0 0; padding-top: 16px; border-top: 1px solid var(--line); }
+.mt-gauge { display: grid; gap: 6px; justify-items: start; text-align: left; padding: 6px 10px; margin: -6px 0 -6px -10px; border: 0; border-radius: 12px; background: none; cursor: pointer; color: inherit; font: inherit; transition: background .2s; }
+.mt-gauge:hover:not([disabled]) { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.mt-gauge[disabled] { cursor: default; opacity: .6; }
+.mt-gauge h5 { margin: 0; font: 500 11px var(--body); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.mt-gauge b { font: 500 clamp(28px, 3vw, 36px)/1 var(--display); letter-spacing: -.045em; }
+.mt-gauge[data-hot] b { color: var(--orange); }
+.pr-calc--wide { width: min(900px, 100%); }
+.mt-meet--sheet h4 { display: none; }
+.mt-reasons--sheet { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 14px; }
+.mt-reasons--sheet small { color: var(--muted); }
+.mt-fired { margin: 14px 0 0; padding: 12px 14px; border-radius: 14px; background: rgb(220 85 43 / .08); }
+.mt-fired p { margin: 0 0 6px; }
+.mt-gauge-more .mt-meet h4 { display: none; }
+
+/* The inline map is a narrow frame: names only (no institutions), smaller, and only for the drawn route; the grey
+   alternatives keep their lines, which select them on click, and get their labels back in the expanded map. */
+.mt-reach .map-name { width: 112px; }
+.mt-reach .map-name b { font-size: 12px; }
+.mt-reach .map-name small, .mt-reach .map-name.map-alt, .mt-reach .map-hop.map-alt { display: none; }
+.mt-reach .map-hop .chain-label { font-size: 11px; }
+/* Short windows: the sentence tightens a notch so the When pane still fits without scrolling (15px over at 800px tall). */
+@media (max-height: 820px) {
+  .mt-watch-sentence { font-size: 17px; line-height: 1.45; margin-bottom: 8px; }
+  .mt-top { grid-template-columns: clamp(150px, 21vh, 200px) 1fr; }
+  .mt-summary { -webkit-line-clamp: 2; }
+}
+/* Sheet lists: no bullets, and long titles wrap inside the dialog instead of widening the document. */
+.pr-calc { overflow-wrap: anywhere; }
+.mt-reasons--sheet li { padding-left: 0; }
+.mt-reasons--sheet li::before { content: none; }

@@ -179,7 +179,7 @@ export default function PathView({ target }) {
                 <button key={id} ref={el => { tabRefs.current[i] = el; }} role="tab" id={`path-tab-${i}`} aria-controls="path-panel"
                   aria-selected={sel === i} tabIndex={sel === i ? 0 : -1} onClick={() => setTab(id)}>
                   {TAB_NAMES[i]}
-                  <small>{p.rows.length - 1} step{p.rows.length === 2 ? "" : "s"}{p.view ? ` · ${chance(p.view.hops)}` : ""}</small>
+                  <small>{p.rows.length - 1} step{p.rows.length === 2 ? "" : "s"}</small>
                 </button>
               ))}
             </div>
@@ -192,14 +192,14 @@ export default function PathView({ target }) {
               ? wide
                 // ONE map for every path found so far: the selected tab is drawn in ink, the rest in grey.
                 ? <PathMap views={shown.filter(({ p }) => p.view).map(({ p }) => p.view)} sel={shown.slice(0, sel).filter(({ p }) => p.view).length}
-                    profile={profile} anchored={anchored} short={hopShort} Evidence={Evidence} />
+                    profile={profile} anchored={anchored} short={hopShort} Evidence={Evidence}
+                    onSelect={k => { const withView = shown.filter(({ p }) => p.view); if (withView[k]) setTab(withView[k].i); }} />
                 : <Chain key={shown[sel].i} view={current.view} profile={profile} anchored={anchored} />
               : current.failed
                 ? <p className="path-more">Could not load the evidence for this path. Reload to try again.</p>
                 : <Searching text="Reading the evidence…" />}
             {current.view && (
               <div className="path-foot">
-                <p className="path-chance">Overall chance: <strong>{chance(current.view.hops)}</strong></p>
                 {saved
                   ? <a className="path-save path-save-done" href="/prospects">In your prospects</a>
                   : <button type="button" className="path-save" disabled={saved === null || saving} onClick={save}>Add to prospects</button>}

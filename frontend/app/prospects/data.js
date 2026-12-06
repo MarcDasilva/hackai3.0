@@ -4,7 +4,7 @@ import rules from "./signal-rules.json" with { type: "json" };
 const fail = ({ data, error }) => { if (error) throw new Error(error.message); return data ?? []; };
 
 export async function listProspects(userId) {
-  return fail(await supabase.from("prospects").select("author_id,label,institution,origin,path_p,status,note,added_at,checked_at,action,forecast").eq("user_id", userId).order("added_at", { ascending: false }));
+  return fail(await supabase.from("prospects").select("author_id,label,institution,origin,path_p,status,note,added_at,checked_at,action,forecast,irl").eq("user_id", userId).order("added_at", { ascending: false }));
 }
 
 export async function listSignals(userId) {
@@ -52,12 +52,13 @@ export async function removeAttending(id) {
 
 /** The one automation per prospect (approach_rules). The browser arms and clears it; the pipeline fires it. */
 export async function listRules(userId) {
-  return fail(await supabase.from("approach_rules").select("author_id,trigger,on_date,draft,created_at,fired_at,fired_reason,draft_subject,draft_body").eq("user_id", userId));
+  return fail(await supabase.from("approach_rules").select("author_id,trigger,on_date,draft,triggers,created_at,fired_at,fired_reason,draft_subject,draft_body").eq("user_id", userId));
 }
 
-export async function armRule(userId, authorId, { trigger, on_date, draft }) {
-  return fail(await supabase.from("approach_rules").upsert({ user_id: userId, author_id: authorId, trigger, on_date: on_date || null, draft, fired_at: null, fired_reason: null, draft_subject: null, draft_body: null }, { onConflict: "user_id,author_id" })
-    .select("author_id,trigger,on_date,draft,created_at,fired_at,fired_reason,draft_subject,draft_body").single());
+export async function armRule(userId, authorId, { trigger, on_date, draft, triggers = null }) {
+  // triggers: the watch sentence ({odds, travel, interest, draft, hop}); `trigger` stays set so older readers see a rule.
+  return fail(await supabase.from("approach_rules").upsert({ user_id: userId, author_id: authorId, trigger, on_date: on_date || null, draft, triggers, fired_at: null, fired_reason: null, draft_subject: null, draft_body: null }, { onConflict: "user_id,author_id" })
+    .select("author_id,trigger,on_date,draft,triggers,created_at,fired_at,fired_reason,draft_subject,draft_body").single());
 }
 
 export async function clearRule(userId, authorId) {

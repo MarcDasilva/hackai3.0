@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { useSession } from "../use-session";
 import { useRun } from "../runs";
 import { addAttending, listAttending, listProspects, listSignals, removeAttending, removeProspect, setStatus } from "./data";
@@ -135,6 +136,7 @@ function Card({ c, i, onStatus, onRemove }) {
       </div>
       {c.forecast && <Forecast f={c.forecast} />}
       {c.action && <Action a={c.action} />}
+      {c.irl?.length > 0 && <Meet irl={c.irl} />}
       {c.reasons.length ? (
         <ul className="pr-reasons">
           {c.reasons.map(s => <Signal key={s.kind + s.key} s={s} />)}
@@ -172,21 +174,145 @@ export function Action({ a, className = "pr-action" }) {
 
 /**
  * The backtested forecast (pipeline/backtest.py -> forecast_model.json, applied by prospect.py): the chance of the goal's
- * outcome in the next twelve months, against the base rate, with the features that moved it. The bar is p over 2x base.
+ * outcome in the next twelve months against the base rate, and "How this is calculated": every parameter with its value,
+ * its learned weight and what it added to or took from the odds, plus the model's provenance.
  */
+const SHORT = { hire: "hire", intake: "take on a student", collab: "start a collaboration" };
+
 export function Forecast({ f, className = "pr-forecast" }) {
+  const [open, setOpen] = useState(false);
   if (!f) return null;
   const pct = Math.round(f.p * 100), base = Math.round(f.base_rate * 100);
   return (
     <div className={className} data-lift={f.lift >= 1.5 ? "high" : f.lift <= 0.7 ? "low" : "mid"}>
+      <div className="pr-forecast-top">
+        <strong className="pr-forecast-pct">{pct}%</strong>
+        <div className="pr-forecast-what">
+          <span>chance they {SHORT[f.outcome] || f.label} in the next year</span>
+          <small>typical {base}% · {f.lift}×</small>
+        </div>
+        <button type="button" className="pr-forecast-how" aria-expanded={open} onClick={() => setOpen(o => !o)}>How</button>
+      </div>
       <div className="pr-forecast-bar" role="img" aria-label={`${pct} percent, typical ${base} percent`}>
         <i style={{ width: `${Math.min(100, pct)}%` }} /><b style={{ left: `${Math.min(100, base)}%` }} />
       </div>
-      <p>
-        <strong>{pct}%</strong> chance they {f.label} in the next 12 months <span>· typical {base}% · {f.lift}×</span>
-        {f.drivers?.length > 0 && <small> because of {f.drivers.slice(0, 3).map(d => d.text).join(", ")}</small>}
-      </p>
+      {open && <CalcModal f={f} onClose={() => setOpen(false)} />}
     </div>
+  );
+}
+
+/** The arithmetic behind the number, alone in a dialog: one row per parameter, then intercept, log-odds, probability. */
+/** A small dialog over the page: title, close, children. Escape and the backdrop close it. */
+export function Sheet({ title, onClose, children, wide = false }) {
+  useEffect(() => {
+    const onKey = e => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return createPortal(
+    <div className="pr-calc-back" onClick={onClose}>
+      <section className={wide ? "pr-calc pr-calc--wide" : "pr-calc"} role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : undefined} onClick={e => e.stopPropagation()}>
+        <header>
+          <h2>{title}</h2>
+          <button type="button" className="pr-calc-close" onClick={onClose} aria-label="Close">×</button>
+        </header>
+        {children}
+      </section>
+    </div>, document.body);
+}
+
+export function CalcModal({ f, onClose }) {
+  const pct = Math.round(f.p * 100), base = Math.round(f.base_rate * 100);
+  const terms = f.terms || [];
+  const span = Math.max(0.2, ...terms.map(t => Math.abs(t.effect)));
+  return (
+    <Sheet title={<>How <strong>{pct}%</strong> is calculated</>} onClose={onClose}>
+        <table className="pr-terms">
+          <thead><tr><th>parameter</th><th>value</th><th>weight</th><th>effect on the odds</th></tr></thead>
+          <tbody>
+            {terms.map(t => (
+              <tr key={t.feature} data-sign={t.effect > 0 ? "up" : t.effect < 0 ? "down" : "zero"}>
+                <td>{t.text}</td>
+                <td>{Math.abs(t.value) >= 10 ? Math.round(t.value) : t.value}</td>
+                <td>{t.weight > 0 ? "+" : ""}{t.weight}</td>
+                <td><span className="pr-term-bar"><i style={{ width: `${Math.min(100, Math.abs(t.effect) / span * 100)}%` }} /></span>{t.effect > 0 ? "+" : ""}{t.effect}</td>
+              </tr>
+            ))}
+            <tr className="pr-terms-sum"><td>intercept</td><td /><td /><td>{f.intercept}</td></tr>
+            <tr className="pr-terms-sum"><td>log-odds</td><td /><td /><td><strong>{f.logit}</strong> → <strong>{pct}%</strong></td></tr>
+          </tbody>
+        </table>
+        <footer>Logistic model · {f.model?.n_train?.toLocaleString()} researcher-years · AUC {f.auc} · typical {base}% · orange raises the odds, grey lowers them</footer>
+    </Sheet>
+  );
+}
+
+/**
+ * A calendar leaf: month over day. With an event behind it, the leaf opens Google Calendar's "add event" form filled in
+ * (no account linking: the user saves it in their own calendar); for a past date it opens that day in the calendar.
+ */
+const pad = n => String(n).padStart(2, "0");
+const ymd = iso => iso.replace(/-/g, "");
+const addDays = (iso, n) => { const d = new Date(iso + "T00:00:00"); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+export const calendarAddUrl = ({ title, start, end, where, details }) => {
+  const q = new URLSearchParams({ action: "TEMPLATE", text: title || "", dates: `${ymd(start)}/${ymd(addDays(end || start, 1))}`, ...(where ? { location: where } : {}), ...(details ? { details } : {}) });
+  return `https://calendar.google.com/calendar/render?${q}`;
+};
+export const calendarDayUrl = iso => { const [y, m, d] = iso.split("-"); return `https://calendar.google.com/calendar/u/0/r/day/${Number(y)}/${Number(m)}/${Number(d)}`; };
+
+export function CalLeaf({ date, href, title }) {
+  const d = date ? new Date(date.slice(0, 10) + "T00:00:00") : null;
+  const inner = d
+    ? <><span className="cal-month">{d.toLocaleDateString(undefined, { month: "short" })}</span><span className="cal-day">{d.getDate()}</span></>
+    : <><span className="cal-month">date</span><span className="cal-day cal-day--tba">tba</span></>;
+  return href && d
+    ? <a className="cal" href={href} target="_blank" rel="noreferrer" title={title || "Open in Google Calendar"}>{inner}</a>
+    : <span className="cal cal--off">{inner}</span>;
+}
+
+const span = (when, until) => {
+  if (!when) return null;
+  const f = iso => new Date(iso + "T00:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return until && until !== when ? `${f(when)} to ${f(until)}` : f(when);
+};
+const MEET_KIND = { talk: "their talk", conference: "they publish here", field: "field meeting", attending: "your event", city: "your city" };
+
+/** In person (pipeline/irl.py): a calendar leaf per opportunity, soonest first; the leaf adds it to Google Calendar. */
+export function Meet({ irl, className = "pr-meet" }) {
+  if (!irl?.length) return null;
+  return (
+    <ul className={`${className} cal-list`} aria-label="Where to meet them">
+      {irl.map((o, i) => (
+        <li key={i} data-kind={o.kind}>
+          <CalLeaf date={o.when} title={`Add ${o.title} to Google Calendar`}
+            href={o.when ? calendarAddUrl({ title: o.title.replace(/^Speaking: /, ""), start: o.when, end: o.until, where: o.where, details: [o.note, o.url].filter(Boolean).join("\n") }) : null} />
+          <div className="cal-body">
+            <p className="cal-title">{o.url ? <a href={o.url} target="_blank" rel="noreferrer">{o.title}</a> : o.title}<span className="cal-kind">{MEET_KIND[o.kind] || o.kind}</span></p>
+            <p className="cal-meta">{[span(o.when, o.until), o.where].filter(Boolean).join(" · ") || "dates not announced yet"}</p>
+            {o.note && <p className="cal-note">{o.note}</p>}
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** What they did lately: a leaf per dated signal (the leaf opens that day in Google Calendar), newest first. */
+export function Seen({ signals, className = "pr-seen" }) {
+  const rows = (signals || []).filter(s => s.happened_on).sort((a, b) => b.happened_on.localeCompare(a.happened_on));
+  if (!rows.length) return null;
+  return (
+    <ul className={`${className} cal-list`} aria-label="Recent signals">
+      {rows.map(s => (
+        <li key={s.kind + s.key}>
+          <CalLeaf date={s.happened_on} href={calendarDayUrl(s.happened_on.slice(0, 10))} title="Open this day in Google Calendar" />
+          <div className="cal-body">
+            <p className="cal-title">{s.source_url ? <a href={s.source_url} target="_blank" rel="noreferrer">{s.title}</a> : s.title}<span className="cal-kind">{KIND_LABEL[s.kind] || s.kind}{s.inferred ? " · inferred" : ""}</span></p>
+            {s.detail && <p className="cal-note">{s.detail}</p>}
+          </div>
+        </li>
+      ))}
+    </ul>
   );
 }
 

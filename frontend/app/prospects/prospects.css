@@ -88,3 +88,74 @@
 .pr-forecast p strong, .mt-forecast p strong { font-weight: 500; font-size: 17px; }
 .pr-forecast p span, .mt-forecast p span { color: var(--muted); }
 .pr-forecast p small, .mt-forecast p small { display: block; color: var(--muted); font-size: 13px; }
+
+/* Forecast, reshaped: the number, what it is, the bar with the base-rate tick, and the card that shows the arithmetic. */
+.pr-forecast-top { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; margin-bottom: 8px; }
+.pr-forecast-pct { font: 500 clamp(28px, 3vw, 38px)/1 var(--display); letter-spacing: -.05em; }
+.pr-forecast[data-lift="high"] .pr-forecast-pct, .mt-forecast[data-lift="high"] .pr-forecast-pct { color: var(--orange); }
+.pr-forecast-what { display: grid; gap: 2px; font-size: 15px; line-height: 1.35; }
+.pr-forecast-what small { color: var(--muted); font-size: 13px; }
+.pr-forecast-how { padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; background: none; cursor: pointer; font: 500 12px var(--body); color: var(--muted); white-space: nowrap; transition: color .2s, border-color .2s; }
+.pr-forecast-how:hover, .pr-forecast-how[aria-expanded="true"] { color: var(--ink); border-color: var(--ink); }
+.pr-forecast-card { margin-top: 12px; padding: 14px 16px; border-radius: 14px; background: rgb(36 41 34 / .04); font-size: 13px; line-height: 1.5; color: var(--muted); }
+@media (prefers-reduced-motion: no-preference) { .pr-forecast-card { animation: mt-rise .35s cubic-bezier(.2,.7,.2,1) both; } }
+.pr-forecast-card > p { margin: 0 0 10px; }
+.pr-terms { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.pr-terms th { text-align: left; font-weight: 500; color: var(--muted); padding: 0 8px 6px 0; border-bottom: 1px solid var(--line); }
+.pr-terms td { padding: 5px 8px 5px 0; border-bottom: 1px solid rgb(36 41 34 / .06); color: var(--ink); vertical-align: middle; }
+.pr-terms td:first-child { width: 42%; }
+.pr-terms td:last-child { white-space: nowrap; }
+.pr-term-bar { display: inline-block; width: 72px; height: 6px; margin-right: 8px; border-radius: 3px; background: rgb(36 41 34 / .08); vertical-align: middle; overflow: hidden; }
+.pr-term-bar i { display: block; height: 100%; background: var(--muted); }
+.pr-terms tr[data-sign="up"] .pr-term-bar i { background: var(--orange); }
+.pr-terms tr[data-sign="zero"] td { color: var(--muted); }
+.pr-terms-sum td { color: var(--muted); border-bottom: 0; }
+.pr-terms-note { margin: 10px 0 0 !important; }
+
+/* Meet in person */
+.pr-meet, .mt-meet { margin: 12px 0 0; }
+.pr-meet h4, .mt-meet h4 { margin: 0 0 6px; font: 500 15px var(--display); letter-spacing: -.02em; }
+.pr-meet ul, .mt-meet ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.pr-meet li, .mt-meet li { display: grid; grid-template-columns: 78px 1fr; gap: 10px; font-size: 14px; line-height: 1.4; }
+.pr-meet-kind { font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); padding-top: 3px; }
+.pr-meet li[data-kind="attending"] .pr-meet-kind, .pr-meet li[data-kind="talk"] .pr-meet-kind { color: var(--orange); }
+.pr-meet-body a { color: var(--ink); border-bottom: 1px solid var(--line); }
+.pr-meet-body a:hover { border-color: var(--ink); }
+.pr-meet-body b { font-weight: 500; }
+.pr-meet-when { color: var(--muted); }
+.pr-meet-body small { display: block; color: var(--muted); font-size: 12px; }
+
+/* The calculation, alone in a dialog. */
+.pr-calc-back { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 24px; background: rgb(36 41 34 / .28); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+.pr-calc { width: min(760px, 100%); max-height: 90vh; overflow: auto; box-sizing: border-box; padding: 20px 26px 18px; border-radius: 24px; background: rgb(253 253 249 / .98); box-shadow: 0 10px 30px rgb(36 41 34 / .14), 0 1px 2px rgb(36 41 34 / .06); }
+.pr-calc header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+.pr-calc h2 { margin: 0; font: 500 clamp(22px, 2.4vw, 30px)/1.1 var(--display); letter-spacing: -.04em; }
+.pr-calc h2 strong { font-weight: 500; color: var(--orange); }
+.pr-calc-close { width: 36px; height: 36px; border: 0; border-radius: 50%; background: none; cursor: pointer; font: 400 26px/1 var(--display); color: var(--muted); }
+.pr-calc-close:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.pr-calc .pr-terms td { font-size: 14px; padding: 7px 10px 7px 0; }
+.pr-calc .pr-term-bar { width: 140px; }
+.pr-calc footer { margin-top: 12px; font-size: 12px; color: var(--muted); }
+@media (prefers-reduced-motion: no-preference) {
+  .pr-calc-back { animation: mt-fade .25s ease-out both; }
+  .pr-calc { animation: mt-pop .4s cubic-bezier(.2, .7, .2, 1) both; }
+}
+
+/* Calendar leaves: month on the band, day below; the event beside. Used by the Meet and Seen lists and their dialogs. */
+.cal-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.cal-list li { display: grid; grid-template-columns: 52px 1fr; gap: 14px; align-items: start; }
+.cal { display: grid; width: 52px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; text-decoration: none; color: var(--ink); background: var(--paper); box-shadow: 0 1px 2px rgb(36 41 34 / .06); transition: transform .2s cubic-bezier(.2,.7,.2,1), box-shadow .2s, border-color .2s; }
+a.cal:hover { transform: translateY(-2px); box-shadow: 0 6px 14px rgb(36 41 34 / .12); border-color: var(--orange); }
+.cal-month { display: block; padding: 3px 0 2px; background: var(--orange); color: var(--paper); font: 500 10px var(--body); letter-spacing: .08em; text-transform: uppercase; text-align: center; }
+.cal-day { display: block; padding: 5px 0 6px; font: 500 22px/1 var(--display); letter-spacing: -.04em; text-align: center; font-variant-numeric: tabular-nums; }
+.cal--off { opacity: .55; } .cal--off .cal-month { background: var(--muted); }
+.cal-day--tba { font-size: 13px; padding: 10px 0 11px; color: var(--muted); letter-spacing: .04em; text-transform: uppercase; }
+.cal-body { min-width: 0; padding-top: 2px; }
+.cal-title { margin: 0; font: 500 15px/1.35 var(--display); letter-spacing: -.02em; }
+.cal-title a { color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--line); }
+.cal-title a:hover { border-color: var(--ink); }
+.cal-kind { margin-left: 8px; font: 500 10px var(--body); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+.cal-list li[data-kind="talk"] .cal-kind, .cal-list li[data-kind="attending"] .cal-kind { color: var(--orange); }
+.cal-meta { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+.cal-note { margin: 3px 0 0; font-size: 12px; line-height: 1.45; color: var(--muted); }
+.pr-meet h4 { display: none; }

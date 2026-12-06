@@ -808,3 +808,19 @@ alter table approach_rules add constraint approach_rules_trigger_check
   check (trigger in ('approach_now', 'opening', 'talk', 'new_paper', 'date', 'forecast'));
 alter table approach_rules add column if not exists armed_p numeric;   -- the forecast p when a 'forecast' watch was armed
 alter table profiles add column if not exists contacts text;           -- the "who do you know" text; graph.py resolves it to the anchor
+
+-- 2026-12-06: in-person opportunities per prospect (irl.py) and the cache of each venue's next edition.
+alter table prospects add column if not exists irl jsonb;   -- [{kind, title, when, until, where, url, note}] sorted by date
+create table if not exists venue_events (
+  venue      text primary key,            -- the venue name as papers carry it
+  name       text,                        -- the next edition's name, e.g. "NeurIPS 2027"
+  starts_on  date, ends_on date, city text, country text, url text,
+  confirmed  boolean not null default false,   -- dates stated by the event's own page, not inferred from a pattern
+  fetched_at timestamptz not null default now()
+);
+create table if not exists topic_meetings (   -- irl.py: the field's main annual meetings per research topic, looked up once
+  topic text primary key, meetings jsonb not null default '[]', fetched_at timestamptz not null default now()
+);
+-- 2026-12-06: the watch sentence on /matches: {"odds": {"p": 0.18}|null, "travel": {"where": "anywhere"|"city"}|null,
+-- "interest": {"kind": "corner"|"any"|"cites"}|null, "draft": bool, "hop": author_id|null}. `trigger` stays for older rules.
+alter table approach_rules add column if not exists triggers jsonb;

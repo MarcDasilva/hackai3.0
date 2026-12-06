@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field
 from graph import BudgetExceeded, _call, _sb, llm_enrich, oa, sb_get
 import goal_plans
 import forecast as fc
+import irl
 
 RULES = json.load(open(Path(__file__).resolve().parent.parent / "frontend" / "app" / "prospects" / "signal-rules.json"))
 W = RULES["weights"]
@@ -253,6 +254,8 @@ def deep_signals(goal: str, p: dict, cand: dict | None, profile: dict) -> list[d
     page_text = " ".join(pg.get("text", "")[:1500] for pg in (found.get("pages") or []) if pg.get("url") == r.source_url)
     stale = lambda d: d and (today() - dt.date.fromisoformat(d)).days > goal_plans.STALE_DAYS
     if goal == "job":
+        if r.opening and (r.opening_role or "").lower() == "phd":
+            r.opening = None   # a PhD place is not a job for someone looking for a post; the supervisor plan reads those
         if r.opening:
             when = iso(r.opening_date) or hit_date or goal_plans.date_hint(src, r.opening, hit_text, page_text)
             if stale(when):
@@ -297,7 +300,7 @@ _prior_cache: dict[str, dict[int, int]] = {}
 
 def live_papers(author_id: str, since_year: int) -> list[dict]:
     """The person's recent papers in forecast.py's shape: the atlas first (the SAME rows the model was fit on), else OpenAlex."""
-    rows = sb_get("papers", select="paper_id,year,primary_topic,author_ids,authorships", author_ids=f"cs.{{{author_id}}}", year=f"gte.{since_year}")
+    rows = sb_get("papers", select="paper_id,year,primary_topic,author_ids,authorships,venue", author_ids=f"cs.{{{author_id}}}", year=f"gte.{since_year}")
     out = []
     for r in rows:
         if not r.get("year"):
@@ -307,13 +310,13 @@ def live_papers(author_id: str, since_year: int) -> list[dict]:
         last = next((aid for aid, a in pos.items() if a.get("author_position") == "last"), None)
         li = ((pos.get(last) or {}).get("institutions") or [{}])[0].get("id") if last else None
         out.append({"year": r["year"], "topic": r.get("primary_topic") or "", "first": first, "last": last, "authors": r.get("author_ids") or [],
-                    "last_inst": (li or "").rsplit("/", 1)[-1] or None})
+                    "last_inst": (li or "").rsplit("/", 1)[-1] or None, "venue": r.get("venue")})
     if len(out) >= 10:   # a web find has a handful of atlas papers at most; its real record is on OpenAlex
         return out
     out = []
     try:
         works = oa("/works", filter=f"authorships.author.id:{author_id},from_publication_date:{since_year}-01-01,type:article|preprint|review",
-                   per_page=200, select="id,publication_year,primary_topic,authorships")["results"]
+                   per_page=200, select="id,publication_year,primary_topic,authorships,primary_location")["results"]
     except Exception as ex:
         print(f"forecast papers failed for {author_id}:", ex, file=sys.stderr)
         return out
@@ -325,7 +328,7 @@ def live_papers(author_id: str, since_year: int) -> list[dict]:
         la = next((a for a in auths if a.get("author_position") == "last"), {})
         li = ((la.get("institutions") or [{}])[0].get("id") or "").rsplit("/", 1)[-1] or None
         out.append({"year": w.get("publication_year"), "topic": ((w.get("primary_topic") or {}).get("display_name") or ""), "first": first, "last": last,
-                    "authors": [i for i in ids if i], "last_inst": li})
+                    "authors": [i for i in ids if i], "last_inst": li, "venue": ((w.get("primary_location") or {}).get("source") or {}).get("display_name")})
     return out
 
 
@@ -379,10 +382,10 @@ def prior_papers(author_id: str, before_year: int) -> int:
     return sum(n for y, n in _prior_cache[author_id].items() if y < before_year)
 
 
-def forecast_for(goal: str, author_id: str) -> dict | None:
+def forecast_for(goal: str, author_id: str, papers: list[dict] | None = None) -> dict | None:
     y = today().year
     try:
-        papers = [p for p in live_papers(author_id, y - 4) if p.get("year")]
+        papers = [p for p in (papers if papers is not None else live_papers(author_id, y - 4)) if p.get("year")]
         prefetch_priors([author_id] + [a for p in papers for a in p["authors"] if a != author_id])
         cby = _prior_cache.get(author_id) or {}
         start = min((yy for yy in cby if yy >= 2010), default=None)
@@ -400,7 +403,10 @@ def forecast_text(f: dict | None) -> str:
     return f" {int(round(f['p'] * 100))}% chance they {f['label']} in the next 12 months ({f['lift']}× typical)" + (f": {drivers}." if drivers else ".")
 
 
-def action_for(goal: str, signals: list[dict], p: dict, cand: dict | None, day: dt.date, f: dict | None = None) -> dict:
+attending_rows: dict[str, list[dict]] = {}   # user_id -> attending rows, loaded once by run()
+
+
+def action_for(goal: str, signals: list[dict], p: dict, cand: dict | None, day: dt.date, f: dict | None = None, meet: list[dict] | None = None) -> dict:
     """ONE thing to do, with where and when, or what to watch for. The monitor (approach_rules + --stale) watches
     `watch`; the page shows `text`. Reads the stored rows, so it is the same after a graph-only pass."""
     by = lambda k: sorted((s for s in signals if s["kind"] == k), key=lambda s: s.get("happened_on") or "9", reverse=False)
@@ -415,6 +421,11 @@ def action_for(goal: str, signals: list[dict], p: dict, cand: dict | None, day: 
     if talks:
         t = talks[0]
         return {"kind": "talk", "text": f"Go to their talk and introduce yourself afterwards.{via}", "when": t["happened_on"], "where": t["title"].replace("Talk at ", ""), "url": t.get("source_url"), "watch": "talk"}
+    # A dated chance to meet within four months beats writing cold: a conference they publish at, or an event you share.
+    near = [m for m in (meet or []) if m.get("when") and 0 <= (dt.date.fromisoformat(m["when"]) - day).days <= 120 and m["kind"] in ("conference", "attending")]
+    if near:
+        m = near[0]
+        return {"kind": "irl", "text": f"Meet them at {m['title']}: write two weeks before to ask for twenty minutes there.{via}", "when": m["when"], "where": m.get("where"), "url": m.get("url"), "watch": "forecast" if f else "opening"}
     if goal == "job":
         if op := by("opening"):
             o = op[0]
@@ -512,6 +523,46 @@ TRIGGER_TEXT = {"approach_now": "the verdict turned to approach now", "opening":
                 "new_paper": "a new paper came out", "date": "the date you chose arrived"}
 
 
+def fires_sentence(rule: dict, signals: list[dict], day: dt.date, profile: dict, meet: list[dict]) -> str | None:
+    """The watch sentence from /matches (approach_rules.triggers): the odds pass a threshold, they are speaking somewhere
+    (anywhere, or in the user's city), or they publish (anything, in the user's corner, or citing the user)."""
+    t = rule.get("triggers") or {}
+    since = rule["created_at"][:10]
+    newer = lambda kind: [x for x in signals if x["kind"] == kind and ((x["happened_on"] >= since) if x.get("happened_on") else (x.get("created_at") or "") >= rule["created_at"])]
+    if t.get("odds"):
+        f = forecast_now.get(rule["author_id"])
+        armed = float(t["odds"].get("armed") or 0)
+        # Crossing, not standing: the threshold must be above the odds at arming, and the odds must now be at or past it.
+        if f and float(t["odds"].get("p") or 1) > armed and f["p"] >= float(t["odds"].get("p") or 1):
+            return f"The odds passed {int(round(float(t['odds']['p']) * 100))}%: now {int(round(f['p'] * 100))}% (" + ", ".join(d["text"] for d in f["drivers"][:2]) + ")"
+    if t.get("travel"):
+        city = (profile.get("city") or "").lower()
+        for o in meet or []:
+            if o.get("kind") not in ("talk", "conference", "attending") or not o.get("when"):
+                continue
+            if (dt.date.fromisoformat(o["when"]) - day).days > 180:
+                continue
+            if t["travel"].get("where") == "city" and not (city and city in (o.get("where") or "").lower()):
+                continue
+            if o["kind"] == "conference" and (dt.date.fromisoformat(o["when"]) - day).days > 21:
+                continue   # a meeting they publish at: two weeks before, not months
+            return f"They will be at {o['title']}" + (f" in {o['where']}" if o.get("where") else "") + f" on {o['when']}"
+    if t.get("interest"):
+        kind = t["interest"].get("kind") or "corner"
+        if kind == "cites":
+            hit = newer("cites_you")
+            if hit:
+                return "They cited your work: " + hit[0]["title"].replace("Cited your work: ", "")
+        else:
+            hit = newer("new_paper")
+            if kind == "corner":
+                words = [w.lower() for w in re.findall(r"[A-Za-z]{4,}", (profile.get("interests") or "") + " " + ((profile.get("onboarding") or {}).get("goal") or ""))]
+                hit = [x for x in hit if any(w in (x["title"] + " " + (x.get("detail") or "")).lower() for w in words)]
+            if hit:
+                return hit[0]["title"]
+    return None
+
+
 def fires(rule: dict, signals: list[dict], level: str, day: dt.date) -> str | None:
     """The reason a rule fires today, or None. Signal rows are the prospect's current ones."""
     since = rule["created_at"][:10]
@@ -589,11 +640,12 @@ def automations(user_id: str, profile: dict, prospects: dict[str, dict], candida
             continue
         sigs = sb_get("signals", user_id=user_id, author_id=rule["author_id"]) + season_rows(goal_type(goal), day)
         level, _, _ = verdict(sigs, goal, day)
-        reason = fires(rule, sigs, level, day)
+        reason = fires_sentence(rule, sigs, day, profile, p.get("irl") or []) if rule.get("triggers") else fires(rule, sigs, level, day)
         if not reason:
             continue
         upd = {"fired_at": dt.datetime.now(dt.timezone.utc).isoformat(), "fired_reason": reason}
-        if rule.get("draft"):
+        draft = (rule.get("triggers") or {}).get("draft", rule.get("draft")) if rule.get("triggers") else rule.get("draft")
+        if draft:
             d = draft_message(profile, p, candidates.get(rule["author_id"]), reason)
             upd |= {"draft_subject": d.subject, "draft_body": d.body}
         db_patch("approach_rules", upd, user_id=user_id, author_id=rule["author_id"])
@@ -701,11 +753,22 @@ def refresh(user_id: str, p: dict, cand: dict | None, profile: dict, force: bool
     # The action item reads the stored rows (keep-kinds from earlier runs included), so a graph-only pass refreshes it too.
     goal = goal_type(profile.get("goal") or profile.get("goal_type"))
     stored = sb_get("signals", user_id=user_id, author_id=aid)
-    f = forecast_for(goal, aid) if (fresh or stale) else (p.get("forecast") or None)
+    papers = live_papers(aid, today().year - 4) if (fresh or stale) else None
+    f = forecast_for(goal, aid, papers) if (fresh or stale) else (p.get("forecast") or None)
     if f:
         forecast_now[aid] = f
-    act = action_for(goal, stored, p, cand, today(), f)
-    patch = {"action": act, "forecast": f}
+    # In person: talks, the meetings they publish at, the user's own events, the same city. Recomputed on a full refresh;
+    # a graph-only pass keeps what is stored (the conference lookups are cached per venue anyway).
+    if fresh or stale:
+        try:
+            meet = irl.irl_for(p, stored, papers or [], profile, attending_rows.get(user_id) or [], today(), ((cand or {}).get("profile") or {}).get("topics") or [])
+        except Exception as ex:
+            print(f"irl failed for {p['label']}:", ex, file=sys.stderr)
+            meet = p.get("irl") or []
+    else:
+        meet = p.get("irl") or []
+    act = action_for(goal, stored, p, cand, today(), f, meet)
+    patch = {"action": act, "forecast": f, "irl": meet}
     if fresh or stale:
         patch["checked_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
     db_patch("prospects", patch, user_id=user_id, author_id=aid)
@@ -727,6 +790,10 @@ def run(user_id: str, force: bool = False, goal: str | None = None, only: str | 
         known_links.update(l["author_id"] for l in sb_get("user_links", user_id=user_id, source="known", select="author_id"))
     except Exception:
         pass
+    try:
+        attending_rows[user_id] = sb_get("attending", user_id=user_id)
+    except Exception:
+        attending_rows[user_id] = []
     rows = sb_get("candidates", user_id=user_id)
     candidates = {c["author_id"]: c for c in selected(rows)}
     existing = {p["author_id"]: p for p in sb_get("prospects", user_id=user_id)}

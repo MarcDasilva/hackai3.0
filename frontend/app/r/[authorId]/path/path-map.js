@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as T from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { buildFigure, FINISHES, FLOOR } from "../../../mii/build";
@@ -26,12 +26,18 @@ const pathKey = view => view.nodes.map(n => n.id).join(">");
  * click. Names and hop labels are HTML pinned to projected points every frame. Paths are added as the
  * search finds them: nothing already on the map re-enters when an alternative lands.
  */
-export default function PathMap({ views, sel, profile, anchored, short, Evidence, anchorWord = "via" }) {
+export default function PathMap({ views, sel, profile, anchored, short, Evidence, anchorWord = "via", spacious = false, onSelect, selfTag = true }) {
   const canvas = useRef(null), wrap = useRef(null);
   const nameEls = useRef(new Map()), hopEls = useRef(new Map());
   const world = useRef(null);
-  const hot = useRef(null);
-  const setHot = id => { hot.current = id; if (canvas.current) canvas.current.style.cursor = id == null ? "" : "pointer"; };
+  const hot = useRef(null), hotTrack = useRef(null);
+  const selectRef = useRef(onSelect); selectRef.current = onSelect;
+  const [pinned, setPinned] = useState(null);   // a hop whose evidence stays open after a click, so its links can be reached
+  const setHot = (id, track = null) => {
+    hot.current = id; hotTrack.current = track;
+    const w = world.current;
+    if (canvas.current && !(w && w.drag)) canvas.current.style.cursor = id != null || track != null ? "pointer" : "grab";
+  };
 
   useEffect(() => {
     const el = canvas.current, box = wrap.current;
@@ -55,9 +61,12 @@ export default function PathMap({ views, sel, profile, anchored, short, Evidence
     const ground = new T.Mesh(geo, new T.ShadowMaterial({ opacity: 0.16 })); ground.receiveShadow = true; sc.add(ground);
 
     const cam = new T.PerspectiveCamera(30, 1, 0.1, 80);
-    const w = { sc, cam, figs: new Map(), tracks: new Map(), pts: new Map(), span: 8, t0: performance.now() / 1000,
+    const w = { sc, cam, figs: new Map(), tracks: new Map(), pts: new Map(), picks: [], viewIndex: new Map(), span: 8, t0: performance.now() / 1000,
       ink: new T.MeshStandardMaterial({ color: INK, roughness: 0.8 }), grey: new T.MeshStandardMaterial({ color: GREY, roughness: 0.9 }),
-      bead: new T.SphereGeometry(1, 10, 8) };
+      bead: new T.SphereGeometry(1, 10, 8), pickMat: new T.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+      // The camera the cursor drives: drag turns and tilts, wheel zooms, shift-drag or a second button pans. Until the
+      // first touch the map sways by itself; after it the user has the camera and the sway stops.
+      orbit: { az: 0, el: 0.8, zoom: 1, pan: new T.Vector3(0, 0, 0), user: false }, drag: null };
     world.current = w;
     const fit = () => {
       const bw = box.clientWidth, bh = box.clientHeight; renderer.setSize(bw, bh, false); cam.aspect = bw / bh; cam.updateProjectionMatrix();
@@ -75,11 +84,55 @@ export default function PathMap({ views, sel, profile, anchored, short, Evidence
       aim.x = ndc.x; aim.y = ndc.y;
       ray.setFromCamera(ndc, cam);
       const hit = ray.intersectObjects([...w.figs.values()].map(f => f.g), true)[0];
-      setHot(hit ? hit.object.userData.node : null);
+      if (hit) return setHot(hit.object.userData.node);
+      const tr = ray.intersectObjects(w.picks, false)[0];   // a track: the fat invisible tube around each hop
+      setHot(null, tr ? tr.object.userData.key : null);
     };
     const leave = () => setHot(null);
-    const click = () => { if (hot.current != null) window.location.assign(`/r/${encodeURIComponent(hot.current)}`); };
-    el.addEventListener("pointermove", pick); el.addEventListener("pointerleave", leave); el.addEventListener("click", click);
+    const o = w.orbit;
+    const down = e => {
+      if (e.button !== 0 && e.button !== 1 && e.button !== 2) return;
+      w.drag = { x: e.clientX, y: e.clientY, moved: false, pan: e.button !== 0 || e.shiftKey };
+      el.setPointerCapture?.(e.pointerId);
+    };
+    const move = e => {
+      if (!w.drag) return pick(e);
+      const dx = e.clientX - w.drag.x, dy = e.clientY - w.drag.y;
+      if (!w.drag.moved && Math.hypot(dx, dy) < 4) return;
+      w.drag.moved = true; o.user = true; el.style.cursor = "grabbing";
+      if (w.drag.pan) {
+        // Pan in the camera's own right and up, scaled to the distance so one pixel is one pixel at any zoom.
+        const d = (cam.userData.dist || 12) * o.zoom, k = d / el.clientHeight * 1.6;
+        const right = new T.Vector3().setFromMatrixColumn(cam.matrixWorld, 0), up = new T.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
+        o.pan.addScaledVector(right, -dx * k).addScaledVector(up, dy * k);
+      } else {
+        o.az -= dx * 0.005;
+        o.el = Math.min(1.5, Math.max(0.22, o.el + dy * 0.004));
+      }
+      w.drag.x = e.clientX; w.drag.y = e.clientY;
+    };
+    const up = e => {
+      const d = w.drag; w.drag = null; el.style.cursor = "grab";
+      if (!d) return;
+      if (d.moved) return;
+      // A click, not a drag. A figure on the drawn route opens the profile; one on an alternative selects that
+      // route, as does the route's own line. Anything else unpins an open evidence card.
+      pick(e);
+      const chosenKey = w.chosenKey;
+      if (hot.current != null) {
+        const onChosen = w.tracks.get(chosenKey)?.ids.has(hot.current);
+        const alt = [...w.tracks.values()].find(t => t !== w.tracks.get(chosenKey) && t.ids.has(hot.current));
+        if (!onChosen && alt && selectRef.current) return selectRef.current(w.viewIndex.get(alt.key));
+        return window.location.assign(`/r/${encodeURIComponent(hot.current)}`);
+      }
+      if (hotTrack.current != null && hotTrack.current !== chosenKey && selectRef.current) return selectRef.current(w.viewIndex.get(hotTrack.current));
+      setPinned(null);
+    };
+    const wheel = e => { e.preventDefault(); o.user = true; o.zoom = Math.min(3, Math.max(0.45, o.zoom * Math.exp(e.deltaY * 0.0012))); };
+    const menu = e => e.preventDefault();
+    el.style.cursor = "grab"; el.style.touchAction = "none";
+    el.addEventListener("pointerdown", down); el.addEventListener("pointermove", move); el.addEventListener("pointerup", up);
+    el.addEventListener("pointerleave", leave); el.addEventListener("wheel", wheel, { passive: false }); el.addEventListener("contextmenu", menu);
 
     const tmp = new T.Vector3();
     const place = (node, p, dy) => {
@@ -88,19 +141,54 @@ export default function PathMap({ views, sel, profile, anchored, short, Evidence
       node.style.left = `${((tmp.x + 1) / 2) * 100}%`; node.style.top = `${((1 - tmp.y) / 2) * 100}%`;
       node.style.transform = `translate(-50%, ${dy}px)`;
     };
+    // Labels must not sit on each other: after projection, any two that overlap are pushed apart vertically, names
+    // down and hop labels up, a few passes, and the push is kept in a separate transform so projection stays simple.
+    const declutter = () => {
+      const items = [], boxR = box.getBoundingClientRect();
+      for (const n of nameEls.current.values()) items.push({ el: n, dir: 1, base: 8 });
+      for (const h of hopEls.current.values()) items.push({ el: h, dir: -1, base: -40 });
+      for (const it of items) { it.shift = 0; it.r = it.el.getBoundingClientRect(); }
+      // Figures are obstacles too: the box from a figure's feet to its head on screen, which a label of another lane
+      // must not sit on. Labels move (names down, hop labels up); figures never do.
+      const walls = [];
+      for (const f of w.figs.values()) {
+        const foot = tmp.set(f.p.x, f.p.y + HOVER, f.p.z).project(cam), fx = ((foot.x + 1) / 2) * boxR.width + boxR.left, fy = ((1 - foot.y) / 2) * boxR.height + boxR.top;
+        const head = tmp.set(f.p.x, f.p.y + HOVER + 5.2 * Math.max(0.01, f.s), f.p.z).project(cam), hy = ((1 - head.y) / 2) * boxR.height + boxR.top;
+        const half = Math.max(10, (fy - hy) * 0.32);
+        walls.push({ r: DOMRectReadOnly.fromRect({ x: fx - half, y: hy, width: half * 2, height: Math.max(1, fy - hy) }), dir: 0 });
+      }
+      const fixed = items.concat(walls);
+      for (let pass = 0; pass < 3; pass++) {
+        for (let i = 0; i < items.length; i++) for (let j = 0; j < fixed.length; j++) {
+          const a = items[i], b = fixed[j];
+          if (a === b || (j < items.length && j <= i)) continue;
+          const ox = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left), oy = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
+          if (ox <= 0 || oy <= 0) continue;
+          const moveDown = a.dir === 1 ? a : b.dir === 1 ? b : null, moveUp = a.dir === -1 ? a : b.dir === -1 ? b : null;
+          const push = oy + 4;
+          const shiftOf = (it, dy) => { it.shift += dy; it.r = DOMRectReadOnly.fromRect({ x: it.r.x, y: it.r.y + dy, width: it.r.width, height: it.r.height }); };
+          if (moveDown && (!moveUp || moveDown.r.top >= moveUp.r.top)) shiftOf(moveDown, push);
+          else if (moveUp) shiftOf(moveUp, -push);
+        }
+      }
+      // A push is a nudge, not a relocation: past 70px a label is better overlapping than orphaned far from its figure.
+      for (const it of items) if (it.shift) it.el.style.transform = `translate(-50%, ${it.base + Math.max(-70, Math.min(70, it.shift))}px)`;
+      // Far out, the alternatives' hop labels are clutter: the lines still show the routes.
+      box.toggleAttribute("data-far", o.zoom > 1.6);
+    };
     let last = performance.now();
     renderer.setAnimationLoop(() => {
       const now = performance.now(), dt = Math.min((now - last) / 1000, 0.05), t = now / 1000; last = now;
-      // Camera: about 30 degrees above the ground, a slow drift plus a touch of pointer parallax; both off under reduced motion.
-      const d = cam.userData.dist || 12, sway = still ? 0 : 1;
-      const ax = (Math.sin(t * 0.13) * 0.06 + aim.x * 0.05) * sway, ay = (aim.y * 0.03) * sway;
-      cam.position.set(Math.sin(ax) * d, d * (0.56 + ay), Math.cos(ax) * d * 0.83);
-      cam.lookAt(0, 0.1, 0.2);
+      // Camera: the orbit the cursor set, or a slow drift with a touch of pointer parallax before anyone touched it.
+      const d = (cam.userData.dist || 12) * o.zoom, sway = still || o.user ? 0 : 1;
+      const ax = o.az + (Math.sin(t * 0.13) * 0.06 + aim.x * 0.05) * sway, ay = (aim.y * 0.03) * sway;
+      cam.position.set(o.pan.x + Math.sin(ax) * d, o.pan.y + d * (o.el + ay), o.pan.z + Math.cos(ax) * d * 0.83);
+      cam.lookAt(o.pan.x, o.pan.y + 0.1, o.pan.z + 0.2);
       const h = hot.current;
       let i = 0;
       for (const [id, f] of w.figs) {
         // Entrance: each figure springs up in turn from when it was added. Then: the hovered one grows, the rest step back.
-        const age = t - f.born, target = age < 0 ? 0 : (h == null ? 1 : h === id ? GROW : SHRINK) * FIG;
+        const age = t - f.born, target = age < 0 ? 0 : (h == null ? 1 : h === id ? GROW : SHRINK) * (w.fig || FIG);
         if (still) f.s = target;
         else { f.v += ((target - f.s) * 140 - f.v * 13) * dt; f.s += f.v * dt; }
         f.pivot.scale.setScalar(Math.max(0, f.s));
@@ -112,10 +200,12 @@ export default function PathMap({ views, sel, profile, anchored, short, Evidence
         i++;
       }
       for (const tr of w.tracks.values()) tr.mids.forEach((m, k) => place(hopEls.current.get(`${tr.key}#${k}`), m, -40));
+      declutter();
       renderer.render(sc, cam);
     });
     return () => {
-      ro.disconnect(); el.removeEventListener("pointermove", pick); el.removeEventListener("pointerleave", leave); el.removeEventListener("click", click);
+      ro.disconnect(); el.removeEventListener("pointerdown", down); el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointerleave", leave); el.removeEventListener("wheel", wheel); el.removeEventListener("contextmenu", menu);
       renderer.setAnimationLoop(null); sc.traverse(o => { o.geometry?.dispose?.(); o.material?.dispose?.(); }); renderer.dispose(); world.current = null;
     };
   }, []);
@@ -124,14 +214,18 @@ export default function PathMap({ views, sel, profile, anchored, short, Evidence
   useEffect(() => {
     const w = world.current; if (!w || !views.length) return;
     const longest = Math.max(...views.map(v => v.nodes.length));
-    const width = Math.min(11, 3 * (longest - 1));
+    // spacious (the expanded modal): more room between people, wider lanes, larger figures.
+    const width = Math.min(spacious ? 20 : 11, (spacious ? 4.8 : 3) * (longest - 1));
+    const lanes = spacious ? [0, 6.2, -6.2] : LANES;
+    w.viewIndex = new Map(views.map((v, i) => [pathKey(v), i]));
+    w.fig = FIG * (spacious ? 1.25 : 1);
     const source = views[0].nodes[0], target = views[0].nodes.at(-1);
     const put = (id, x, z) => { if (!w.pts.has(id)) w.pts.set(id, new T.Vector3(x, height(x, z), z)); return w.pts.get(id); };
     put(source.id, -width / 2, 0); put(target.id, width / 2, 0);
     views.forEach(view => {
       const key = pathKey(view);
       if (w.tracks.has(key)) return;
-      const lane = LANES[w.tracks.size % LANES.length];
+      const lane = lanes[w.tracks.size % lanes.length];
       const n = view.nodes.length;
       view.nodes.forEach((node, i) => {
         if (i === 0 || i === n - 1) return;
@@ -166,6 +260,10 @@ export default function PathMap({ views, sel, profile, anchored, short, Evidence
           line.setMatrixAt(k - 1, m4.makeScale(r, r, r).setPosition(q));
         }
         line.castShadow = true; w.sc.add(line); beads.push(line);
+        // An invisible tube around the hop is what the cursor hits: beads are too small to click.
+        const len = a.distanceTo(b), tube = new T.Mesh(new T.CylinderGeometry(0.28, 0.28, len, 8, 1, true), w.pickMat);
+        tube.position.copy(a).lerp(b, 0.5); tube.position.y += 0.1; tube.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+        tube.userData.key = key; w.sc.add(tube); w.picks.push(tube);
         // First and last hops carry their label nearer the middle person: at the two ends every lane converges.
         const at = i === 0 ? 0.64 : i === view.hops.length - 1 ? 0.36 : 0.5;
         const m = a.clone().lerp(b, at); m.y = height(m.x, m.z); mids.push(m);
@@ -176,9 +274,10 @@ export default function PathMap({ views, sel, profile, anchored, short, Evidence
     wrap.current?.setAttribute("data-paths", String(w.tracks.size));
     // Colour: the selected path in ink and full colour, everyone and everything else grey.
     const chosen = w.tracks.get(pathKey(views[sel] || views[0]));
+    w.chosenKey = chosen?.key;
     for (const tr of w.tracks.values()) tr.beads.forEach(b => { b.material = tr === chosen ? w.ink : w.grey; });
     for (const [id, f] of w.figs) f.mats.forEach(({ o, full, grey }) => { o.material = chosen?.ids.has(id) ? full : grey; });
-  }, [views, sel, profile.figure]);
+  }, [views, sel, profile.figure, spacious]);
 
   // Unique people in first-seen order, and every path's hops, for the HTML layer.
   const seen = new Map();
@@ -193,9 +292,10 @@ export default function PathMap({ views, sel, profile, anchored, short, Evidence
       {people.map(node => (
         <a key={node.id} ref={e => { if (e) nameEls.current.set(node.id, e); else nameEls.current.delete(node.id); }} href={`/r/${encodeURIComponent(node.id)}`}
           className={["map-name", node.id === source && "map-start", node.id === target && "map-end", !onChosen.has(node.id) && "map-alt", !node.expanded && node.id !== source && "map-stub"].filter(Boolean).join(" ")}
+          onClick={e => { if (!onChosen.has(node.id) && onSelect) { e.preventDefault(); const i = views.findIndex(v => v.nodes.some(n => n.id === node.id)); if (i >= 0) onSelect(i); } }}
           onMouseEnter={() => setHot(node.id)} onMouseLeave={() => setHot(null)} onFocus={() => setHot(node.id)} onBlur={() => setHot(null)}>
           <b>{node.id === source ? profile.display_name : node.name}</b>
-          {node.id === source && <span className="chain-you">you</span>}
+          {node.id === source && selfTag && <span className="chain-you">you</span>}
           <small>{node.id === source && anchored ? `${anchorWord} ${node.name}` : node.institution || (node.id !== source && !node.expanded ? "not yet expanded" : "")}</small>
         </a>
       ))}
@@ -203,8 +303,9 @@ export default function PathMap({ views, sel, profile, anchored, short, Evidence
         const k = `${pathKey(view)}#${i}`;
         return (
           <div key={k} ref={e => { if (e) hopEls.current.set(k, e); else hopEls.current.delete(k); }}
-            className={pathKey(view) === chosenKey ? "map-hop" : "map-hop map-alt"} data-type={hop.type}>
-            <p className="chain-label">{short(hop)} <span className="chain-prob">{hop.probability.toFixed(2)}</span></p>
+            className={pathKey(view) === chosenKey ? "map-hop" : "map-hop map-alt"} data-type={hop.type} data-pinned={pinned === k ? "" : undefined}
+            onClick={() => { if (pathKey(view) !== chosenKey && onSelect) return onSelect(views.indexOf(view)); setPinned(p => (p === k ? null : k)); }}>
+            <p className="chain-label">{short(hop)}</p>
             <Evidence hop={hop} />
           </div>
         );
