@@ -1,0 +1,116 @@
+%% Prospect: system diagram. Lucidchart: File > Import > Mermaid (or paste into a Mermaid shape).
+%% Read top to bottom: what the user does, what runs for them, what it reads, where it lives.
+flowchart TB
+
+  subgraph USER["1 · The user — Next.js app"]
+    direction LR
+    W["Welcome<br/>profile · CV · own photo<br/>three questions from your figure"]
+    MT["Matches<br/>ten best fits as figures<br/>3D route map · verdict<br/>automation · photo link"]
+    PR["Prospects<br/>everyone watched, grouped:<br/>approach now · soon · wait · hold"]
+    AT["Atlas · Graph · Researcher · Path<br/>browse the map, open anyone,<br/>see the chain of introductions"]
+    W --> MT --> PR
+  end
+
+  subgraph NEXT["2 · Next.js server"]
+    direction LR
+    CAND["/api/candidate<br/>Claude reads the CV and links<br/>→ a profile shaped like a researcher card"]
+    RES["/api/research<br/>spawns the pipeline, streams<br/>its events back to the page"]
+  end
+
+  subgraph PIPE["3 · Pipeline — Python, LangGraph, one run per user"]
+    direction LR
+    G["graph.py — find people<br/>plan queries → search agents on OpenAlex<br/>→ shortlist → profiles → rank → read homepages<br/>→ 30 candidates"]
+    C["connect.py — make links<br/>embed candidate → nearest on the map<br/>→ OpenAlex co-authors, beam search off the map<br/>→ write hops → find_path → top 10 routed"]
+    H["headshots.py — faces<br/>pages → portrait picker → face model<br/>→ one clear face per candidate and connector hop"]
+    P["prospect.py — when to approach<br/>seed prospects → signals (SQL · web · OpenAlex)<br/>→ verdict → fire automations → draft the note"]
+    G --> C --> H --> P
+  end
+
+  subgraph SRC["4 · Outside sources"]
+    direction LR
+    OA["OpenAlex API<br/>authors · works · affiliations<br/>keyed, daily credits"]
+    WEB["Homepages & lab pages<br/>browser headers,<br/>reader proxy when blocked"]
+    DDG["DuckDuckGo<br/>finds the faculty page<br/>from a name"]
+    WD["Wikidata · Wikimedia<br/>last-resort portrait"]
+    LLM["LLM<br/>Claude Sonnet via OpenRouter (+ Exa web)<br/>or local Qwen via LM Studio"]
+  end
+
+  subgraph ML["5 · Models on Modal"]
+    direction LR
+    EMB["Matcher embedding<br/>bge-base fine-tuned on researcher ↔ goal pairs<br/>768-d · same weights as a local fallback"]
+    FACE["Face model<br/>InsightFace buffalo_l<br/>detect + 512-d embed"]
+    FS["Face service — FastAPI<br/>POST /self: your face, once<br/>POST /photos: match every face<br/>→ user link + photo hop"]
+  end
+
+  subgraph DB["6 · Supabase — Postgres + pgvector · RLS · Auth · Storage"]
+    direction LR
+    MAP[("The map<br/>researchers · papers<br/>researcher_edges · path_edges<br/>institutions")]
+    SQL["SQL functions<br/>find_path — bidirectional best-first, cost −ln p + hop penalty<br/>hop_probability — recent co-author 1.0 · same dept 0.9 · photo = similarity<br/>prospect_graph_signals · nearest_researchers · meet · link_edges<br/>match_researcher_faces · save_photo_matches · refresh_path_edges"]
+    USR[("Per user<br/>profiles · candidates · prospects<br/>signals · attending · approach_rules · runs")]
+    FAC[("Faces<br/>researcher_faces (pgvector) · user_faces<br/>photo_uploads · photo_faces · user_links<br/>buckets: face-images · group-photos")]
+  end
+
+  subgraph CRAWL["7 · Crawler — separate repo, Windows desktop"]
+    direction LR
+    CR["OpenAlex queue crawl<br/>seeds → depth 2 · resumable"]
+    BE["build_edges<br/>co-author weight by recency and author count<br/>supervision inferred · probability per pair"]
+    UP["upload_supabase<br/>then refresh_path_edges()"]
+    CR --> BE --> UP
+  end
+
+  %% user → server → pipeline
+  W -- "CV, links, photo" --> CAND
+  W -- "start" --> RES
+  RES -- "runs · streams events" --> G
+  CAND -- "candidate profile" --> USR
+
+  %% pipeline → sources and models
+  G -- "search" --> OA
+  G -- "queries · homepage reads" --> LLM
+  G -- "rank" --> EMB
+  C -- "co-authors · affiliations" --> OA
+  C -- "embed" --> EMB
+  H -- "pages" --> WEB
+  H -- "no page" --> DDG
+  H -- "still none" --> WD
+  H -- "one clear face?" --> FACE
+  P -- "new works · citations" --> OA
+  P -- "openings · talks · the draft" --> LLM
+
+  %% pipeline → database
+  G -- "candidates" --> USR
+  C -- "hops · routes · nearest · meet" --> SQL
+  H -- "faces" --> FAC
+  P -- "prospects · signals · fired rules" --> USR
+  P -- "graph signals" --> SQL
+
+  %% pages → database and faces
+  MT -- "candidates · signals · rules" --> USR
+  MT -- "live alternatives (find_path)" --> SQL
+  MT -- "own photo · group photo" --> FS
+  PR -- "prospects · attending" --> USR
+  AT -- "the map" --> MAP
+
+  %% face service
+  FS -- "embed" --> FACE
+  FS -- "match · save" --> FAC
+  FS -- "photo hop" --> SQL
+
+  %% inside the database
+  SQL --- MAP
+  SQL --- FAC
+  SQL --- USR
+
+  %% crawler
+  UP -- "2.7k researchers · 345k papers · 1.9M edges" --> MAP
+
+  classDef user fill:#fdfdf9,stroke:#242922,color:#242922
+  classDef pipe fill:#f3efe6,stroke:#242922,color:#242922
+  classDef src fill:#ffffff,stroke:#8b9087,color:#242922,stroke-dasharray:4 3
+  classDef db fill:#e9ede4,stroke:#242922,color:#242922
+  classDef ml fill:#fbe9e1,stroke:#dc552b,color:#242922
+  class W,MT,PR,AT,CAND,RES user
+  class G,C,H,P pipe
+  class OA,WEB,DDG,WD,LLM src
+  class MAP,USR,FAC,SQL,CR,BE,UP db
+  class EMB,FACE,FS ml
