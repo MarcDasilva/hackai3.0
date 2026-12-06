@@ -99,7 +99,8 @@ def oa_get(path: str, **params) -> dict:
             keys.pop(0)
             continue
         time.sleep(wait)
-    r.raise_for_status()
+    if r.is_error:   # not raise_for_status: its message carries the full URL, api_key included, into the logs
+        raise httpx.HTTPStatusError(f"OpenAlex {r.status_code} on {path}", request=r.request, response=r)
     return r.json()
 
 
@@ -177,8 +178,10 @@ def _id(url: str | None) -> str | None:
 
 
 def resolve(profile: dict) -> str | None:
-    """OpenAlex author id for a profile. ponytail: a name with no institution match takes the top hit;
-    add a topic check if that misroutes."""
+    """OpenAlex author id for a profile: its own id, its ORCID, else a name search confirmed by the institution.
+    No confirmation, no id: a common name's top hit is often someone else (a namesake physician, say), and a
+    wrong id brings in the wrong person's papers, row and links. Only a lone hit for a profile with no
+    institution to check is taken as is."""
     if profile.get("openalex_id"):
         return profile["openalex_id"]
     if profile.get("orcid"):
@@ -196,7 +199,7 @@ def resolve(profile: dict) -> str | None:
                 [a["institution"]["display_name"].lower() for a in h.get("affiliations") or []]
         if words and any(words & set(n.replace(",", " ").split()) for n in names):
             return _id(h["id"])
-    return _id(hits[0]["id"])
+    return _id(hits[0]["id"]) if len(hits) == 1 and not words else None
 
 
 def works_of(author_id: str) -> list[dict]:
@@ -246,7 +249,9 @@ def affiliation(author_id: str, works: list[dict]) -> dict:
 
 def colleagues(author_id: str, aff: dict) -> dict[str, dict]:
     """Department colleagues, as the crawler finds them: the institution's recent works whose affiliation text
-    names the department, keeping authors whose own affiliation on them names it too. Most papers first."""
+    names the department, keeping authors whose OWN authorship names it AND lists the same institution (the
+    works filter alone lets a coauthor's "Department of Computer Science" at another school through). Most
+    papers first."""
     if not aff.get("department") or not aff.get("institution_id"):
         return {}
     dept = aff["department"]
@@ -260,8 +265,11 @@ def colleagues(author_id: str, aff: dict) -> dict[str, dict]:
             cid = _id(au["author"].get("id"))
             if not cid or cid == author_id or not any(dept.lower() in s.lower() for s in au.get("raw_affiliation_strings") or []):
                 continue
+            if aff["institution_id"] not in {_id(i.get("id")) for i in au.get("institutions") or []}:
+                continue
             c = out.setdefault(cid, {"author_id": cid, "name": au["author"].get("display_name"), "type": "same_department",
-                                     "institution": (au.get("institutions") or [{}])[0].get("display_name"), "papers": 0})
+                                     "institution": (au.get("institutions") or [{}])[0].get("display_name"), "papers": 0,
+                                     "department": dept})
             c["papers"] += 1
     return dict(sorted(out.items(), key=lambda kv: -kv[1]["papers"])[:COLLEAGUES])
 
@@ -317,7 +325,7 @@ def edge(near: dict, far: dict, stats: dict | None = None, type: str | None = No
     return {"a": near["author_id"], "a_name": near["name"], "b": far["author_id"], "b_name": far["name"],
             "b_institution": far.get("institution"), "joint_papers": stats.get("joint_papers"),
             "last_joint_year": stats.get("last_joint_year"), "evidence_paper_ids": stats.get("evidence_paper_ids"),
-            "type": type or stats.get("type") or "coauthor"}
+            "department": stats.get("department"), "type": type or stats.get("type") or "coauthor"}
 
 
 def person(x: dict, via: str) -> dict:

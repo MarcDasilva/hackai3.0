@@ -3,3 +3,5 @@ __pycache__/
 *.pyc
 data/
 .env
+export-*.tar.gz
+*.local.cmd

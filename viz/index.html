@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Researcher graph</title>
+<script src="https://cdn.jsdelivr.net/npm/force-graph@1/dist/force-graph.min.js"></script>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1220; color: #e2e8f0;
+               font: 13px/1.4 system-ui, sans-serif; }
+  .panel { position: fixed; top: 12px; background: rgba(15, 23, 42, .88); border: 1px solid #334155;
+           border-radius: 8px; padding: 10px 12px; }
+  #counters { left: 12px; display: grid; grid-template-columns: auto auto; gap: 2px 14px; }
+  #counters b { text-align: right; font-variant-numeric: tabular-nums; }
+  #note { grid-column: 1 / 3; color: #fbbf24; min-height: 1.4em; }
+  #controls { right: 12px; width: 230px; display: grid; gap: 8px; }
+  #controls label { display: grid; gap: 2px; }
+  #controls label.row { display: flex; align-items: center; gap: 6px; }
+  input[type=search], input[type=number], button { font: inherit; padding: 5px 8px; border-radius: 6px;
+           border: 1px solid #475569; background: #1e293b; color: inherit; }
+  button { cursor: pointer; }
+  input[type=range] { width: 100%; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; }
+</style>
+</head>
+<body>
+<div id="graph"></div>
+
+<div id="counters" class="panel" aria-live="off">
+  <span>Discovered</span><b id="c-discovered">0</b>
+  <span>Expanded</span><b id="c-expanded">0</b>
+  <span>Queued</span><b id="c-queued">0</b>
+  <span>Failed</span><b id="c-failed">0</b>
+  <span>Edges</span><b id="c-edges">0</b>
+  <span>Researchers / min</span><b id="c-per_minute">0</b>
+  <span>On screen</span><b id="c-shown">0</b>
+  <span id="note"></span>
+</div>
+
+<div id="controls" class="panel">
+  <input id="search" type="search" placeholder="Search by name, Enter to jump" aria-label="Search by name">
+  <label>Max depth: <output id="depthOut">6</output>
+    <input id="depth" type="range" min="0" max="6" value="6"></label>
+  <label>Min joint papers: <output id="minjpOut">2</output>
+    <input id="minjp" type="range" min="1" max="20" value="2"></label>
+  <label>Max nodes on screen <input id="cap" type="number" min="100" step="100" value="3000"></label>
+  <label class="row"><input id="showQueued" type="checkbox" checked> Show queued researchers</label>
+  <button id="pause">Pause updates</button>
+  <div class="legend">
+    <span><i class="dot" style="background:#f59e0b"></i>seed</span>
+    <span><i class="dot" style="background:#3b82f6"></i>expanded</span>
+    <span><i class="dot" style="background:#94a3b8"></i>queued</span>
+    <span><i class="dot" style="background:#ef4444"></i>failed</span>
+  </div>
+</div>
+
+<script>
+const COLOR = {seed: '#f59e0b', expanded: '#3b82f6', queued: 'rgba(148,163,184,.45)', failed: '#ef4444'};
+const DIM = 'rgba(100,116,139,.15)';
+const $ = id => document.getElementById(id);
+const nodes = new Map(), links = new Map(), done = new Set(), seeds = new Set();
+let failed = new Set(), neighbours = new Set(), selected = null, query = '';
+let edgesOffset = 0, doneOffset = 0, paused = false;
+
+const status = n => seeds.has(n.id) ? 'seed' : failed.has(n.id) ? 'failed' : done.has(n.id) ? 'expanded' : 'queued';
+// Names come from the API and nodeLabel renders HTML — unescaped, a name could inject markup.
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+
+function colour(n) {
+  if (query) return n.name.toLowerCase().includes(query) ? '#f472b6' : DIM;
+  if (selected && n !== selected && !neighbours.has(n.id)) return DIM;
+  return COLOR[status(n)];
+}
+
+const Graph = new ForceGraph($('graph'))
+  .backgroundColor('#0b1220')
+  .nodeRelSize(3)
+  .nodeVal(n => (status(n) === 'queued' ? 0.5 : 2) + Math.min(n.deg, 80) * 0.4)
+  .nodeColor(colour)
+  .nodeLabel(n => `<b>${esc(n.name)}</b><br>${esc(n.inst || 'institution unknown')}<br>depth ${n.depth}, ${status(n)}`)
+  .linkWidth(l => Math.min(6, 0.4 + Math.log2(l.jp)))
+  .linkColor(l => selected && l.a !== selected.id && l.b !== selected.id ? DIM : 'rgba(148,163,184,.3)')
+  .d3AlphaDecay(0.05)
+  .cooldownTime(6000)
+  .onNodeClick(n => {
+    select(n);
+    window.open('https://openalex.org/' + encodeURIComponent(n.id), '_blank', 'noopener');
+  })
+  .onBackgroundClick(() => select(null));
+// Frame the graph once it first settles; after that the view is the user's.
+let fitted = false;
+Graph.onEngineStop(() => { if (!fitted && nodes.size) { fitted = true; Graph.zoomToFit(600, 80); } });
+
+function repaint() { Graph.nodeColor(Graph.nodeColor()).linkColor(Graph.linkColor()); }
+
+function select(n) {
+  selected = n;
+  neighbours = new Set();
+  if (n) for (const l of links.values()) {
+    if (l.a === n.id) neighbours.add(l.b);
+    if (l.b === n.id) neighbours.add(l.a);
+  }
+  repaint();
+}
+
+function node(id, name, inst, depth, near) {
+  let n = nodes.get(id);
+  if (!n) {
+    n = {id, name: name || id, inst: inst || '', depth: depth ?? 0, deg: 0};
+    // Start next to the researcher who led here, so new nodes grow out of the graph instead of
+    // flying in from the centre.
+    if (near && near.x != null) { n.x = near.x + (Math.random() - .5) * 40; n.y = near.y + (Math.random() - .5) * 40; }
+    nodes.set(id, n);
+  } else {
+    if (name) n.name = name;
+    if (inst) n.inst = inst;
+  }
+  return n;
+}
+
+// Rebuilds what is on screen from everything known. Node objects are REUSED, so positions carry
+// over and the layout never restarts.
+function refresh() {
+  const maxDepth = +$('depth').value, minJP = +$('minjp').value, cap = Math.max(100, +$('cap').value || 3000);
+  const showQueued = $('showQueued').checked;
+  const ok = n => n.depth <= maxDepth && (showQueued || status(n) !== 'queued');
+  for (const n of nodes.values()) n.deg = 0;
+  let vis = [];
+  for (const l of links.values()) {
+    const a = nodes.get(l.a), b = nodes.get(l.b);
+    if (l.jp >= minJP && ok(a) && ok(b)) { vis.push(l); a.deg++; b.deg++; }
+  }
+  let keep = [...nodes.values()].filter(n => ok(n) && (n.deg > 0 || seeds.has(n.id)));
+  if (keep.length > cap) {  // keep the best-connected, and always the seeds
+    keep.sort((x, y) => (seeds.has(y.id) - seeds.has(x.id)) || y.deg - x.deg);
+    keep.length = cap;
+    const ids = new Set(keep.map(n => n.id));
+    vis = vis.filter(l => ids.has(l.a) && ids.has(l.b));
+  }
+  $('c-shown').textContent = keep.length.toLocaleString();
+  Graph.graphData({nodes: keep, links: vis});
+}
+
+function apply(u) {
+  let changed = false;
+  for (const id of u.seeds) if (!seeds.has(id)) { seeds.add(id); node(id, null, null, 0); changed = true; }
+  const K = Object.fromEntries(u.edge_keys.map((k, i) => [k, i]));
+  for (const e of u.edges) {
+    const depthB = e[K.depth_b] ?? 1;
+    const a = node(e[K.a], e[K.a_name], null, Math.max(0, depthB - 1));
+    node(e[K.b], e[K.b_name], e[K.b_institution], depthB, a);
+    const [x, y] = e[K.a] < e[K.b] ? [e[K.a], e[K.b]] : [e[K.b], e[K.a]];
+    const key = x + '|' + y, jp = e[K.joint_papers] || 1, l = links.get(key);
+    if (!l) { links.set(key, {a: x, b: y, source: x, target: y, jp}); changed = true; }
+    else if (jp > l.jp) { l.jp = jp; changed = true; }  // repeated edges merge, highest count wins
+  }
+  for (const id of u.done) if (!done.has(id)) { done.add(id); changed = true; }
+  failed = new Set(u.failed);
+  for (const k in u.counts) $('c-' + k).textContent = u.counts[k].toLocaleString();
+  edgesOffset = u.edges_offset;
+  doneOffset = u.done_offset;
+  if (changed) refresh(); else repaint();
+}
+
+async function poll() {
+  let wait = 2000;
+  if (!paused) {
+    try {
+      const u = await (await fetch(`/updates?edges_offset=${edgesOffset}&done_offset=${doneOffset}`)).json();
+      if (u.reset) return location.reload();
+      apply(u);
+      $('note').textContent = '';
+      if (u.more) wait = 50;
+    } catch (err) {
+      $('note').textContent = 'Server unreachable, retrying';
+    }
+  }
+  setTimeout(poll, wait);
+}
+
+for (const [id, out] of [['depth', 'depthOut'], ['minjp', 'minjpOut']])
+  $(id).addEventListener('input', () => { $(out).textContent = $(id).value; refresh(); });
+$('cap').addEventListener('change', refresh);
+$('showQueued').addEventListener('change', refresh);
+$('pause').addEventListener('click', () => {
+  paused = !paused;
+  $('pause').textContent = paused ? 'Resume updates' : 'Pause updates';
+});
+$('search').addEventListener('input', e => { query = e.target.value.trim().toLowerCase(); repaint(); });
+$('search').addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || !query) return;
+  const hit = Graph.graphData().nodes.find(n => n.name.toLowerCase().includes(query));
+  if (hit) { Graph.centerAt(hit.x, hit.y, 600); Graph.zoom(4, 600); }
+});
+addEventListener('resize', () => Graph.width(innerWidth).height(innerHeight));
+poll();
+</script>
+</body>
+</html>

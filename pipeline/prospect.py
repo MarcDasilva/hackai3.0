@@ -516,7 +516,8 @@ def verdict(signals: list[dict], goal: str, day: dt.date) -> tuple[str, float, l
 class Draft(BaseModel):
     """The user's first message to the first hop, asking for the introduction."""
     subject: str = Field(description="Under eight words")
-    body: str = Field(description="Under 120 words, plain, specific, no flattery; cites the shared paper if one is given")
+    body: str = Field(description="Under 150 words: the ask, built on the shared thread that makes it natural, then "
+                                  "'Things I'd like to talk about:' with two or three '- ' talking points, each naming a shared thread")
 
 
 TRIGGER_TEXT = {"approach_now": "the verdict turned to approach now", "opening": "an opening was posted", "talk": "a talk is coming up",
@@ -595,32 +596,143 @@ def fires(rule: dict, signals: list[dict], level: str, day: dt.date) -> str | No
     return None
 
 
-def draft_message(profile: dict, prospect: dict, cand: dict | None, reason: str) -> Draft:
-    path = (cand or {}).get("path") or []
-    hop = path[1] if len(path) > 1 else None
-    if hop and hop["author_id"] == prospect["author_id"]:
-        hop = None                                   # one degree: write to the target directly
-    to = f"{hop['name']} ({hop.get('institution') or 'institution unknown'})" if hop else f"{prospect['label']} ({prospect.get('institution') or ''})"
-    tie = ""
-    if hop and hop.get("via_type") == "coauthor":
-        tie = f"The user and {hop['name']} co-authored {hop.get('joint_papers') or 'some'} paper(s), last in {hop.get('last_joint_year') or 'unknown year'}."
-    elif hop and hop.get("via_type") == "same_department":
-        tie = f"The user and {hop['name']} are in the same department."
-    ask = (f"ask {hop['name']} for an introduction to {prospect['label']}" if hop else f"introduce themselves to {prospect['label']}")
-    goal = (profile.get("onboarding") or {}).get("goal") or profile.get("interests") or ""
-    prompt = (f"You are {profile.get('display_name')}, {profile.get('career_stage') or 'a researcher'} at {profile.get('institution') or 'a university'}, "
-              f"working on: {goal}. Write the email you would send to {to} to {ask}, who works at {prospect.get('institution') or 'their institution'}. "
-              f"{tie} The moment: {reason} Say in one sentence why {prospect['label']}'s work matters to what you do, then make the ask in one "
-              f"sentence, and offer to send a short note they can forward. Under 110 words. Warm but plain. No flattery, no exclamation "
-              f"marks, no meta-commentary about the request itself, and do not list your interests at the end; sign with your first name.")
+def _norm(x) -> str:
+    return " ".join(str(x or "").lower().split())
+
+
+def _interests(person: dict | None) -> list[str]:
+    """Topic names at the grains two people can share: OpenAlex topics, then subfields, then fields."""
+    person = person or {}
+    rt = person.get("research_topics") if isinstance(person.get("research_topics"), list) else []
+    out = [*(person.get("topics") or []), *(t.get("display_name") for t in rt),
+           person.get("subfield"), *((t.get("subfield") or {}).get("display_name") for t in rt),
+           person.get("field"), *((t.get("field") or {}).get("display_name") for t in rt)]
+    seen, keep = set(), []
+    for t in out:
+        if t and _norm(t) not in seen:
+            seen.add(_norm(t)); keep.append(str(t).strip())
+    return keep
+
+
+def _shared(a: dict | None, b: dict | None, n: int = 3) -> list[str]:
+    """What both work on, most specific first (the order _interests keeps)."""
+    theirs = {_norm(t) for t in _interests(b)}
+    return [t for t in _interests(a) if _norm(t) in theirs][:n]
+
+
+def _edge_thread(near: dict, hop: dict, titles: dict[str, dict], departments: dict[tuple, str]) -> str:
+    """The link itself, in words: the strongest common ground there is between two people on the route."""
+    t = hop.get("via_type")
+    if t == "coauthor":
+        n = hop.get("joint_papers") or 1
+        paper = next((titles[i] for i in hop.get("evidence_paper_ids") or [] if i in titles), None)
+        named = f'"{paper["title"]}" ({paper.get("year")})' if paper else ""
+        if n == 1:
+            return f"wrote a paper together: {named}" if named else f"wrote a paper together{' in ' + str(hop['last_joint_year']) if hop.get('last_joint_year') else ''}"
+        return f"wrote {n} papers together{', last in ' + str(hop['last_joint_year']) if hop.get('last_joint_year') else ''}{', including ' + named if named else ''}"
+    if t == "same_department":
+        d = departments.get((near.get("author_id"), hop.get("author_id")))
+        return f"work in the same department{': ' + d if d else ''}"
+    if t == "instructor":
+        course = re.sub(r"\s*\(.*\)$", "", re.sub(r"^course:\s*", "", hop.get("source") or ""))
+        return f"one likely took a course the other taught{': ' + course if course else ''} (an inference from course listings)"
+    if t == "photo":
+        return "appear in a photo together (a face match)"
+    if t == "similar":
+        return "work on the same problem, with no joint paper yet (an inference from their research)"
+    return t or "linked"
+
+
+def route_threads(profile: dict, path: list[dict], target_card: dict | None) -> tuple[list[dict], list[str]]:
+    """The route as the user lives it, one entry per introduction: who, and what the two people share.
+    Everything here comes from rows already in Supabase (no model, no OpenAlex), so the draft can only cite
+    common ground that is real. Returns (steps, what the user shares with the target directly)."""
+    path = sorted(path or [], key=lambda r: r.get("step") or 0)
+    ids = [r["author_id"] for r in path if r.get("author_id")]
+    people, titles, departments = {}, {}, {}
     try:
-        return _call(prompt, Draft)
+        if ids:
+            people = {r["author_id"]: r for r in sb_get("researchers", author_id=f"in.({','.join(ids)})",
+                                                         select="author_id,name,institution,department,topics,research_topics")}
+        ev = [i for r in path for i in (r.get("evidence_paper_ids") or [])[:5]]
+        if ev:
+            titles = {w["paper_id"]: w for w in sb_get("papers", paper_id=f"in.({','.join(ev)})", select="paper_id,title,year") if w.get("title")}
+        for near, hop in zip(path, path[1:]):
+            if hop.get("via_type") == "same_department":
+                e = sb_get("researcher_edges", type="same_department", select="department", limit=1,
+                           **{"or": f"(and(a.eq.{near['author_id']},b.eq.{hop['author_id']}),and(a.eq.{hop['author_id']},b.eq.{near['author_id']}))"})
+                if e and e[0].get("department"):
+                    departments[(near["author_id"], hop["author_id"])] = e[0]["department"]
+    except Exception as ex:                          # the draft still ships on the route alone
+        print("draft threads:", ex, file=sys.stderr)
+    cand = profile.get("candidate") or {}
+    anchored = not profile.get("author_id")
+    me = {"name": "you", "topics": [*(cand.get("topics") or []), *re.split(r"[,;\n]", profile.get("interests") or "")],
+          "subfield": cand.get("subfield"), "field": cand.get("field"),
+          "research_topics": None if anchored else (people.get(ids[0]) or {}).get("research_topics") if ids else None}
+    who = lambda r: {**(people.get(r.get("author_id")) or {}), "name": r.get("name") or (people.get(r.get("author_id")) or {}).get("name") or r.get("author_id")}
+    # Anchored, path[0] is the person the user knows; in the graph, path[0] IS the user.
+    chain = [me, *map(who, path if anchored else path[1:])]
+    hops = [None, *path[1:]] if anchored else path[1:]
+    steps = []
+    for i, (near, far) in enumerate(zip(chain, chain[1:])):
+        hop = hops[i]
+        steps.append({"from": near["name"], "to": far["name"],
+                      "link": "someone you already know" if hop is None else _edge_thread(path[i - 1 if anchored else i], hop, titles, departments),
+                      "both_work_on": _shared(near, far)})
+    return steps, _shared(me, target_card or (chain[-1] if len(chain) > 1 else None))
+
+
+def draft_message(profile: dict, prospect: dict, cand: dict | None, reason: str) -> Draft:
+    """The first message of the route, written around the theme of Prospect: the user's existing connections
+    grow outward through common similarities. Every introduction on the route rests on something the two
+    people share (a joint paper, a department, a course, a topic both work on); the message names the thread
+    that makes the next introduction natural, and closes with talking points that carry the user's own work
+    toward the target's, each tied to a thread from route_threads."""
+    path = sorted((cand or {}).get("path") or [], key=lambda r: r.get("step") or 0)
+    anchored = not profile.get("author_id")
+    # The first person to write to: the anchor the user knows, else the first hop; nobody between -> the target.
+    on_route = path if anchored else path[1:]         # in the graph, path[0] is the user
+    first = on_route[0] if len(on_route) > 1 else None
+    nxt = (on_route[1].get("name") or prospect["label"]) if first else prospect["label"]
+    steps, carried = route_threads(profile, path, (cand or {}).get("profile"))
+    to = f"{first['name']} ({first.get('institution') or 'institution unknown'})" if first else f"{prospect['label']} ({prospect.get('institution') or 'institution unknown'})"
+    goal = (profile.get("onboarding") or {}).get("goal") or profile.get("interests") or ""
+    target = (cand or {}).get("profile") or {}
+    route = "\n".join(f"  {i + 1}. {s['from']} -> {s['to']}: {s['link']}" + (f"; both work on {', '.join(s['both_work_on'])}" if s["both_work_on"] else "")
+                      for i, s in enumerate(steps)) or "  (no route on record)"
+    prompt = (
+        "Prospect helps people reach someone new through the people they already know. Its idea: your existing "
+        "connections grow outward through common similarities, and every introduction works because two people "
+        "already share something real.\n\n"
+        f"You are {profile.get('display_name')}, {profile.get('career_stage') or 'a researcher'} at {profile.get('institution') or 'a university'}, "
+        f"working toward: {goal or 'a conversation about shared research'}.\n"
+        f"You want to reach {prospect['label']} ({prospect.get('institution') or 'institution unknown'}), who works on "
+        f"{', '.join((target.get('topics') or [])[:4]) or 'related questions'}. The moment: {reason}\n"
+        f"The route, one introduction per line, with what each pair shares (facts from the data):\n{route}\n"
+        f"What you already share with {prospect['label']}: {', '.join(carried) if carried else 'nothing on record; bridge through the route'}.\n\n"
+        + (f"Write the email to {to}, asking for an introduction to {nxt}. Say in one sentence why that introduction is a natural one, "
+           f"naming the shared thread between {first['name']} and {nxt} from the route. "
+           if first else f"Write the email to {to}, introducing yourself directly. Open with the thread you share. ")
+        + f"Then one sentence on how your work connects to {prospect['label']}'s, and offer to send a short note they can forward. "
+        f"End with a line \"Things I'd like to talk about:\" and two or three short bullet points (\"- \"), each one a concrete "
+        f"talking point that names a shared thread from the route and moves your interests one step closer to {prospect['label']}'s work.\n"
+        "Rules: cite only the threads above; never invent papers, meetings or relationships. A course link or a same-problem link is an "
+        "inference, so word it as likely. No flattery, no exclamation marks, no meta-commentary, no gendered pronouns. Under 150 words "
+        "including the bullets. Sign with your first name.")
+    try:
+        return _call(prompt, Draft, main=True)   # the words the user sends: Sonnet when a key is set, like graph.py's MAIN
     except Exception as ex:                          # budget or model trouble: a plain template still ships
         print("draft fell back to the template:", ex, file=sys.stderr)
-        name = hop["name"] if hop else prospect["label"]
-        return Draft(subject=f"Introduction to {prospect['label']}" if hop else "Reaching out",
-                     body=f"Hi {name.split()[0]},\n\n{reason} Would you be open to {'introducing me to ' + prospect['label'] if hop else 'a short conversation'}? "
-                          f"I work on {profile.get('interests') or 'related questions'} at {profile.get('institution') or 'my institution'}.\n\nThanks,\n{profile.get('display_name')}")
+        name = first["name"] if first else prospect["label"]
+        thread = next((s["link"] for s in steps if s["link"] != "someone you already know"), None)
+        points = [f"- {t}" for t in carried[:2]] or [f"- {s['link']}" for s in steps[1:3]]
+        return Draft(subject=f"Introduction to {prospect['label']}" if first else "Reaching out",
+                     body=f"Hi {name.split()[0]},\n\n{reason} Would you be open to {'introducing me to ' + nxt if first else 'a short conversation'}?"
+                          f"{' You and ' + nxt + ' ' + thread + '.' if first and thread else ''} "
+                          f"I work on {profile.get('interests') or 'related questions'} at {profile.get('institution') or 'my institution'}."
+                          + (f"\n\nThings I'd like to talk about:\n" + "\n".join(points) if points else "")
+                          + f"\n\nThanks,\n{(profile.get('display_name') or '').split()[0] if profile.get('display_name') else ''}")
 
 
 forecast_now: dict[str, dict] = {}   # author_id -> this run's forecast, read by fires() for the forecast trigger

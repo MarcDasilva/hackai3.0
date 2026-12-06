@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Crawl wall</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1220; color: #e2e8f0;
+               font: 12px/1.35 system-ui, sans-serif; }
+  body { display: grid; grid-template-columns: 46fr 54fr; }
+  iframe { width: 100%; height: 100%; border: 0; border-right: 1px solid #334155; }
+  #grid { display: grid; grid-template-columns: repeat(5, 1fr); grid-auto-rows: 1fr; gap: 4px; padding: 4px;
+          height: 100vh; box-sizing: border-box; }
+  .w { background: #0f172a; border: 1px solid #334155; border-radius: 6px; padding: 5px 7px; overflow: hidden;
+       min-width: 0; }
+  .w.busy { border-color: #3b82f6; }
+  .w * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .n { color: #94a3b8; font-size: 11px; }
+  .who { font-weight: 600; font-size: 13px; }
+  .log { color: #94a3b8; font: 11px/1.4 ui-monospace, Consolas, monospace; }
+</style>
+</head>
+<body>
+<iframe src="/" title="Researcher graph"></iframe>
+<div id="grid"></div>
+<script>
+const grid = document.getElementById('grid'), tiles = {}, last = {};
+function tile(n) {
+  if (!tiles[n]) {
+    const d = document.createElement('div');
+    d.className = 'w';
+    d.innerHTML = '<div class="n"></div><div class="who"></div><div class="log"></div><div class="log"></div><div class="log"></div>';
+    d.dataset.n = n;
+    tiles[n] = d;
+    [...Object.values(tiles)].sort((a, b) => a.dataset.n - b.dataset.n).forEach(t => grid.appendChild(t));
+  }
+  return tiles[n];
+}
+async function poll() {
+  try {
+    const w = await (await fetch('/workers')).json();
+    for (const [n, lines] of Object.entries(w)) {
+      const t = tile(n).children, text = lines.join('\n');
+      const exp = [...lines].reverse().find(l => l.includes('expanding'));
+      // textContent, never innerHTML — names come from the API.
+      t[0].textContent = 'worker ' + n;
+      t[1].textContent = exp ? exp.replace(/^.*expanding \S+ /, '') : 'idle';
+      lines.slice(-3).forEach((l, i) => t[2 + i].textContent = l);
+      tiles[n].classList.toggle('busy', last[n] !== undefined && last[n] !== text);
+      last[n] = text;
+    }
+  } catch (e) {}
+  setTimeout(poll, 1500);
+}
+poll();
+</script>
+</body>
+</html>
