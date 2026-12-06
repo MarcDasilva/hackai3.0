@@ -4,7 +4,7 @@ with a path becomes a prospect, and the signals that say WHEN to approach them a
     cd pipeline && OPENROUTER_API_KEY=... OPENALEX_API_KEYS=k1,k2 SUPABASE_URL=... SUPABASE_SERVICE_KEY=... .venv/bin/python prospect.py <user_id>
     .venv/bin/python prospect.py --stale            # every user with a prospect unchecked for 20 h
 
-Three sources, one row shape (table `signals`, see supabase_users.sql):
+Three sources, one row shape (table `signals`, see database/supabase_users.sql):
   graph   prospect_graph_signals() in SQL over papers and path_edges already loaded — free, also what the
           browser calls when the user adds a prospect by hand;
   web     the homepage read graph.py already did for this run's candidates (candidates.profile carries the

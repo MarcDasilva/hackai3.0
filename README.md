@@ -61,7 +61,7 @@ The Mermaid source of an earlier version of this diagram is in [`docs/architectu
 | 1. Profile | Claude reads the CV, papers and links into a profile shaped like a researcher card; OpenAlex fills in real works and topics | `frontend/app/api/candidate` |
 | 2. Find | Nearest researchers by vector search, plus web search for people the graph lacks | `pipeline/graph.py` |
 | 3. Rank | The fine-tuned matcher scores every candidate against the user; the top ten are kept | `backend/embedding/` |
-| 4. Connect | Web finds join the graph; `find_path` searches from both ends for the most likely chain, up to six hops | `pipeline/connect.py`, `supabase_users.sql` |
+| 4. Connect | Web finds join the graph; `find_path` searches from both ends for the most likely chain, up to six hops | `pipeline/connect.py`, `database/supabase_users.sql` |
 | 5. Faces | A face in the user's photo that matches a researcher's portrait becomes a direct link | `backend/faces/`, `pipeline/headshots.py` |
 | 6. When | Goal-specific signals and a backtested forecast give a verdict per match | `pipeline/prospect.py`, `pipeline/forecast.py` |
 | 7. Act | Warm introductions per person on the route, and a first message grounded in the route's shared threads | `frontend/app/api/talking-points`, `pipeline/prospect.py` |
@@ -158,7 +158,7 @@ The local Qwen 3.5 4B and Claude Sonnet were compared on the same draft prompt f
 ### Prerequisites
 
 - Node.js 20+ and Python 3.11+, with [uv](https://docs.astral.sh/uv/) for the backend
-- A Supabase project (apply `supabase_schema.sql`, then `supabase_users.sql`)
+- A Supabase project (apply `database/supabase_schema.sql`, then `database/supabase_users.sql`)
 - An OpenRouter key, an OpenAlex key and a Modal account
 
 ### Environment variables
@@ -196,7 +196,7 @@ The research API route runs the Python pipeline, so it needs the pipeline's virt
 ```bash
 cd pipeline && python test_connect.py && python test_prospect.py && python test_graph.py && python test_headshots.py
 cd backend && uv run python -m pytest -q tests
-python test_crawl.py && python test_scrape.py              # crawler, from the repository root
+cd crawler && python test_crawl.py && python test_scrape.py
 ```
 
 ## Repository Structure
@@ -207,13 +207,13 @@ python test_crawl.py && python test_scrape.py              # crawler, from the r
 | `pipeline/` | Research run (`graph.py`), routing (`connect.py`), prospecting and drafts (`prospect.py`), forecast and backtest, in-person events (`irl.py`), headshots, and tests |
 | `backend/embedding/` | Matcher training data, training, publishing, the Modal embedder and the vector backfill |
 | `backend/faces/` | Face detection and matching on Modal, and face links |
-| `*.py` at the root | The OpenAlex crawler, profile and edge builders, the Supabase uploader and the live graph viewer |
-| `supabase_schema.sql`, `supabase_users.sql` | Schema, row level security and SQL functions (`find_path`, `hop_probability`, `nearest_researchers`, `link_edges`, `set_embeddings`) |
+| `crawler/` | The OpenAlex crawler, profile and edge builders, the Supabase uploader and the live graph viewer |
+| `database/` | Schema, row level security and SQL functions (`find_path`, `hop_probability`, `nearest_researchers`, `link_edges`, `set_embeddings`) |
 | `docs/` | Architecture, benchmarks, the embedding handoff and design specs |
 
 ## Researcher Crawler
 
-The map is built by a resumable crawler that starts from seed researchers and expands each one from OpenAlex: their record, every paper, co-authors, department colleagues and likely lab members.
+The map is built by a resumable crawler in `crawler/` that starts from seed researchers and expands each one from OpenAlex: their record, every paper, co-authors, department colleagues and likely lab members. Run every command from inside `crawler/` (`pip install -r requirements.txt` first). Crawl data goes to `crawler/data/`, or to the folder `CRAWL_DATA` points at.
 
 | Command | Does |
 | --- | --- |

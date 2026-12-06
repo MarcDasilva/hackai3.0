@@ -14,7 +14,7 @@ import AvatarStage from "../avatar-stage";
 const fail = ({ data, error }) => { if (error) throw new Error(error.message); return data; };
 /** Top researchers by distinct co-authors. Rows without an institution are publisher names mis-parsed as authors. */
 const leaderboard = (limit = 40) => supabase.from("researchers").select("author_id,name,institution,institution_id,coauthors,papers").not("institution", "is", null).order("coauthors", { ascending: false, nullsFirst: false }).limit(limit).then(fail);
-/** All the counts for the stats strip in one round trip (atlas_stats in supabase_users.sql). */
+/** All the counts for the stats strip in one round trip (atlas_stats in database/supabase_users.sql). */
 const atlasStats = () => supabase.rpc("atlas_stats").then(fail);
 const institutionsFor = ids => supabase.from("institutions").select("id,name,city,country,lat,lng").in("id", ids).then(fail);
 /** One page of the full table behind each stat cell. Orders put the best-known rows first so page one is worth reading —

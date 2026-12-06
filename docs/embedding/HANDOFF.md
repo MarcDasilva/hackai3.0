@@ -112,7 +112,7 @@ profile from /welcome + onboarding answers), prints the condensed user text the 
 the top researchers per goal (Modal, same weights as the HF model). Found while testing:
 - onboarding "goal" answers describe the app, not a research goal, so they barely steer ranking;
   `--goal` / `--stage` override the guesses.
-- `profiles.interests / career_stage / institution` are in supabase_users.sql but not in the live
+- `profiles.interests / career_stage / institution` are in database/supabase_users.sql but not in the live
   table, so those /welcome fields are not saved yet.
 - `researchers.embedding` is declared vector(1536); this model outputs 768 dims.
 

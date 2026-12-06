@@ -175,7 +175,7 @@ export default function Welcome() {
     setStatus(null);
     try {
       // Nobody is asked whether they are in the atlas: the candidate step matches them to an author by chance
-      // (ORCID, name) and writes author_id then. Requires the profiles check constraint to be dropped — see supabase_users.sql.
+      // (ORCID, name) and writes author_id then. Requires the profiles check constraint to be dropped — see database/supabase_users.sql.
       // contacts: the "who do you know" text. The pipeline resolves those names against the atlas and starts the
       // paths from the first one it finds (graph.py anchor), so it travels with the profile and with the run.
       await upsertProfile({ user_id: session.user.id, display_name: name.trim(), email: email.trim(), figure, contacts: contacts.trim() || null, ...Object.fromEntries(Object.entries(work).map(([k, v]) => [k, v.trim() || null])) });
