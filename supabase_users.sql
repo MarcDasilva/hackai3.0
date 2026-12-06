@@ -100,8 +100,16 @@ returns numeric
 language sql stable parallel safe
 as $$
   select case
-    -- A joint paper inside five years is a live working tie: the ask is a formality (Marc, 2026-12-05).
-    when type = 'coauthor' and last_joint_year >= extract(year from current_date) - 5 then 1.0
+    -- Repeated recent work is a live working tie: the ask is a formality (Marc, 2026-12-05). Needs 2+ joint
+    -- papers, the latest inside five years, on author lists of at most 50 (probability is null only for
+    -- pairs met solely on >50-author papers, the crawler's large_paper edges).
+    when type = 'coauthor' and joint_papers >= 2 and probability is not null
+         and last_joint_year >= extract(year from current_date) - 5 then 1.0
+    -- ONE recent joint paper: the crawler probability already shrinks with author-list size (1/(n-1)), so
+    -- scale it rather than override it (live data: p10 / median / p90 of 0.19 / 0.28 / 0.47). A flat 1.0
+    -- here let 4-hop chains of single big-paper ties beat a short real path.
+    when type = 'coauthor' and probability is not null
+         and last_joint_year >= extract(year from current_date) - 5 then least(0.9, 3 * probability)
     when type = 'coauthor' and probability is not null then probability
     -- Crawler formula at 0.2 per joint paper (six authors, no decay): one paper 0.16, three 0.34.
     when type = 'coauthor' then 0.05 + 0.85 * (1 - exp(-0.14 * coalesce(joint_papers, 1)))
