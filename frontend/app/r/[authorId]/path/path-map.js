@@ -17,6 +17,7 @@ const LANES = [0, 3.2, -3.2];     // z offset per path, in order of arrival: the
 /** Rolling ground, deterministic so the same route always draws the same hills. Invisible: it only catches shadows. */
 const height = (x, z) => 0.2 * Math.sin(x * 0.8 + 1.3) * Math.cos(z * 1.1 - 0.4) + 0.12 * Math.sin(x * 1.9 - z * 1.6 + 2) + 0.06 * Math.cos(x * 3.1 + z * 2.7);
 const pathKey = view => view.nodes.map(n => n.id).join(">");
+const first = name => String(name || "").split(" ")[0];
 
 /**
  * Every found path on one map. The source and target sit at the two ends; each path's people run between
@@ -26,7 +27,7 @@ const pathKey = view => view.nodes.map(n => n.id).join(">");
  * click. Names and hop labels are HTML pinned to projected points every frame. Paths are added as the
  * search finds them: nothing already on the map re-enters when an alternative lands.
  */
-export default function PathMap({ views: given, sel, profile, anchored, short, Evidence, anchorWord = "via", spacious = false, onSelect, selfTag = true }) {
+export default function PathMap({ views: given, sel, profile, anchored, short, Evidence, anchorWord = "via", spacious = false, onSelect, selfTag = true, talks = null }) {
   // A user outside the atlas is still the FIRST person on every route: the pages pass atlas-only views that start at
   // the anchor, and the map puts the user in front, joined to the anchor by a hop of its own — "known" when they
   // named that person in "who do you know" (anchorWord "you know"), else the embedding's stand-in. Indices are
@@ -39,10 +40,13 @@ export default function PathMap({ views: given, sel, profile, anchored, short, E
   const nameEls = useRef(new Map()), hopEls = useRef(new Map());
   const world = useRef(null);
   const hot = useRef(null), hotTrack = useRef(null);
+  // talks: author id -> talking point (false while it is written). One card follows the hovered figure.
+  const talkEl = useRef(null);
+  const [hotId, setHotId] = useState(null);
   const selectRef = useRef(onSelect); selectRef.current = onSelect;
   const [pinned, setPinned] = useState(null);   // a hop whose evidence stays open after a click, so its links can be reached
   const setHot = (id, track = null) => {
-    hot.current = id; hotTrack.current = track;
+    hot.current = id; hotTrack.current = track; setHotId(id);
     const w = world.current;
     if (canvas.current && !(w && w.drag)) canvas.current.style.cursor = id != null || track != null ? "pointer" : "grab";
   };
@@ -162,12 +166,13 @@ export default function PathMap({ views: given, sel, profile, anchored, short, E
       const placed = [];
       // Figures are obstacles: the box from a figure's feet to its head on screen. Names remember their figure's
       // head height so "above the head" is a real spot.
-      const headPx = new Map();
+      const headPx = (w.headPx = new Map()), figRects = (w.figRects = new Map());
       for (const [id, f] of w.figs) {
         const foot = tmp.set(f.p.x, f.p.y + HOVER, f.p.z).project(cam), fx = ((foot.x + 1) / 2) * boxR.width + boxR.left, fy = ((1 - foot.y) / 2) * boxR.height + boxR.top;
         const head = tmp.set(f.p.x, f.p.y + HOVER + 5.2 * Math.max(0.01, f.s), f.p.z).project(cam), hy = ((1 - head.y) / 2) * boxR.height + boxR.top;
         const half = Math.max(10, (fy - hy) * 0.32);
-        placed.push(DOMRectReadOnly.fromRect({ x: fx - half, y: hy, width: half * 2, height: Math.max(1, fy - hy) }));
+        const fr = DOMRectReadOnly.fromRect({ x: fx - half, y: hy, width: half * 2, height: Math.max(1, fy - hy) });
+        placed.push(fr); figRects.set(id, fr);
         headPx.set(id, fy - hy);
       }
       const items = [];
@@ -206,6 +211,34 @@ export default function PathMap({ views: given, sel, profile, anchored, short, E
       // Far out, the alternatives' hop labels are clutter: the lines still show the routes.
       box.toggleAttribute("data-far", o.zoom > 1.6);
     };
+    // The talking-point card never covers a figure: it tries below the hovered person (under their name), above their
+    // head, then to their right and left, and takes the first spot inside the map that touches no figure (padded) and
+    // not their own name. If every spot touches something, the least overlap wins. Last frame's spot is tried first,
+    // so the card does not jump between two spots while the figure bobs.
+    const PAD = 10;
+    const placeTalk = h => {
+      const card = talkEl.current, nameEl = h != null && nameEls.current.get(h), F = h != null && w.figRects?.get(h);
+      if (!card || !nameEl || !F || !card.childElementCount) return;
+      const br = box.getBoundingClientRect(), N = nameEl.getBoundingClientRect(), cw = card.offsetWidth, ch = card.offsetHeight;
+      const top = Math.min(F.top, N.top), bottom = Math.max(F.bottom, N.bottom), cx = F.left + F.width / 2, cy = F.top + F.height / 2;
+      const spots = {
+        below: [cx - cw / 2, bottom + 8], above: [cx - cw / 2, top - ch - 8],
+        right: [Math.max(F.right, N.right) + 12, cy - ch / 2], left: [Math.min(F.left, N.left) - cw - 12, cy - ch / 2],
+      };
+      const order = card.__spot ? [card.__spot, ...Object.keys(spots).filter(k => k !== card.__spot)] : Object.keys(spots);
+      const avoid = [...w.figRects.values()].map(r => DOMRectReadOnly.fromRect({ x: r.x - PAD, y: r.y - PAD, width: r.width + PAD * 2, height: r.height + PAD * 2 })).concat(N);
+      let best = null, bestCost = Infinity;
+      for (const k of order) {
+        // Clamp into the map; a clamp that drags the card back over a figure shows up as overlap below.
+        const x = Math.min(Math.max(spots[k][0], br.left + 4), br.right - cw - 4), y = Math.min(Math.max(spots[k][1], br.top + 4), br.bottom - ch - 4);
+        const r = DOMRectReadOnly.fromRect({ x, y, width: cw, height: ch });
+        const cost = avoid.reduce((sum, o) => sum + area(r, o), 0);
+        if (cost < bestCost) { best = { k, x, y }; bestCost = cost; }
+        if (cost === 0) break;
+      }
+      card.__spot = best.k;
+      card.style.transform = `translate(${best.x - br.left}px, ${best.y - br.top}px)`;
+    };
     let last = performance.now();
     renderer.setAnimationLoop(() => {
       const now = performance.now(), dt = Math.min((now - last) / 1000, 0.05), t = now / 1000; last = now;
@@ -231,6 +264,7 @@ export default function PathMap({ views: given, sel, profile, anchored, short, E
       }
       for (const tr of w.tracks.values()) tr.mids.forEach((m, k) => place(hopEls.current.get(`${tr.key}#${k}`), m, -40));
       declutter();
+      placeTalk(h);
       renderer.render(sc, cam);
     });
     return () => {
@@ -329,6 +363,12 @@ export default function PathMap({ views: given, sel, profile, anchored, short, E
           <small>{node.id === anchorId ? [anchorWord, node.institution].filter(Boolean).join(" · ") : node.institution || (node.id !== source && !node.expanded ? "not yet expanded" : "")}</small>
         </a>
       ))}
+      {talks && hotId != null && talks[hotId] !== undefined && onChosen.has(hotId) && (
+        <div ref={talkEl} className="map-talk" role="tooltip">
+          <p className="map-talk-kicker">{`Your note to ${first(seen.get(hotId)?.name)}`}</p>
+          {talks[hotId] === false ? <p className="map-talk-wait">Reading how these people connect…</p> : <p>{talks[hotId]}</p>}
+        </div>
+      )}
       {views.map(view => view.hops.map((hop, i) => {
         // The user→anchor hop is the SAME segment on every route: one label, on the chosen route, not one per path.
         if (anchored && i === 0 && pathKey(view) !== chosenKey) return null;
